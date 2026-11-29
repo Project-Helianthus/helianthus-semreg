@@ -34,13 +34,12 @@ type CutView struct {
 	// replaces the session view only when the slot differs: the previous
 	// slot expired, and the page is the new evaluation.
 	Seq uint64
-	// RejectedTokens are page tokens a pin read must not continue. A filtered
-	// capture issued them. A different request of the same evaluation is not
-	// in this list.
-	RejectedTokens []string
-	// OnToken reports that a lens page token was issued for eval of ref.
-	// Nil when the cut source does not retain evaluations.
-	OnToken func(ref graph.CutRef, eval semreg.EvaluationContext, token string)
+	// UnwrapLensToken checks the token's capture scope and returns the graph
+	// token. Nil means the cut source uses graph tokens directly.
+	UnwrapLensToken func(token string) (string, bool)
+	// OnToken records the issuing evaluation and returns the continuation
+	// token to hand to the caller. Nil leaves the graph token as issued.
+	OnToken func(ref graph.CutRef, eval semreg.EvaluationContext, token string) string
 	// LensAttempts are other retained captures of this cut. A page token binds
 	// the omission vector of the capture that issued it.
 	LensAttempts []LensAttempt

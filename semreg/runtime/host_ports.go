@@ -48,10 +48,15 @@ var _ tree.CutSource = (*hostCuts)(nil)
 func (h *hostCuts) viewOf(v View) tree.CutView {
 	return tree.CutView{
 		Ref: v.Ref, Cut: v.Cut, Members: v.Members, Store: h.svc.store, Catalog: v.Catalog,
-		Evaluation: v.Evaluation, Evaluations: lensContexts(v), Cursor: v.Cursor, SettingRoutes: v.Routes,
+		Evaluation: v.Evaluation, Evaluations: lensContexts(v, v.evalFiltered), Cursor: v.Cursor, SettingRoutes: v.Routes,
 		Seq: v.seq,
-		OnToken: func(ref graph.CutRef, eval semreg.EvaluationContext, token string) {
-			h.svc.noteLensToken(ref, eval, v.evalFiltered, token)
+		UnwrapLensToken: func(token string) (string, bool) {
+			raw, filtered := unwrapLensToken(token)
+			return raw, filtered == v.evalFiltered
+		},
+		OnToken: func(ref graph.CutRef, eval semreg.EvaluationContext, token string) string {
+			h.svc.noteLensToken(ref, eval, v.evalFiltered)
+			return wrapLensToken(token, v.evalFiltered)
 		},
 	}
 }
@@ -122,9 +127,6 @@ func (h *hostCuts) Lookup(ctx context.Context, ref graph.CutRef) (tree.CutView, 
 	}
 	out := h.viewOf(view)
 	if idOnly(ref) {
-		// The pin rejects the filtered capture's tokens and still serves a
-		// different request of the same evaluation.
-		out.RejectedTokens = h.svc.filteredTokenList(view.Ref.CutID)
 		out.LensAttempts = h.lensAttempts(view.Ref.CutID, view.Ref)
 	}
 	return out, nil
@@ -142,7 +144,7 @@ func (h *hostCuts) lensAttempts(id semreg.Digest, current graph.CutRef) []tree.L
 			Cut:         view.Cut,
 			Members:     append([]semreg.Snapshot(nil), view.Members...),
 			NotIncluded: append([]graph.NotIncludedAsset(nil), view.Omissions...),
-			Evaluations: lensContexts(view),
+			Evaluations: lensContexts(view, false),
 		})
 	}
 	return out

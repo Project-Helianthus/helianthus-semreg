@@ -1872,6 +1872,10 @@ func TestSessionDigestStaysConflictedWhenTheReferenceIsRecreated(t *testing.T) {
 	if !strings.Contains(err.Error(), string(captured.Ref.CutID)) {
 		t.Fatal(err)
 	}
+	if svc.sessionCut[reader].body != nil {
+		t.Fatal("expired session still retains a cut body")
+	}
+
 	again, err := svc.CaptureView(ctx, driver.Filter{Assets: assetsIn(original)})
 	if err != nil {
 		t.Fatal(err)
@@ -1887,6 +1891,32 @@ func TestSessionDigestStaysConflictedWhenTheReferenceIsRecreated(t *testing.T) {
 	if !strings.Contains(err.Error(), string(captured.Ref.CutID)) {
 		t.Fatal(err)
 	}
+}
+
+func TestSessionCutBodyReleasedAtRetentionCap(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc, session, device := factService(t, clock)
+	publishRevision(t, session, device, "1", "32165", clock.Now())
+	captured, err := session.Input().Capture(ctx, driver.Filter{})
+	if err != nil || svc.sessionCut[session].body == nil {
+		t.Fatalf("initial session capture: %+v %v", captured.Ref, err)
+	}
+	for i := 2; i <= graph.MaxRetainedCuts+1; i++ {
+		clock.advance(time.Nanosecond)
+		publishRevision(t, session, device, strconv.Itoa(i), "32165", clock.Now())
+		if _, err := svc.CaptureView(ctx, driver.Filter{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if svc.retained(captured.Ref.CutID) {
+		t.Fatal("the session cut is still in the store")
+	}
+	if svc.sessionCut[session].body != nil {
+		t.Fatal("the evicted session cut still has a frozen body")
+	}
+	_, err = session.Input().RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, graph.LensRequest{})
+	requireIdent(t, err, v1.RevisionConflict)
 }
 
 // TestCutIDPinKeepsEachDiscriminatorAlone pins idOnly one field at a time.
@@ -2008,9 +2038,8 @@ func TestFilteredRecaptureBeforeExpiryKeepsThePinWhenAReadSamplesLater(t *testin
 
 // TestCutIDPinRejectsAFilteredTokenAtTheSameClockSample is the filtered
 // token issued before the unfiltered capture when both captures share one
-// clock sample. The token binds the evaluation and the omissions and carries
-// no filter. The digest continuation is still revision_conflict. The full
-// reference still continues that token.
+// clock sample. Both scopes can continue the tokens they issue, and the
+// graph pin still rejects the filtered token.
 func TestCutIDPinRejectsAFilteredTokenAtTheSameClockSample(t *testing.T) {
 	ctx := context.Background()
 	clock := newTestClock()
@@ -2076,14 +2105,29 @@ func TestCutIDPinRejectsAFilteredTokenAtTheSameClockSample(t *testing.T) {
 	if err != nil || continued.Cut.CutID != filtered.Ref.CutID {
 		t.Fatalf("full reference continuation %+v %v", continued.Cut, err)
 	}
-	// The pin's own first page of this request mints the same token. That
-	// issuance must not make the filtered token acceptable on the pin.
+	// The pin issues a distinct token even for the same request.
 	pinPage, err := api.RetrieveLens(ctx, graph.LensRequest{
 		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: request.Depth,
 		PageSize: request.PageSize, CutID: &shared,
 	})
-	if err != nil || pinPage.NextPage == nil || *pinPage.NextPage != *filteredPage.NextPage {
+	if err != nil || pinPage.NextPage == nil || *pinPage.NextPage == *filteredPage.NextPage {
 		t.Fatalf("pin first page %+v token %v, filtered %v, %v", pinPage.Cut, pinPage.NextPage, filteredPage.NextPage, err)
+	}
+	if err := pinPage.Validate(); err != nil {
+		t.Fatalf("pin lens result: %v", err)
+	}
+	if err := filteredPage.Validate(); err != nil {
+		t.Fatalf("filtered lens result: %v", err)
+	}
+	pinRequest := request
+	pinRequest.CutID = &shared
+	pinRequest.PageToken = *pinPage.NextPage
+	pinNext, err := api.RetrieveLens(ctx, pinRequest)
+	if err != nil || pinNext.Cut.CutID != shared {
+		t.Fatalf("pin continuation of its own token %+v %v", pinNext.Cut, err)
+	}
+	if _, err := svc.RetrieveLens(ctx, graph.CutRef{CutID: shared}, pinRequest); err != nil {
+		t.Fatalf("service continuation of the tree pin token: %v", err)
 	}
 	retried, err := api.RetrieveLens(ctx, graph.LensRequest{
 		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: request.Depth,
@@ -2128,6 +2172,24 @@ func TestCutIDPinRejectsAFilteredTokenAtTheSameClockSample(t *testing.T) {
 	if err != nil || continuedSvc.Cut.CutID != shared {
 		t.Fatalf("service pin continuation %+v %v", continuedSvc.Cut, err)
 	}
+
+	scoped := api.SemanticInput(driver.Filter{Assets: assets})
+	captured, err := scoped.Capture(ctx, driver.Filter{})
+	if err != nil || !reflect.DeepEqual(captured.Ref, filtered.Ref) {
+		t.Fatalf("scoped capture: %+v %v", captured.Ref, err)
+	}
+	scopedPage, err := scoped.RetrieveLens(ctx, captured.Ref, request)
+	if err != nil || scopedPage.NextPage == nil || *scopedPage.NextPage != *filteredPage.NextPage {
+		t.Fatalf("scoped first page: %+v %v", scopedPage.Cut, err)
+	}
+	scopedNext := request
+	scopedNext.PageToken = *scopedPage.NextPage
+	if _, err := scoped.RetrieveLens(ctx, captured.Ref, scopedNext); err != nil {
+		t.Fatalf("scoped continuation: %v", err)
+	}
+	scopedNext.CutID = &shared
+	_, err = api.RetrieveLens(ctx, scopedNext)
+	requireIdent(t, err, v1.RevisionConflict)
 }
 
 // TestGraphPinRejectsAFilteredSessionTokenPagedAfterReplacement takes two
@@ -2413,6 +2475,9 @@ func TestSessionDigestConflictsWhenRecaptureReachesTheStoreDeadline(t *testing.T
 	if !reflect.DeepEqual(recaptured.Ref, captured.Ref) || len(recaptured.Filter.Assets) == 0 {
 		t.Fatalf("recapture %+v, session %+v", recaptured.Ref, captured.Ref)
 	}
+	if svc.sessionCut[reader].body != nil || svc.sessionCut[other].body != nil {
+		t.Fatal("recreating the digest kept an expired session body")
+	}
 	held, err := svc.Lookup(ctx, captured.Ref)
 	if err != nil || !reflect.DeepEqual(held.Ref, captured.Ref) {
 		t.Fatalf("reference after the deadline %+v %v", held.Ref, err)
@@ -2674,6 +2739,30 @@ func TestCutIDPinContinuesATokenItIssuedAfterACoveringRecapture(t *testing.T) {
 	if err != nil || continuedSvc.Cut.CutID != shared {
 		t.Fatalf("service pin continuation %+v %v", continuedSvc.Cut, err)
 	}
+
+	openPlain(t, svc, "unit.held", "asset:held", "source:held", "epoch:held", "1")
+	recaptured, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil || recaptured.Ref.CutID != shared || reflect.DeepEqual(recaptured.Ref.NotIncluded, unfiltered.Ref.NotIncluded) {
+		t.Fatalf("same-digest omission change: %+v %v", recaptured.Ref, err)
+	}
+	request.CutID = &shared
+	request.PageToken = *page.NextPage
+	for _, read := range []struct {
+		name string
+		lens func() (graph.LensResult, error)
+	}{
+		{"tree", func() (graph.LensResult, error) { return api.RetrieveLens(ctx, request) }},
+		{"service", func() (graph.LensResult, error) {
+			return svc.RetrieveLens(ctx, graph.CutRef{CutID: shared}, request)
+		}},
+	} {
+		t.Run(read.name, func(t *testing.T) {
+			next, err := read.lens()
+			if err != nil || !reflect.DeepEqual(next.Cut, page.Cut) || len(next.Resources) == 0 {
+				t.Fatalf("continuation of the original pin: %+v %v", next.Cut, err)
+			}
+		})
+	}
 }
 
 // TestCutIDPinRejectsAFilteredTokenIssuedWhileAnUnfilteredHoldRemains holds
@@ -2906,6 +2995,68 @@ func TestHostSessionDigestConflictsWhenTheSlotIsReplacedBeforeRecording(t *testi
 	requireIdent(t, err, v1.RevisionConflict)
 	if !strings.Contains(err.Error(), string(captured.Ref.CutID)) {
 		t.Fatal(err)
+	}
+}
+
+func TestFilteredLensHistoryIsBoundedOnTheNewestDigest(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc := openService(t, clock)
+	if err := svc.Install(ctx, installationPlan(t)); err != nil {
+		t.Fatal(err)
+	}
+	filter := driver.Filter{Assets: installedAssets(t, svc)}
+	request := graph.LensRequest{
+		Lens: "lens.equipment_composition", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 1,
+	}
+	unfiltered, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := unfiltered.Ref.CutID
+	var tokens []string
+	for range 4 {
+		view, err := svc.CaptureView(ctx, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.Ref.CutID != id {
+			t.Fatalf("newest cut changed from %s to %s", id, view.Ref.CutID)
+		}
+		page, err := svc.RetrieveLens(ctx, view.Ref, request)
+		if err != nil || page.NextPage == nil {
+			t.Fatalf("filtered first page: %+v %v", page.Cut, err)
+		}
+		tokens = append(tokens, *page.NextPage)
+		clock.advance(time.Second)
+	}
+	clock.advance(graph.CutRetention)
+	view, err := svc.CaptureView(ctx, filter)
+	if err != nil || view.Ref.CutID != id {
+		t.Fatalf("newest capture: %+v %v", view.Ref, err)
+	}
+	if n := heldEvaluations(svc); n != 0 {
+		t.Fatalf("newest digest still retains %d expired evaluation contexts", n)
+	}
+	pin := graph.CutRef{CutID: id}
+	for _, token := range tokens {
+		next := request
+		next.PageToken = token
+		_, err := svc.RetrieveLens(ctx, pin, next)
+		requireIdent(t, err, v1.RevisionConflict)
+	}
+	pinned, err := svc.Lookup(ctx, pin)
+	if err != nil || pinned.Evaluation != unfiltered.Evaluation {
+		t.Fatalf("the graph pin lost its first evaluation: %v", err)
+	}
+	page, err := svc.RetrieveLens(ctx, pin, request)
+	if err != nil || page.NextPage == nil || *page.NextPage == tokens[0] {
+		t.Fatalf("unfiltered first page: %+v %v", page.Cut, err)
+	}
+	request.PageToken = *page.NextPage
+	if _, err := svc.RetrieveLens(ctx, pin, request); err != nil {
+		t.Fatalf("unfiltered continuation: %v", err)
 	}
 }
 

@@ -156,6 +156,13 @@ func (c *TreeCut) RetrieveLens(ctx context.Context, request graph.LensRequest) (
 }
 
 func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest) (graph.LensResult, error) {
+	if request.PageToken != "" && view.UnwrapLensToken != nil {
+		token, ok := view.UnwrapLensToken(request.PageToken)
+		if !ok {
+			return graph.LensResult{}, conflict(digest, &semreg.Error{ID: semreg.RevisionConflict, Detail: "graph read: page token is for another capture scope"})
+		}
+		request.PageToken = token
+	}
 	// The graph function shares the resource bodies and candidate values of the
 	// members it is handed with the result it returns, so it is handed a copy:
 	// a consumer's edit of the result never reaches the retained capture.
@@ -201,9 +208,6 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 			})
 		}
 	}
-	if request.PageToken != "" && rejectedToken(view.RejectedTokens, request.PageToken) {
-		return graph.LensResult{}, conflict(digest, &semreg.Error{ID: semreg.RevisionConflict, Detail: "pinned revision " + string(digest)})
-	}
 	var last error
 	for _, attempt := range attempts {
 		req := request
@@ -231,7 +235,8 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 					_, _ = graph.RetrieveLens(view.Store, view.Catalog, req, eval)
 				}
 				if result.NextPage != nil && view.OnToken != nil {
-					view.OnToken(attempt.ref, eval, *result.NextPage)
+					token := view.OnToken(attempt.ref, eval, *result.NextPage)
+					result.NextPage = &token
 				}
 				return result, nil
 			}
@@ -242,15 +247,6 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 		}
 	}
 	return graph.LensResult{}, conflict(digest, last)
-}
-
-func rejectedToken(tokens []string, token string) bool {
-	for _, have := range tokens {
-		if have == token {
-			return true
-		}
-	}
-	return false
 }
 
 func lensEvals(view CutView, token bool) []semreg.EvaluationContext {
