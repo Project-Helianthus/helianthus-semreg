@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/call"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/identity"
@@ -26,12 +27,14 @@ type hostCuts struct {
 
 // captureSink receives what one capture produced: the scoped cut reference and
 // the identity resolution at that same cut, so a caller reads the values of its
-// own capture.
+// own capture. View is that capture, including the slot it stored.
 type captureSink struct {
 	Ref      graph.CutRef
 	Cursor   driver.Cursor
 	Identity identity.Resolution
 	Links    []identity.Link
+	View     View
+	haveView bool
 }
 
 type refSinkKey struct{}
@@ -45,9 +48,15 @@ var _ tree.CutSource = (*hostCuts)(nil)
 func (h *hostCuts) viewOf(v View) tree.CutView {
 	return tree.CutView{
 		Ref: v.Ref, Cut: v.Cut, Members: v.Members, Store: h.svc.store, Catalog: v.Catalog,
-		Evaluation: v.Evaluation, Evaluations: lensContexts(v), Cursor: v.Cursor, SettingRoutes: v.Routes,
-		OnToken: func(ref graph.CutRef, eval semreg.EvaluationContext) {
-			h.svc.noteLensToken(ref, eval)
+		Evaluation: v.Evaluation, Evaluations: lensContexts(v, v.evalFiltered), Cursor: v.Cursor, SettingRoutes: v.Routes,
+		Seq: v.seq,
+		UnwrapLensToken: func(token string) (string, bool) {
+			raw, filtered := unwrapLensToken(token)
+			return raw, filtered == v.evalFiltered
+		},
+		OnToken: func(ref graph.CutRef, eval semreg.EvaluationContext, token string) string {
+			h.svc.noteLensToken(ref, eval, v.evalFiltered)
+			return wrapLensToken(token, v.evalFiltered)
 		},
 	}
 }
@@ -81,8 +90,17 @@ func (h *hostCuts) Capture(ctx context.Context, filter driver.Filter) (tree.CutV
 				}
 			}
 			sink.Ref, sink.Cursor, sink.Identity, sink.Links = view.Ref, view.Cursor, resolution, h.svc.ledger.Links()
+			sink.View = view
+			sink.haveView = true
 		}
 		h.svc.mu.Unlock()
+		// The view handed to this capture is its own evaluation. Holds on the
+		// stored reference belong to earlier captures. Copying them made a
+		// session that captured this reference accept a token issued before it.
+		view.evaluations = nil
+		view.until = nil
+		view.holdFiltered = nil
+		view.evalHeld = time.Time{}
 		return h.viewOf(view), nil
 	}
 }
@@ -126,7 +144,7 @@ func (h *hostCuts) lensAttempts(id semreg.Digest, current graph.CutRef) []tree.L
 			Cut:         view.Cut,
 			Members:     append([]semreg.Snapshot(nil), view.Members...),
 			NotIncluded: append([]graph.NotIncludedAsset(nil), view.Omissions...),
-			Evaluations: lensContexts(view),
+			Evaluations: lensContexts(view, false),
 		})
 	}
 	return out
@@ -287,6 +305,11 @@ type hostInput struct {
 
 	mu       sync.Mutex
 	captured *driver.Cursor
+	// afterScoped runs after the scoped view is saved and before this
+	// session records the slot of that capture. Tests recreate the reference
+	// in that gap. It is nil outside those tests. It runs without the service
+	// lock and must not call this input.
+	afterScoped func()
 }
 
 var _ driver.SemanticInput = (*hostInput)(nil)
@@ -297,7 +320,19 @@ func (h *hostInput) Capture(ctx context.Context, filter driver.Filter) (driver.S
 	if err != nil {
 		return driver.SemanticCut{}, err
 	}
+	if h.afterScoped != nil {
+		h.afterScoped()
+	}
 	h.session.Pin(cut.Ref)
+	// The slot is the one this capture stored. Looking it up again can observe
+	// a replacement written after the scoped view was saved, and the digest
+	// read would then keep the expired evaluation because the recorded slot
+	// matches that replacement. When this session recaptures the expired
+	// reference itself, the scoped view is the new slot, and the next lens
+	// page reads that evaluation.
+	if sink.haveView {
+		h.session.svc.noteSessionCut(h.session, sink.View)
+	}
 	// The cut carries no cursor; the commit position of this very capture is
 	// kept here, so the session resumes from its own baseline.
 	cursor := sink.Cursor
@@ -324,6 +359,9 @@ func (h *hostInput) Resume(ctx context.Context, cursor driver.Cursor, filter dri
 }
 
 func (h *hostInput) RetrieveLens(ctx context.Context, ref graph.CutRef, request graph.LensRequest) (graph.LensResult, error) {
+	if err := h.rejectRecreatedSlot(ctx, ref); err != nil {
+		return graph.LensResult{}, err
+	}
 	ref, err := boundSessionRef(h.session, ref)
 	if err != nil {
 		return graph.LensResult{}, err
@@ -331,7 +369,24 @@ func (h *hostInput) RetrieveLens(ctx context.Context, ref graph.CutRef, request 
 	return h.scoped.RetrieveLens(ctx, ref, request)
 }
 
+// rejectRecreatedSlot is the retained-slot check for a digest read. The
+// scoped tree keeps the captured view whenever lookup of the reference
+// succeeds, including when retention rewrote that reference as a new slot.
+func (h *hostInput) rejectRecreatedSlot(ctx context.Context, ref graph.CutRef) error {
+	if h.session == nil {
+		return nil
+	}
+	_, ok, err := (&Input{svc: h.session.svc, session: h.session}).ownCapture(ctx, ref)
+	if !ok {
+		return nil
+	}
+	return err
+}
+
 func (h *hostInput) SumMembers(ctx context.Context, ref graph.CutRef, request graph.LensRequest, fact semreg.DefinitionRef, scope semreg.ResourceID) (graph.MemberSum, error) {
+	if err := h.rejectRecreatedSlot(ctx, ref); err != nil {
+		return graph.MemberSum{}, err
+	}
 	ref, err := boundSessionRef(h.session, ref)
 	if err != nil {
 		return graph.MemberSum{}, err

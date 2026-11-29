@@ -39,6 +39,50 @@ func omissions(view CutView) []graph.NotIncludedAsset {
 	return append([]graph.NotIncludedAsset(nil), view.Ref.NotIncluded...)
 }
 
+// listFromCapture reads one capture's cut and members. The shared store can
+// already hold a later body of the same digest, and reading it would return
+// that body's completeness beside this capture's omissions. A continuation
+// token is recorded on the view's store so capacity eviction still sees it.
+// That recording's page is not the one returned.
+func listFromCapture(view CutView, digest semreg.Digest, request graph.ListRequest) (graph.ResourcePage, error) {
+	request.CutID = &digest
+	if view.Cut == nil || view.Catalog == nil {
+		return view.Store.ListResources(request)
+	}
+	page, err := graph.ListResources(view.Cut, view.Members, view.Catalog, request)
+	if err != nil {
+		return graph.ResourcePage{}, err
+	}
+	if page.NextPage != "" && view.Store != nil {
+		// Capacity eviction can remove the cut after lookup and before this
+		// record. The page's continuation would then already fail. Return
+		// that conflict instead of the page.
+		if _, err := view.Store.ListResources(request); err != nil {
+			return graph.ResourcePage{}, err
+		}
+	}
+	return page, nil
+}
+
+// traverseFromCapture reads one capture's cut and members, as listFromCapture
+// does for a listing.
+func traverseFromCapture(view CutView, digest semreg.Digest, request graph.TraversalRequest) (graph.TraversalPage, error) {
+	request.CutID = &digest
+	if view.Cut == nil || view.Catalog == nil {
+		return view.Store.Traverse(request)
+	}
+	page, err := graph.Traverse(view.Cut, view.Members, view.Catalog, request)
+	if err != nil {
+		return graph.TraversalPage{}, err
+	}
+	if page.NextPage != "" && view.Store != nil {
+		if _, err := view.Store.Traverse(request); err != nil {
+			return graph.TraversalPage{}, err
+		}
+	}
+	return page, nil
+}
+
 // conflict names the pinned revision, and its expiry when the cut source says
 // when it expired, in a revision_conflict.
 func conflict(pinned semreg.Digest, err error) error {
@@ -80,8 +124,7 @@ func (c *TreeCut) ListResources(ctx context.Context, request graph.ListRequest) 
 	if err != nil {
 		return ListResult{}, err
 	}
-	request.CutID = &digest
-	page, err := view.Store.ListResources(request)
+	page, err := listFromCapture(view, digest, request)
 	if err != nil {
 		return ListResult{}, conflict(digest, err)
 	}
@@ -94,8 +137,7 @@ func (c *TreeCut) Traverse(ctx context.Context, request graph.TraversalRequest) 
 	if err != nil {
 		return TraversalResult{}, err
 	}
-	request.CutID = &digest
-	page, err := view.Store.Traverse(request)
+	page, err := traverseFromCapture(view, digest, request)
 	if err != nil {
 		return TraversalResult{}, conflict(digest, err)
 	}
@@ -114,6 +156,13 @@ func (c *TreeCut) RetrieveLens(ctx context.Context, request graph.LensRequest) (
 }
 
 func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest) (graph.LensResult, error) {
+	if request.PageToken != "" && view.UnwrapLensToken != nil {
+		token, ok := view.UnwrapLensToken(request.PageToken)
+		if !ok {
+			return graph.LensResult{}, conflict(digest, &semreg.Error{ID: semreg.RevisionConflict, Detail: "graph read: page token is for another capture scope"})
+		}
+		request.PageToken = token
+	}
 	// The graph function shares the resource bodies and candidate values of the
 	// members it is handed with the result it returns, so it is handed a copy:
 	// a consumer's edit of the result never reaches the retained capture.
@@ -166,6 +215,9 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 		req.Members = attempt.members
 		req.NotIncluded = append([]graph.NotIncludedAsset(nil), attempt.notIncluded...)
 		if len(attempt.evals) == 0 {
+			if last == nil {
+				last = &semreg.Error{ID: semreg.RevisionConflict, Detail: "graph read: page token is for another cut or request"}
+			}
 			continue
 		}
 		for _, eval := range attempt.evals {
@@ -183,7 +235,8 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 					_, _ = graph.RetrieveLens(view.Store, view.Catalog, req, eval)
 				}
 				if result.NextPage != nil && view.OnToken != nil {
-					view.OnToken(attempt.ref, eval)
+					token := view.OnToken(attempt.ref, eval, *result.NextPage)
+					result.NextPage = &token
 				}
 				return result, nil
 			}
@@ -197,7 +250,7 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 }
 
 func lensEvals(view CutView, token bool) []semreg.EvaluationContext {
-	if token && len(view.Evaluations) > 0 {
+	if token && view.Evaluations != nil {
 		return view.Evaluations
 	}
 	return []semreg.EvaluationContext{view.Evaluation}
@@ -223,8 +276,7 @@ func (t *Tree) ListResources(ctx context.Context, request graph.ListRequest) (Li
 	if err != nil {
 		return ListResult{}, err
 	}
-	request.CutID = &digest
-	page, err := view.Store.ListResources(request)
+	page, err := listFromCapture(view, digest, request)
 	if err != nil {
 		return ListResult{}, conflict(digest, err)
 	}
@@ -237,8 +289,7 @@ func (t *Tree) Traverse(ctx context.Context, request graph.TraversalRequest) (Tr
 	if err != nil {
 		return TraversalResult{}, err
 	}
-	request.CutID = &digest
-	page, err := view.Store.Traverse(request)
+	page, err := traverseFromCapture(view, digest, request)
 	if err != nil {
 		return TraversalResult{}, conflict(digest, err)
 	}
@@ -340,19 +391,24 @@ func (s *ScopedInput) Capture(ctx context.Context, filter driver.Filter) (driver
 	// the captured cut body, so neither a consumer's edit of what it was handed
 	// nor a later retain of the same digest changes what a page continuation of
 	// this CutRef is answered from. A later capture that yields an equal CutRef
-	// does not replace the view the first capture issued its tokens on.
+	// keeps the view the first capture issued its tokens on, unless that
+	// capture is a new retained slot. The previous slot then expired, and the
+	// next page is the new evaluation.
 	s.tree.mu.Lock()
 	held, kept := s.views[key]
 	s.tree.mu.Unlock()
-	if !kept {
-		if held, err = detachView(view); err != nil {
+	sameSlot := kept && (view.Seq == 0 || held.Seq == view.Seq)
+	if !sameSlot {
+		detached, err := detachView(view)
+		if err != nil {
 			return driver.SemanticCut{}, err
 		}
 		s.tree.mu.Lock()
-		if again, ok := s.views[key]; ok {
+		if again, ok := s.views[key]; ok && (view.Seq == 0 || again.Seq == view.Seq) {
 			held = again
 		} else {
-			s.views[key] = held
+			s.views[key] = detached
+			held = detached
 		}
 		s.tree.mu.Unlock()
 	}

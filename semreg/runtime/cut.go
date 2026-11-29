@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -57,9 +59,18 @@ type View struct {
 	// token serves. until is the token retention of each of those contexts,
 	// and evalHeld is that retention for Evaluation. A capture that issued
 	// no page token adds nothing here.
-	evaluations []v1.EvaluationContext
-	until       []time.Time
-	evalHeld    time.Time
+	// evalFiltered is set when Evaluation came from a filtered capture.
+	// holdFiltered is that fact for evaluations[i]. A graph pin does not
+	// continue a filtered capture's token. seq is this retained slot: an
+	// in-place recapture keeps it, a capture stored after the slot was
+	// dropped is a different one, and so is a capture the store recreated
+	// because Retain ran at the demoted cut's deadline.
+	evaluations  []v1.EvaluationContext
+	until        []time.Time
+	evalHeld     time.Time
+	evalFiltered bool
+	holdFiltered []bool
+	seq          uint64
 }
 
 // elementHold is the source resolution of one element at the capture, so a
@@ -109,9 +120,20 @@ type Service struct {
 	failed         map[life.InstanceID]bool
 	fencedGen      map[string]bool
 	sessions       []*Session
-	nodes          []placedNode
-	installation   string
-	bridge         driver.BridgeID
+	sessionCut     map[*Session]sessionCapture
+	nextSeq        uint64
+	// beforeRetain, when set, runs after the store clock is armed and before
+	// Retain reads it. Tests place a store read in that gap. It is nil
+	// outside those tests. It runs while the service lock is held and must
+	// not call the service.
+	beforeRetain func()
+	// afterRetain, when set, runs after the store accepts a cut and before
+	// the expiry decision reads the clock sample that retain took. Tests
+	// place a store read in that gap. It is nil outside those tests.
+	afterRetain  func()
+	nodes        []placedNode
+	installation string
+	bridge       driver.BridgeID
 }
 
 // placedNode is one node this runtime allocated for the installation.
@@ -440,6 +462,7 @@ func (s *Service) consistent() (snaps []v1.Snapshot, position uint64, known map[
 func (s *Service) remember(view *View) (View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	view.evalFiltered = len(view.Filter.Assets) != 0
 	now := s.clock.Now()
 	s.pruneExpiredLocked(now)
 	id := view.Cut.ID()
@@ -454,6 +477,12 @@ func (s *Service) remember(view *View) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
+	// Retain drops a demoted cut once its sample is at the store deadline
+	// and writes the cut again. That is one new slot for every stored
+	// reference of the digest. Keeping an old sequence let a session that
+	// captured an expired reference keep serving it, including a filtered
+	// reference this capture did not rewrite.
+	recreated := s.unfilteredExpired(id, storedAt)
 	// Retain stamps the previous cut on the store's own clock sample. Using
 	// the earlier sample made this index expire first, so a pin in the gap
 	// was revision_conflict while the store still held the cut.
@@ -474,8 +503,32 @@ func (s *Service) remember(view *View) (View, error) {
 	delete(s.demoted, id)
 	delete(s.storeDemoted, id)
 	s.newest = id
+	if previous != id && len(s.keysByID) >= graph.MaxRetainedCuts {
+		s.releaseEvictedSessionBodiesLocked()
+	}
 	key := viewKey(view.Ref)
 	prior := s.views[key]
+	if recreated {
+		s.releaseSessionBodiesLocked(id)
+		fresh := s.takeSeq()
+		bumped := map[*View]struct{}{}
+		bump := func(stored *View) {
+			if stored == nil {
+				return
+			}
+			if _, ok := bumped[stored]; ok {
+				return
+			}
+			bumped[stored] = struct{}{}
+			stored.seq = fresh
+		}
+		for _, storedKey := range s.keysByID[id] {
+			bump(s.views[storedKey])
+		}
+		bump(s.unfilteredByID[id])
+		bump(s.lastByID[id])
+		bump(prior)
+	}
 	// A filtered capture can share the unfiltered reference. The graph pin
 	// keeps that unfiltered evaluation. A formula pin resolves the shared
 	// reference, so the stored view serves this capture's evaluation. An
@@ -492,6 +545,7 @@ func (s *Service) remember(view *View) (View, error) {
 		// changes.
 		prior.Cursor = view.Cursor
 		copyHolds(view, prior)
+		view.seq = prior.seq
 		s.lastByID[id] = view
 		return serveView(view), nil
 	}
@@ -514,6 +568,7 @@ func (s *Service) remember(view *View) (View, error) {
 		// advances it without changing the reference.
 		prior.Cursor = view.Cursor
 		copyHolds(view, prior)
+		view.seq = prior.seq
 		s.lastByID[id] = prior
 		if len(view.Filter.Assets) == 0 {
 			if pin := s.unfilteredByID[id]; pin == nil || (pin != prior && viewKey(pin.Ref) != key) {
@@ -523,12 +578,41 @@ func (s *Service) remember(view *View) (View, error) {
 		return serveView(view), nil
 	}
 	if prior != nil {
-		s.carryHoldsLocked(view, prior)
+		// The stored view was a filtered capture of this reference and this
+		// capture is unfiltered. The stored view serves this capture and keeps
+		// a filtered page token's evaluation, so the full reference still
+		// continues that token. The graph pin is a separate copy of this
+		// capture. That token's evaluation is not on the pin, so a digest
+		// read cannot answer it from this capture or from one taken later.
+		s.keepEvaluationLocked(prior, view)
+		heldEvaluations := append([]v1.EvaluationContext(nil), prior.evaluations...)
+		heldUntil := append([]time.Time(nil), prior.until...)
+		heldFlags := append([]bool(nil), prior.holdFiltered...)
+		heldEval := prior.evalHeld
+		keptSeq := prior.seq
+		*prior = *view
+		prior.evaluations = heldEvaluations
+		prior.until = heldUntil
+		prior.holdFiltered = heldFlags
+		prior.evalHeld = heldEval
+		prior.seq = keptSeq
+		// The pin is this unfiltered capture with none of the filtered
+		// token's evaluations. Empty-reference lookup stays on the stored
+		// reference, which still holds that token.
+		pin := *view
+		pin.evaluations = nil
+		pin.until = nil
+		pin.holdFiltered = nil
+		pin.evalHeld = time.Time{}
+		pin.evalFiltered = false
+		pin.seq = keptSeq
+		s.unfilteredByID[id] = &pin
+		s.lastByID[id] = prior
+		return serveView(&pin), nil
 	}
+	view.seq = s.takeSeq()
 	s.views[key] = view
-	if prior == nil {
-		s.keysByID[id] = append(s.keysByID[id], key)
-	}
+	s.keysByID[id] = append(s.keysByID[id], key)
 	s.lastByID[id] = view
 	if len(view.Filter.Assets) == 0 {
 		s.unfilteredByID[id] = view
@@ -553,9 +637,23 @@ func (s *Service) retainCutLocked(id v1.Digest, view *View) (time.Time, error) {
 			body = kept
 		}
 	}
-	before, _ := s.storeSample()
+	if s.storeClock != nil {
+		s.storeClock.arm()
+	}
+	if s.beforeRetain != nil {
+		s.beforeRetain()
+	}
+	if s.storeClock != nil {
+		s.storeClock.accept()
+	}
 	if err := s.store.Retain(body.Cut, body.Members, body.Catalog); err != nil {
+		if s.storeClock != nil {
+			s.storeClock.disarm()
+		}
 		return time.Time{}, err
+	}
+	if s.afterRetain != nil {
+		s.afterRetain()
 	}
 	// The probe that decided the unfiltered view was still retained and
 	// Retain read the clock separately. When Retain's own sample is already
@@ -563,11 +661,14 @@ func (s *Service) retainCutLocked(id v1.Digest, view *View) (time.Time, error) {
 	// was given, which is the expired unfiltered view. That store expiry can
 	// be earlier than this runtime's demotion deadline. Keep the capture in
 	// hand instead, and do not leave the expired view as the digest-only pin.
-	taken, at := s.storeSample()
-	if taken == before {
-		at = time.Time{}
+	// The sample is the one Retain took while it held the store lock. A
+	// store read before that lock, or one after Retain returns, samples the
+	// clock at a different instant and is not this decision.
+	var at time.Time
+	if s.storeClock != nil {
+		at = s.storeClock.sampleHeld()
 	}
-	if body == view || taken == before || !s.unfilteredExpired(id, at) {
+	if body == view || at.IsZero() || !s.unfilteredExpired(id, at) {
 		return at, nil
 	}
 	s.forgetUnfilteredLocked(id, view.Ref)
@@ -575,15 +676,6 @@ func (s *Service) retainCutLocked(id v1.Digest, view *View) (time.Time, error) {
 		return time.Time{}, err
 	}
 	return at, nil
-}
-
-// storeSample is the store clock's latest sample and how many samples it has
-// taken. A store whose clock is not this one leaves the count unchanged.
-func (s *Service) storeSample() (uint64, time.Time) {
-	if s.storeClock == nil {
-		return 0, time.Time{}
-	}
-	return s.storeClock.sample()
 }
 
 // unfilteredExpired reports that id's demotion had reached the cut retention
@@ -625,28 +717,94 @@ func (s *Service) forgetUnfilteredLocked(id v1.Digest, keep graph.CutRef) {
 	s.keysByID[id] = kept
 }
 
-// storeClock records each sample the cut store takes. The retention probe and
-// Retain both read it, and those two samples are not one instant.
+// storeClock records the sample Retain takes. The retention probe and Retain
+// both read the clock, and those two samples are not one instant. arm opens
+// the gap before Retain holds the store lock. accept marks the goroutine
+// that is about to call Retain. Only that goroutine's sample is kept. A
+// store read in the gap, including one that runs first, does not supply it,
+// and a sample after Retain returns does not replace it.
 type storeClock struct {
-	mu   sync.Mutex
-	now  func() time.Time
-	last time.Time
-	n    uint64
+	mu        sync.Mutex
+	now       func() time.Time
+	accepting bool
+	owner     int64
+	got       bool
+	held      time.Time
 }
 
 func (c *storeClock) Now() time.Time {
 	sample := c.now()
 	c.mu.Lock()
-	c.last = sample
-	c.n++
+	accepting := c.accepting && !c.got
+	owner := c.owner
+	c.mu.Unlock()
+	if !accepting || currentGID() != owner {
+		return sample
+	}
+	c.mu.Lock()
+	if c.accepting && !c.got && c.owner == owner {
+		c.held = sample
+		c.got = true
+	}
 	c.mu.Unlock()
 	return sample
 }
 
-func (c *storeClock) sample() (uint64, time.Time) {
+func (c *storeClock) arm() {
+	c.mu.Lock()
+	c.accepting = false
+	c.owner = 0
+	c.got = false
+	c.held = time.Time{}
+	c.mu.Unlock()
+}
+
+// accept marks the calling goroutine as the one whose next clock sample is
+// Retain's. A sample taken before this, or by another goroutine, is not it.
+func (c *storeClock) accept() {
+	owner := currentGID()
+	c.mu.Lock()
+	c.accepting = true
+	c.owner = owner
+	c.got = false
+	c.held = time.Time{}
+	c.mu.Unlock()
+}
+
+func (c *storeClock) disarm() {
+	c.mu.Lock()
+	c.accepting = false
+	c.mu.Unlock()
+}
+
+func (c *storeClock) sampleHeld() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.n, c.last
+	c.accepting = false
+	if !c.got {
+		return time.Time{}
+	}
+	return c.held
+}
+
+// currentGID is the calling goroutine. The store clock uses it so a
+// concurrent read cannot supply the sample Retain takes.
+func currentGID() int64 {
+	var buf [64]byte
+	n := runtime.Stack(buf[:], false)
+	// The first line is "goroutine <id> [running]:".
+	line := buf[:n]
+	const prefix = "goroutine "
+	if len(line) < len(prefix) || string(line[:len(prefix)]) != prefix {
+		return 0
+	}
+	line = line[len(prefix):]
+	i := 0
+	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
+		i++
+	}
+	id, _ := strconv.ParseInt(string(line[:i]), 10, 64)
+	return id
 }
 
 // keepEvaluationLocked serves view's evaluation from the stored reference.
@@ -654,53 +812,65 @@ func (c *storeClock) sample() (uint64, time.Time) {
 // it. A capture that issued no page token does not grow that list.
 func (s *Service) keepEvaluationLocked(prior, view *View) {
 	previous := prior.Evaluation
+	prevFiltered := prior.evalFiltered
 	held := prior.evalHeld
 	prior.Evaluation = view.Evaluation
+	prior.evalFiltered = len(view.Filter.Assets) != 0
 	prior.evalHeld = time.Time{}
 	prior.Evals = view.Evals
 	prior.Elements = view.Elements
 	now := s.clock.Now()
 	if !held.IsZero() && now.Before(held) {
-		if previous == prior.Evaluation {
+		// The hold keeps the flag of the capture that issued it. Restoring
+		// that flag onto this capture, because the two evaluations compare
+		// equal, let a covering recapture issue a filtered token that a
+		// digest pin then accepted.
+		if previous == prior.Evaluation && prevFiltered == prior.evalFiltered {
 			prior.evalHeld = held
 		} else {
-			s.rememberHoldLocked(prior, previous, held)
+			s.rememberHoldLocked(prior, previous, held, prevFiltered)
 		}
 	}
 	s.pruneHoldsLocked(prior, now)
 }
 
-// carryHoldsLocked copies the page-token evaluations of src onto dst,
-// including src's own evaluation when a token still names it.
-func (s *Service) carryHoldsLocked(dst, src *View) {
-	if dst == nil || src == nil {
-		return
+// The runtime marks filtered lens tokens with three leading JSON spaces
+// (ICAg in base64). The graph token still decodes as pt1, and the runtime
+// can distinguish the two issuers without retaining a set of token strings.
+const (
+	lensTokenPrefix         = "pt1."
+	filteredLensTokenPrefix = "pt1.ICAg"
+)
+
+func wrapLensToken(token string, filtered bool) string {
+	if !filtered {
+		return token
 	}
-	now := s.clock.Now()
-	s.pruneHoldsLocked(src, now)
-	copyHolds(dst, src)
-	if !src.evalHeld.IsZero() && now.Before(src.evalHeld) {
-		s.rememberHoldLocked(dst, src.Evaluation, src.evalHeld)
-	}
+	return filteredLensTokenPrefix + strings.TrimPrefix(token, lensTokenPrefix)
 }
 
-// noteLensToken records that a lens page token bound to eval of ref was
-// issued. The evaluation stays through the cut retention measured from this
-// issuance, including when its own wall time is already older than that.
-// A filtered capture can share the unfiltered reference. Its evaluation is
-// recorded on the stored view only. The unfiltered pin keeps an evaluation
-// it already serves, so a digest continuation does not accept the filtered
-// token.
-func (s *Service) noteLensToken(ref graph.CutRef, eval v1.EvaluationContext) {
+func unwrapLensToken(token string) (string, bool) {
+	if raw, filtered := strings.CutPrefix(token, filteredLensTokenPrefix); filtered {
+		return lensTokenPrefix + raw, true
+	}
+	return token, false
+}
+
+// noteLensToken retains the issuing capture's evaluation through the cut
+// retention measured from issuance, even when the evaluation is older.
+func (s *Service) noteLensToken(ref graph.CutRef, eval v1.EvaluationContext, filtered bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.clock.Now()
 	until := now.Add(graph.CutRetention)
 	stored := s.views[viewKey(ref)]
-	s.markHeldLocked(stored, eval, until, now)
+	s.markHeldLocked(stored, eval, until, now, filtered)
+	if filtered {
+		return
+	}
 	pin := s.unfilteredByID[ref.CutID]
 	if pin != nil && pin != stored && viewKey(pin.Ref) == viewKey(ref) && servesEvaluation(pin, eval) {
-		s.markHeldLocked(pin, eval, until, now)
+		s.markHeldLocked(pin, eval, until, now, false)
 	}
 }
 
@@ -721,19 +891,19 @@ func servesEvaluation(view *View, eval v1.EvaluationContext) bool {
 	return false
 }
 
-func (s *Service) markHeldLocked(view *View, eval v1.EvaluationContext, until time.Time, now time.Time) {
+func (s *Service) markHeldLocked(view *View, eval v1.EvaluationContext, until time.Time, now time.Time, issuedFiltered bool) {
 	if view == nil {
 		return
 	}
 	s.pruneHoldsLocked(view, now)
-	s.rememberHoldLocked(view, eval, until)
+	s.rememberHoldLocked(view, eval, until, issuedFiltered)
 }
 
-func (s *Service) rememberHoldLocked(view *View, eval v1.EvaluationContext, until time.Time) {
+func (s *Service) rememberHoldLocked(view *View, eval v1.EvaluationContext, until time.Time, filtered bool) {
 	if view == nil || until.IsZero() {
 		return
 	}
-	if view.Evaluation == eval {
+	if view.Evaluation == eval && view.evalFiltered == filtered {
 		if view.evalHeld.Before(until) {
 			view.evalHeld = until
 		}
@@ -743,6 +913,10 @@ func (s *Service) rememberHoldLocked(view *View, eval v1.EvaluationContext, unti
 		if have != eval {
 			continue
 		}
+		flagged := i < len(view.holdFiltered) && view.holdFiltered[i]
+		if flagged != filtered {
+			continue
+		}
 		if i < len(view.until) && view.until[i].Before(until) {
 			view.until[i] = until
 		}
@@ -750,6 +924,7 @@ func (s *Service) rememberHoldLocked(view *View, eval v1.EvaluationContext, unti
 	}
 	view.evaluations = append(view.evaluations, eval)
 	view.until = append(view.until, until)
+	view.holdFiltered = append(view.holdFiltered, filtered)
 }
 
 // pruneHoldsLocked drops page-token evaluations whose retention has passed.
@@ -767,6 +942,12 @@ func (s *Service) pruneHoldsLocked(view *View, now time.Time) {
 		}
 		view.evaluations[n] = eval
 		view.until[n] = view.until[i]
+		filtered := i < len(view.holdFiltered) && view.holdFiltered[i]
+		if n < len(view.holdFiltered) {
+			view.holdFiltered[n] = filtered
+		} else {
+			view.holdFiltered = append(view.holdFiltered, filtered)
+		}
 		n++
 	}
 	for i := n; i < len(view.evaluations); i++ {
@@ -778,10 +959,14 @@ func (s *Service) pruneHoldsLocked(view *View, now time.Time) {
 	if n == 0 {
 		view.evaluations = nil
 		view.until = nil
+		view.holdFiltered = nil
 		return
 	}
 	view.evaluations = view.evaluations[:n]
 	view.until = view.until[:n]
+	if len(view.holdFiltered) > n {
+		view.holdFiltered = view.holdFiltered[:n]
+	}
 }
 
 // detachPin copies the unfiltered view the graph pin serves, so a later
@@ -790,6 +975,7 @@ func detachPin(prior *View) *View {
 	pin := *prior
 	pin.evaluations = nil
 	pin.until = nil
+	pin.holdFiltered = nil
 	copyHolds(&pin, prior)
 	return &pin
 }
@@ -798,10 +984,12 @@ func copyHolds(dst, src *View) {
 	if len(src.evaluations) == 0 {
 		dst.evaluations = nil
 		dst.until = nil
+		dst.holdFiltered = nil
 		return
 	}
 	dst.evaluations = append([]v1.EvaluationContext(nil), src.evaluations...)
 	dst.until = append([]time.Time(nil), src.until...)
+	dst.holdFiltered = append([]bool(nil), src.holdFiltered...)
 }
 
 // pruneExpiredLocked drops cuts whose demotion time is at least the cut
@@ -826,6 +1014,7 @@ func (s *Service) pruneExpiredLocked(now time.Time) {
 // dropCutLocked removes the stored views of one cut. The demotion time stays,
 // so a later conflict can still name the expiry.
 func (s *Service) dropCutLocked(id v1.Digest) {
+	s.releaseSessionBodiesLocked(id)
 	for _, key := range s.keysByID[id] {
 		delete(s.views, key)
 	}
@@ -840,17 +1029,19 @@ func serveView(view *View) View {
 	return out
 }
 
-// lensContexts is the evaluation of view followed by contexts a lens page
-// token of this capture still names.
-func lensContexts(view View) []v1.EvaluationContext {
-	out := make([]v1.EvaluationContext, 0, 1+len(view.evaluations))
-	out = append(out, view.Evaluation)
-	for _, eval := range view.evaluations {
-		if eval != view.Evaluation {
-			out = append(out, eval)
+// lensContexts selects the current and held evaluations issued in a scope.
+func lensContexts(view View, filtered bool) []v1.EvaluationContext {
+	var contexts []v1.EvaluationContext
+	if view.evalFiltered == filtered {
+		contexts = append(contexts, view.Evaluation)
+	}
+	for i, eval := range view.evaluations {
+		heldFiltered := i < len(view.holdFiltered) && view.holdFiltered[i]
+		if heldFiltered == filtered && (view.evalFiltered != filtered || eval != view.Evaluation) {
+			contexts = append(contexts, eval)
 		}
 	}
-	return out
+	return contexts
 }
 
 func filterSnaps(snaps []v1.Snapshot, filter driver.Filter) []v1.Snapshot {
@@ -1069,6 +1260,13 @@ func (s *Service) RetrieveLens(ctx context.Context, ref graph.CutRef, request gr
 	if err != nil {
 		return graph.LensResult{}, err
 	}
+	if idOnly(ref) {
+		if _, filtered := unwrapLensToken(request.PageToken); filtered {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return graph.LensResult{}, s.conflict(ref.CutID)
+		}
+	}
 	views := []View{view}
 	if request.PageToken != "" && idOnly(ref) {
 		views = append(views, s.otherCaptures(view.Ref.CutID, view.Ref)...)
@@ -1097,15 +1295,22 @@ func (s *Service) retrieveLensView(view View, request graph.LensRequest) (graph.
 	request.Members = view.Members
 	request.NotIncluded = append([]graph.NotIncludedAsset(nil), view.Omissions...)
 	evals := []v1.EvaluationContext{view.Evaluation}
+	filtered := view.evalFiltered
 	if request.PageToken != "" {
-		evals = lensContexts(view)
+		request.PageToken, filtered = unwrapLensToken(request.PageToken)
+		evals = lensContexts(view, filtered)
+	}
+	if len(evals) == 0 {
+		return graph.LensResult{}, &v1.Error{ID: v1.RevisionConflict, Detail: "pinned revision " + string(view.Ref.CutID)}
 	}
 	var last error
 	for _, eval := range evals {
 		result, err := graph.RetrieveLens(op, view.Catalog, request, eval)
 		if err == nil {
 			if result.NextPage != nil {
-				s.noteLensToken(view.Ref, eval)
+				s.noteLensToken(view.Ref, eval, filtered)
+				token := wrapLensToken(*result.NextPage, filtered)
+				result.NextPage = &token
 			}
 			return result, nil
 		}
@@ -1136,13 +1341,67 @@ func (s *Service) otherCaptures(id v1.Digest, current graph.CutRef) []View {
 		}
 		seen[key] = true
 		s.pruneHoldsLocked(view, s.clock.Now())
-		out = append(out, serveView(view))
+		served, ok := dropFilteredEvaluations(serveView(view))
+		if !ok {
+			return
+		}
+		out = append(out, served)
 	}
 	for _, key := range s.keysByID[id] {
 		add(s.views[key])
 	}
 	add(s.unfilteredByID[id])
 	return out
+}
+
+// dropFilteredEvaluations removes evaluations that came from a filtered
+// capture. The graph pin answers only from an unfiltered evaluation. A view
+// whose current evaluation is filtered is kept only when an earlier
+// unfiltered token of that reference is still held.
+func dropFilteredEvaluations(view View) (View, bool) {
+	if len(view.Filter.Assets) != 0 {
+		return View{}, false
+	}
+	var evals []v1.EvaluationContext
+	var until []time.Time
+	for i, eval := range view.evaluations {
+		if i < len(view.holdFiltered) && view.holdFiltered[i] {
+			continue
+		}
+		evals = append(evals, eval)
+		if i < len(view.until) {
+			until = append(until, view.until[i])
+		}
+	}
+	view.evaluations = evals
+	view.until = until
+	view.holdFiltered = nil
+	if !view.evalFiltered {
+		return view, true
+	}
+	if len(evals) == 0 {
+		return View{}, false
+	}
+	view.Evaluation = evals[0]
+	view.evalHeld = time.Time{}
+	if len(until) > 0 {
+		view.evalHeld = until[0]
+		view.until = append([]time.Time(nil), until[1:]...)
+	} else {
+		view.until = nil
+	}
+	view.evaluations = append([]v1.EvaluationContext(nil), evals[1:]...)
+	if len(view.evaluations) == 0 {
+		view.evaluations = nil
+		view.until = nil
+	}
+	view.evalFiltered = false
+	return view, true
+}
+
+func (s *Service) takeSeq() uint64 {
+	s.nextSeq++
+	return s.nextSeq
 }
 
 // retained reports whether the store still holds id. The probe names a kind
@@ -1369,8 +1628,107 @@ func (in *Input) Capture(ctx context.Context, filter driver.Filter) (driver.Sema
 	}
 	if in.session != nil {
 		in.session.Pin(view.Ref)
+		in.svc.noteSessionCut(in.session, view)
 	}
 	return semanticOf(view), nil
+}
+
+// sessionCapture keeps the slot identity after the captured body is gone.
+type sessionCapture struct {
+	id   v1.Digest
+	key  string
+	seq  uint64
+	body *View
+}
+
+func (s *Service) releaseSessionBodiesLocked(id v1.Digest) {
+	for session, captured := range s.sessionCut {
+		if captured.id == id && captured.body != nil {
+			captured.body = nil
+			s.sessionCut[session] = captured
+		}
+	}
+}
+
+// The store can evict a demoted cut at capacity before its time deadline.
+// Probe each digest with a session body once when Retain can have evicted it.
+func (s *Service) releaseEvictedSessionBodiesLocked() {
+	checked := map[v1.Digest]bool{}
+	for session, captured := range s.sessionCut {
+		if captured.body == nil || captured.id == s.newest {
+			continue
+		}
+		kept, ok := checked[captured.id]
+		if !ok {
+			kept = s.retained(captured.id)
+			checked[captured.id] = kept
+		}
+		if !kept {
+			captured.body = nil
+			s.sessionCut[session] = captured
+		}
+	}
+}
+
+// noteSessionCut keeps the capture this session took. A later capture of the
+// same reference, by this session or another caller, replaces the stored
+// view's evaluation. A digest read of this session answers from the capture
+// it took, not from that later evaluation.
+func (s *Service) noteSessionCut(session *Session, view View) {
+	if session == nil {
+		return
+	}
+	// The capture in hand is this session's evaluation. Holds copied from the
+	// stored reference belong to earlier captures. Keeping them let this
+	// session continue a token issued before it captured, including after
+	// that hold had expired.
+	held := view
+	held.evaluations = nil
+	held.until = nil
+	held.holdFiltered = nil
+	held.evalHeld = time.Time{}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessionCut == nil {
+		s.sessionCut = map[*Session]sessionCapture{}
+	}
+	captured := sessionCapture{id: view.Ref.CutID, key: viewKey(view.Ref), seq: view.seq}
+	if stored := s.views[captured.key]; stored != nil && stored.seq == captured.seq && s.retained(captured.id) {
+		captured.body = &held
+	}
+	s.sessionCut[session] = captured
+}
+
+// ownCapture is the session's own capture when ref names only its cut id and
+// that capture is still retained. A full reference, a session that has not
+// captured, and a cut the server no longer retains are not this view.
+func (in *Input) ownCapture(ctx context.Context, ref graph.CutRef) (View, bool, error) {
+	if in.session == nil || !idOnly(ref) {
+		return View{}, false, nil
+	}
+	expanded, err := boundSessionRef(in.session, ref)
+	if err != nil {
+		return View{}, false, nil
+	}
+	in.svc.mu.Lock()
+	frozen, ok := in.svc.sessionCut[in.session]
+	in.svc.mu.Unlock()
+	if !ok || frozen.id != ref.CutID || frozen.key != viewKey(expanded) {
+		return View{}, false, nil
+	}
+	held, err := in.svc.Lookup(ctx, expanded)
+	if err != nil {
+		return View{}, true, err
+	}
+	// The reference can be stored again after this capture expired. That
+	// later capture is not the session's evaluation.
+	if frozen.body == nil || held.seq != frozen.seq {
+		in.svc.mu.Lock()
+		err = in.svc.conflict(ref.CutID)
+		in.svc.mu.Unlock()
+		return View{}, true, err
+	}
+	return *frozen.body, true, nil
 }
 
 // Resume is the session's scoped resume.
@@ -1386,6 +1744,12 @@ func (in *Input) Resume(ctx context.Context, cursor driver.Cursor, filter driver
 // including after the clock moves and after a later capture records a
 // different omission list for the same graph digest.
 func (in *Input) RetrieveLens(ctx context.Context, ref graph.CutRef, request graph.LensRequest) (graph.LensResult, error) {
+	if frozen, ok, err := in.ownCapture(ctx, ref); ok {
+		if err != nil {
+			return graph.LensResult{}, err
+		}
+		return in.svc.retrieveLensView(frozen, request)
+	}
 	ref, err := in.boundRef(ref)
 	if err != nil {
 		return graph.LensResult{}, err
@@ -1396,6 +1760,19 @@ func (in *Input) RetrieveLens(ctx context.Context, ref graph.CutRef, request gra
 // SumMembers sums a lens of the captured view. A scope resource that is not
 // in that view is dangling_reference.
 func (in *Input) SumMembers(ctx context.Context, ref graph.CutRef, request graph.LensRequest, fact v1.DefinitionRef, scope v1.ResourceID) (graph.MemberSum, error) {
+	if frozen, ok, err := in.ownCapture(ctx, ref); ok {
+		if err != nil {
+			return graph.MemberSum{}, err
+		}
+		if !resourceInView(frozen, scope) {
+			return graph.MemberSum{}, &v1.Error{ID: v1.DanglingReference, Detail: "scope is outside the captured cut"}
+		}
+		result, err := in.svc.retrieveLensView(frozen, request)
+		if err != nil {
+			return graph.MemberSum{}, err
+		}
+		return graph.SumMembers(result, fact, scope)
+	}
 	ref, err := in.boundRef(ref)
 	if err != nil {
 		return graph.MemberSum{}, err

@@ -24,13 +24,22 @@ type CutView struct {
 	Catalog    *graph.Catalog
 	Evaluation semreg.EvaluationContext
 	// Evaluations are the contexts a lens page token of this cut may still
-	// bind, beginning with Evaluation. Empty means only Evaluation is tried.
+	// bind, beginning with Evaluation. Nil means only Evaluation is tried.
+	// An empty list means a page token has no evaluation on this capture.
 	Evaluations   []semreg.EvaluationContext
 	Cursor        driver.Cursor
 	SettingRoutes []driver.SettingRoute
-	// OnToken reports that a lens page token was issued for eval of ref.
-	// Nil when the cut source does not retain evaluations.
-	OnToken func(ref graph.CutRef, eval semreg.EvaluationContext)
+	// Seq is the retained slot of this capture. Zero means the cut source
+	// does not distinguish slots. A later capture of the same reference
+	// replaces the session view only when the slot differs: the previous
+	// slot expired, and the page is the new evaluation.
+	Seq uint64
+	// UnwrapLensToken checks the token's capture scope and returns the graph
+	// token. Nil means the cut source uses graph tokens directly.
+	UnwrapLensToken func(token string) (string, bool)
+	// OnToken records the issuing evaluation and returns the continuation
+	// token to hand to the caller. Nil leaves the graph token as issued.
+	OnToken func(ref graph.CutRef, eval semreg.EvaluationContext, token string) string
 	// LensAttempts are other retained captures of this cut. A page token binds
 	// the omission vector of the capture that issued it.
 	LensAttempts []LensAttempt
