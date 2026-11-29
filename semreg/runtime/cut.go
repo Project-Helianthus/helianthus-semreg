@@ -587,9 +587,15 @@ func semanticOf(view View) driver.SemanticCut {
 }
 
 // Lookup is the pinned retained-cut read. An unpinned ref (empty cut id)
-// returns the newest capture. A pin that is not retained answers
+// returns the newest capture. A ref that carries nothing but the cut id is
+// the graph caller's pin and resolves to the retained unfiltered view of
+// that cut, the capture whose filter is empty. A ref that also carries
+// completeness, members or omissions resolves by that full reference, which
+// is how a scoped consumer looks a capture up. A pin that is not retained,
+// including a cut id whose unfiltered view was never stored, answers
 // revision_conflict naming that revision. The expiry time is included only
-// when this package recorded the cut expiring by time.
+// when this package recorded the cut expiring by time. Lookup does not
+// capture and does not build a view.
 func (s *Service) Lookup(ctx context.Context, ref graph.CutRef) (View, error) {
 	if err := ctx.Err(); err != nil {
 		return View{}, err
@@ -608,12 +614,39 @@ func (s *Service) Lookup(ctx context.Context, ref graph.CutRef) (View, error) {
 		}
 		return View{}, &v1.Error{ID: v1.RevisionConflict, Detail: "pinned revision " + string(s.newest)}
 	}
-	view := s.views[viewKey(ref)]
+	var view *View
+	if idOnly(ref) {
+		view = s.unfiltered(ref.CutID)
+	} else {
+		view = s.views[viewKey(ref)]
+	}
 	kept := s.retained(ref.CutID)
 	if view != nil && kept && view.Ref.CutID == ref.CutID {
 		return *view, nil
 	}
 	return View{}, s.conflict(ref.CutID)
+}
+
+// idOnly reports that ref names a cut and carries no completeness, member
+// vector or omission vector. A captured reference always carries completeness,
+// so a scoped consumer's full reference is never id-only.
+func idOnly(ref graph.CutRef) bool {
+	return ref.CutID != "" && ref.Completeness == "" && len(ref.Members) == 0 && len(ref.NotIncluded) == 0
+}
+
+// unfiltered is the latest stored view of id whose filter is empty. A later
+// filtered capture of the same cut id is not that view, and a missing
+// unfiltered view is not rebuilt from any other capture.
+func (s *Service) unfiltered(id v1.Digest) *View {
+	var found *View
+	for _, key := range s.order {
+		view := s.views[key]
+		if view == nil || view.Ref.CutID != id || len(view.Filter.Assets) != 0 {
+			continue
+		}
+		found = view
+	}
+	return found
 }
 
 func (s *Service) retained(id v1.Digest) bool {

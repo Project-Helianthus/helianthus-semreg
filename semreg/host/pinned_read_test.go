@@ -1,0 +1,206 @@
+package host
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
+	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
+)
+
+func openOwnerHost(t *testing.T) (*Site, *synthFactory, *fixedClock) {
+	t.Helper()
+	clock := newFixedClock(baseTime)
+	factory := newSynthFactory(clock)
+	cfg := Config{
+		InstallationKey: "installation.pin", BridgeID: "bridge.pin", StateDir: t.TempDir(), Clock: clock, Calendar: ptr("UTC"),
+		Instances: []InstanceConfig{{Kind: kindOwner, Instance: "owner.one", Enabled: true, Options: options(kindOwner)}},
+	}
+	return openStarted(t, cfg, factory), factory, clock
+}
+
+func publishOwnerCoefficient(t *testing.T, owner *ownerInstance, coefficient string) {
+	t.Helper()
+	ctx := context.Background()
+	old := owner.current
+	owner.current = v1.CandidateID("candidate:primary:published")
+	tx, err := owner.session.Publisher().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := v1.PublicationBatch{
+		FactUpserts:     []v1.FactCandidate{owner.fact(string(owner.current), "1", coefficient)},
+		FactWithdrawals: []v1.CandidateID{old},
+		ObservedAt:      timePoint(owner.f.clock.Now()),
+	}
+	if err := tx.Stage(batch); err != nil {
+		_ = tx.Abort(ctx)
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func hierarchyTraversal() graph.TraversalRequest {
+	return graph.TraversalRequest{
+		Entry: graph.EntryPoint{Kind: graph.EntryLensRoots}, Lens: "lens.installation_hierarchy",
+		Direction: graph.DirectionBoth, Depth: 4, PageSize: 64,
+	}
+}
+
+func TestPinnedGraphReadsRepeatTheUnpinnedPage(t *testing.T) {
+	ctx := context.Background()
+	site, _, _ := openOwnerHost(t)
+	defer func() { _ = site.Close(ctx) }()
+	api := site.Tree()
+
+	listed, err := api.ListResources(ctx, graph.ListRequest{PageSize: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listed.Page.CutID == "" || len(listed.Page.Resources) == 0 {
+		t.Fatalf("unpinned listing = %+v", listed.Page)
+	}
+	pin := listed.Page.CutID
+	again, err := api.ListResources(ctx, graph.ListRequest{CutID: &pin, PageSize: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(again, listed) {
+		t.Fatalf("pinned listing = %+v, unpinned %+v", again.Page.CutID, listed.Page.CutID)
+	}
+
+	traversal := hierarchyTraversal()
+	traversed, err := api.Traverse(ctx, traversal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if traversed.Page.CutID == "" {
+		t.Fatal("unpinned traversal has no cut")
+	}
+	pin = traversed.Page.CutID
+	traversal.CutID = &pin
+	traversedAgain, err := api.Traverse(ctx, traversal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(traversedAgain, traversed) {
+		t.Fatalf("pinned traversal cut %s, unpinned %s", traversedAgain.Page.CutID, traversed.Page.CutID)
+	}
+
+	lens := lensRequest()
+	lens.PageSize = 64
+	retrieved, err := api.RetrieveLens(ctx, lens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retrieved.Cut.CutID == "" || len(retrieved.Resources) == 0 {
+		t.Fatalf("unpinned lens = %+v", retrieved.Cut)
+	}
+	pin = retrieved.Cut.CutID
+	lens.CutID = &pin
+	retrievedAgain, err := api.RetrieveLens(ctx, lens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(retrievedAgain, retrieved) {
+		t.Fatalf("pinned lens cut %s, unpinned %s", retrievedAgain.Cut.CutID, retrieved.Cut.CutID)
+	}
+}
+
+func TestPinnedReadStaysOnTheEarlierCut(t *testing.T) {
+	ctx := context.Background()
+	site, factory, _ := openOwnerHost(t)
+	defer func() { _ = site.Close(ctx) }()
+	api := site.Tree()
+
+	first, err := api.ListResources(ctx, graph.ListRequest{PageSize: 64})
+	if err != nil || first.Page.CutID == "" {
+		t.Fatalf("first listing %v", err)
+	}
+	opened, err := api.Capture(ctx, tree.CutOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = opened.Close() }()
+
+	owners := factory.ownerInstances()
+	if len(owners) != 1 {
+		t.Fatalf("owners = %d", len(owners))
+	}
+	publishOwnerCoefficient(t, owners[0], "29415")
+
+	newer, err := api.ListResources(ctx, graph.ListRequest{PageSize: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newer.Page.CutID == "" || newer.Page.CutID == first.Page.CutID || reflect.DeepEqual(newer, first) {
+		t.Fatalf("newer listing cut %s, earlier %s", newer.Page.CutID, first.Page.CutID)
+	}
+	earlier := first.Page.CutID
+	held, err := api.ListResources(ctx, graph.ListRequest{CutID: &earlier, PageSize: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(held, first) {
+		t.Fatalf("pinned earlier cut %s, want %s", held.Page.CutID, first.Page.CutID)
+	}
+
+	named := newer.Page.CutID
+	through, err := opened.ListResources(ctx, graph.ListRequest{CutID: &named, PageSize: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(through, newer) {
+		t.Fatalf("open cut naming %s served %s", named, through.Page.CutID)
+	}
+	own, err := opened.ListResources(ctx, graph.ListRequest{PageSize: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if own.Page.CutID != first.Page.CutID || own.Page.CutID == through.Page.CutID {
+		t.Fatalf("open cut's own page %s, named page %s", own.Page.CutID, through.Page.CutID)
+	}
+}
+
+func TestPinnedReadConflictNamesTheRevision(t *testing.T) {
+	ctx := context.Background()
+	site, factory, clock := openOwnerHost(t)
+	defer func() { _ = site.Close(ctx) }()
+	api := site.Tree()
+
+	first, err := api.ListResources(ctx, graph.ListRequest{PageSize: 64})
+	if err != nil || first.Page.CutID == "" {
+		t.Fatalf("first listing %v", err)
+	}
+	owners := factory.ownerInstances()
+	if len(owners) != 1 {
+		t.Fatalf("owners = %d", len(owners))
+	}
+	publishOwnerCoefficient(t, owners[0], "29415")
+	demoted := clock.Now()
+	newer, err := api.ListResources(ctx, graph.ListRequest{PageSize: 64})
+	if err != nil || newer.Page.CutID == first.Page.CutID {
+		t.Fatalf("newer cut %s err %v", newer.Page.CutID, err)
+	}
+
+	sum := sha256.Sum256([]byte("pinned read never served"))
+	missing := v1.Digest("sha256:" + hex.EncodeToString(sum[:]))
+	_, err = api.ListResources(ctx, graph.ListRequest{CutID: &missing, PageSize: 1})
+	if v1.ErrorIdentifier(err) != v1.RevisionConflict || strings.Contains(err.Error(), "expired at") || !strings.Contains(err.Error(), string(missing)) {
+		t.Fatalf("never served = %v", err)
+	}
+
+	clock.set(demoted.Add(graph.CutRetention))
+	earlier := first.Page.CutID
+	_, err = api.ListResources(ctx, graph.ListRequest{CutID: &earlier, PageSize: 1})
+	if v1.ErrorIdentifier(err) != v1.RevisionConflict || !strings.Contains(err.Error(), string(earlier)) {
+		t.Fatalf("expired pin = %v", err)
+	}
+}
