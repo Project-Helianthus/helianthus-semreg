@@ -285,6 +285,110 @@ func TestCutIDPinRejectsAFilteredTokenOfTheSharedReference(t *testing.T) {
 	}
 }
 
+// TestCutIDPinRejectsAFilteredTokenIssuedBeforeTheUnfilteredCapture is the
+// other capture order. The filtered capture issues the token, then the
+// unfiltered capture of that same reference is stored. A digest continuation
+// still rejects the filtered token. The full reference still continues it,
+// and a token issued from the unfiltered capture still continues.
+func TestCutIDPinRejectsAFilteredTokenIssuedBeforeTheUnfilteredCapture(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc := openService(t, clock)
+	if err := svc.Install(ctx, installationPlan(t)); err != nil {
+		t.Fatal(err)
+	}
+	assets := installedAssets(t, svc)
+	request := graph.LensRequest{
+		Lens: "lens.equipment_composition", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 1,
+	}
+	filtered, err := svc.CaptureView(ctx, driver.Filter{Assets: assets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered.Filter.Assets) == 0 || filtered.Ref.CutID == "" {
+		t.Fatalf("filtered capture %+v", filtered.Ref)
+	}
+	filteredPage, err := svc.RetrieveLens(ctx, filtered.Ref, request)
+	if err != nil || filteredPage.NextPage == nil || filteredPage.Cut.CutID != filtered.Ref.CutID {
+		t.Fatalf("filtered token page %+v %v", filteredPage.Cut, err)
+	}
+	clock.advance(time.Second)
+	unfiltered, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(unfiltered.Ref, filtered.Ref) || len(unfiltered.Filter.Assets) != 0 || reflect.DeepEqual(unfiltered.Evaluation, filtered.Evaluation) {
+		t.Fatalf("unfiltered %+v %+v, filtered %+v", unfiltered.Ref, unfiltered.Filter, filtered.Ref)
+	}
+	api, err := tree.New(tree.Config{
+		Registry:   tree.RegistryConfig{Installation: "installation.test", Bridge: "bridge.test", Incarnation: "incarnation.test", Lifecycle: &hostLifecycle{}},
+		Cuts:       &hostCuts{svc: svc},
+		Operations: &hostOperations{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := filtered.Ref.CutID
+	rejected, err := api.RetrieveLens(ctx, graph.LensRequest{
+		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: request.Depth,
+		PageSize: request.PageSize, CutID: &shared, PageToken: *filteredPage.NextPage,
+	})
+	if err == nil {
+		t.Fatalf("digest pin served %+v for a token issued before the unfiltered capture", rejected.Cut)
+	}
+	requireIdent(t, err, v1.RevisionConflict)
+	if !strings.Contains(err.Error(), string(shared)) {
+		t.Fatal(err)
+	}
+	continued, err := svc.RetrieveLens(ctx, filtered.Ref, graph.LensRequest{
+		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: request.Depth,
+		PageSize: request.PageSize, PageToken: *filteredPage.NextPage,
+	})
+	if err != nil || continued.Cut.CutID != filtered.Ref.CutID {
+		t.Fatalf("full reference continuation %+v %v", continued.Cut, err)
+	}
+	unfilteredPage, err := api.RetrieveLens(ctx, graph.LensRequest{
+		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: request.Depth,
+		PageSize: request.PageSize, CutID: &shared,
+	})
+	if err != nil || unfilteredPage.NextPage == nil || *unfilteredPage.NextPage == *filteredPage.NextPage {
+		t.Fatalf("unfiltered token page %+v %v", unfilteredPage.Cut, err)
+	}
+	held, err := api.RetrieveLens(ctx, graph.LensRequest{
+		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: request.Depth,
+		PageSize: request.PageSize, CutID: &shared, PageToken: *unfilteredPage.NextPage,
+	})
+	if err != nil || held.Cut.CutID != unfiltered.Ref.CutID {
+		t.Fatalf("unfiltered continuation %+v %v", held.Cut, err)
+	}
+}
+
+func installedAssets(t *testing.T, svc *Service) []v1.AssetID {
+	t.Helper()
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	seen := map[v1.AssetID]bool{}
+	var out []v1.AssetID
+	add := func(id v1.AssetID) {
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	for id := range svc.kernels {
+		add(id)
+	}
+	for id := range svc.known {
+		add(id)
+	}
+	if len(out) == 0 {
+		t.Fatal("installation has no asset")
+	}
+	return out
+}
+
 // TestCutIDPinDoesNotRebuildAMissingUnfilteredView pins the case where the
 // only stored views of a cut id are filtered. The id-only read is
 // revision_conflict naming that revision. It does not capture, and a later
@@ -1525,6 +1629,238 @@ func TestUnpagedCapturesDoNotGrowEvaluationHistory(t *testing.T) {
 	}
 	if n := heldEvaluations(svc); n != 0 {
 		t.Fatalf("expired token evaluations = %d", n)
+	}
+}
+
+// TestSessionLensStaysOnTheCaptureEvaluation pins a session capture, moves
+// the clock past freshness, and lets another caller recapture the same
+// reference. The session's digest lens stays on the evaluation of its own
+// capture. The other caller's lens is the later evaluation.
+func TestSessionLensStaysOnTheCaptureEvaluation(t *testing.T) {
+	t.Run("unfiltered recapture", func(t *testing.T) {
+		sessionLensAfterRecapture(t, false)
+	})
+	t.Run("covering filter", func(t *testing.T) {
+		sessionLensAfterRecapture(t, true)
+	})
+}
+
+func sessionLensAfterRecapture(t *testing.T, covering bool) {
+	t.Helper()
+	ctx := context.Background()
+	clock := newTestClock()
+	svc := openService(t, clock)
+	node := memberNode(t, svc, "unit.one", "slot.one")
+	publisher := openPlain(t, svc, "unit.one", "asset:one", "source:one", "epoch:one", "1")
+	fact := keepFresh(observedFact(publisher.spec, "candidate:one", "binding:one", "1", "32165", clock.Now(), 1000))
+	fact.Times.ReceiptMonotonic = monoNS(1000)
+	fact.Times.EvaluateMonotonic = monoNS(1000)
+	fact.FreshnessPolicy.FreshForNS = "1000"
+	fact.FreshnessPolicy.RetainForNS = "5000"
+	publishFact(t, publisher, "binding:one", declareFact(node, node, "path.one", 30, fact), fact)
+	// Two equipment resources make the lens page token carry the evaluation.
+	// One resource fits on the page, and the two evaluations then return the
+	// same document.
+	equipment, err := svc.OpenSession(SessionSpec{
+		Driver: testKind, Instance: "unit.equipment", Asset: "asset:equipment",
+		Source: "source:equipment", Epoch: "epoch:equipment", Generation: "1", Graph: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, err := svc.operatorResource("resource:one", "resource.equipment", "slot.resource.one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := svc.operatorResource("resource:two", "resource.equipment", "slot.resource.two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit(t, equipment, func(b *v1.PublicationBatch) {
+		b.SourceUpserts = []v1.SourceDescriptor{descriptorOf(equipment.spec, "registry:equipment")}
+		b.ResourceUpserts = []v1.Resource{one, two}
+	}, nil)
+	reader, err := svc.OpenSession(SessionSpec{
+		Driver: testKind, Instance: "unit.reader", Asset: "asset:reader",
+		Source: "source:reader", Epoch: "epoch:reader", Generation: "1",
+		Validators: []v1.PackValidator{labValidator{}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	captured, err := reader.Input().Capture(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captured.Ref.CutID == "" || len(captured.Ref.NotIncluded) == 0 {
+		t.Fatalf("session capture %+v", captured.Ref)
+	}
+	original, err := svc.Lookup(ctx, captured.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freshnessAt(t, original, "asset:one", "candidate:one") != v1.FreshnessFresh {
+		t.Fatal("the session capture is already stale")
+	}
+	request := graph.LensRequest{
+		Lens: "lens.equipment_composition", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 1,
+	}
+	before, err := reader.Input().RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request)
+	if err != nil || before.Cut.CutID != captured.Ref.CutID || before.NextPage == nil {
+		t.Fatalf("session lens %+v %v", before.Cut, err)
+	}
+	clock.advance(2000 * time.Nanosecond)
+	filter := driver.Filter{}
+	if covering {
+		filter = driver.Filter{Assets: assetsIn(original)}
+	}
+	again, err := svc.CaptureView(ctx, filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(again.Ref, captured.Ref) || reflect.DeepEqual(again.Evaluation, original.Evaluation) {
+		t.Fatalf("recapture %+v evaluation %s, session %+v evaluation %s", again.Ref, again.Evaluation.EvaluateMonotonic.Nanoseconds, captured.Ref, original.Evaluation.EvaluateMonotonic.Nanoseconds)
+	}
+	if covering && len(again.Filter.Assets) == 0 {
+		t.Fatal("the other caller was unfiltered")
+	}
+	if freshnessAt(t, again, "asset:one", "candidate:one") != v1.FreshnessStale {
+		t.Fatal("the other capture is still fresh")
+	}
+	after, err := reader.Input().RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(after, before) {
+		t.Fatalf("session lens %+v, own capture %+v", after.Cut, before.Cut)
+	}
+	later, err := svc.RetrieveLens(ctx, again.Ref, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reflect.DeepEqual(later, before) {
+		t.Fatal("the later evaluation produced the same lens as the session capture")
+	}
+	if freshnessAt(t, original, "asset:one", "candidate:one") != v1.FreshnessFresh {
+		t.Fatal("saving the session view did not keep its evaluation")
+	}
+}
+
+// TestCutIDPinKeepsEachDiscriminatorAlone pins idOnly one field at a time.
+// CutID alone is the graph pin. Completeness, a member vector, or an omission
+// vector, each with nothing else beside the cut id, is a full reference.
+// Dropping any one of those three checks would serve the pin for that ref.
+func TestCutIDPinKeepsEachDiscriminatorAlone(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc, session, device := factService(t, clock)
+	publishRevision(t, session, device, "1", "32165", clock.Now())
+	openPlain(t, svc, "unit.held", "asset:held", "source:held", "epoch:held", "1")
+	first, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Ref.CutID == "" || first.Ref.Completeness == "" || len(first.Ref.Members) == 0 || len(first.Ref.NotIncluded) == 0 {
+		t.Fatalf("capture %+v", first.Ref)
+	}
+	idOnlyRef := graph.CutRef{CutID: first.Ref.CutID}
+	if !idOnly(idOnlyRef) {
+		t.Fatal("cut id alone is not the graph pin")
+	}
+	got, err := svc.Lookup(ctx, idOnlyRef)
+	if err != nil || !reflect.DeepEqual(got.Ref, first.Ref) {
+		t.Fatalf("cut id alone = %+v %v", got.Ref, err)
+	}
+	// Completeness: a ref that carries only this field is not id-only.
+	// Removing the completeness check from idOnly serves the pin here.
+	completeness := graph.CutRef{CutID: first.Ref.CutID, Completeness: first.Ref.Completeness}
+	if first.Ref.Completeness == graph.CutComplete {
+		completeness.Completeness = graph.CutPartial
+	}
+	if idOnly(completeness) {
+		t.Fatal("completeness alone was treated as a cut id")
+	}
+	if _, err := svc.Lookup(ctx, completeness); v1.ErrorIdentifier(err) != v1.RevisionConflict {
+		t.Fatalf("completeness alone = %v", err)
+	}
+	// Members: one member and no completeness or omission.
+	// Removing the member check from idOnly serves the pin here.
+	members := graph.CutRef{CutID: first.Ref.CutID, Members: []graph.CutMember{first.Ref.Members[0]}}
+	if idOnly(members) {
+		t.Fatal("a member vector alone was treated as a cut id")
+	}
+	if _, err := svc.Lookup(ctx, members); v1.ErrorIdentifier(err) != v1.RevisionConflict {
+		t.Fatalf("member vector alone = %v", err)
+	}
+	// NotIncluded: one omission and no completeness or member.
+	// Removing the omission check from idOnly serves the pin here.
+	omission := graph.CutRef{CutID: first.Ref.CutID, NotIncluded: []graph.NotIncludedAsset{first.Ref.NotIncluded[0]}}
+	if idOnly(omission) {
+		t.Fatal("an omission vector alone was treated as a cut id")
+	}
+	if _, err := svc.Lookup(ctx, omission); v1.ErrorIdentifier(err) != v1.RevisionConflict {
+		t.Fatalf("omission vector alone = %v", err)
+	}
+}
+
+// TestFilteredRecaptureBeforeExpiryKeepsThePinWhenAReadSamplesLater is the
+// expiry decision with one clock sample. Retain runs before the unfiltered
+// pin's deadline. A store read in the gap after Retain samples the clock at
+// that deadline. The pin still resolves: the read's sample is not Retain's.
+func TestFilteredRecaptureBeforeExpiryKeepsThePinWhenAReadSamplesLater(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc, session, device := factService(t, clock)
+	first := publishAndCapture(t, svc, session, device, "1", "32165", clock.Now())
+	extra := openPlain(t, svc, "unit.extra", "asset:extra", "source:extra", "epoch:extra", "1")
+	commit(t, extra, func(b *v1.PublicationBatch) {
+		b.SourceUpserts = []v1.SourceDescriptor{descriptorOf(extra.spec, "registry:extra")}
+	}, nil)
+	newer, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newer.Ref.CutID == first.Ref.CutID {
+		t.Fatal("the later publication did not change the cut")
+	}
+	storeExpiry := clock.Now().Add(graph.CutRetention)
+	// evaluation, retention index, probe, then Retain. Retain is the fourth
+	// sample and is one nanosecond before the store expiry. The probe is
+	// earlier, so the unfiltered body is still retained.
+	clock.set(storeExpiry.Add(-5 * time.Nanosecond))
+	clock.stepBy(time.Nanosecond)
+	clock.startTrace()
+	svc.afterRetain = func() {
+		clock.stepBy(0)
+		clock.set(storeExpiry)
+		if _, err := svc.store.ListResources(graph.ListRequest{CutID: &first.Ref.CutID, PageSize: 1}); err != nil {
+			t.Errorf("store read in the retain gap: %v", err)
+		}
+	}
+	defer func() { svc.afterRetain = nil }()
+	assets := make([]v1.AssetID, 0, len(first.Ref.Members))
+	for _, member := range first.Ref.Members {
+		assets = append(assets, member.AssetID)
+	}
+	recaptured, err := svc.CaptureView(ctx, driver.Filter{Assets: assets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	samples := clock.samples()
+	if len(samples) < 5 || !samples[3].Before(storeExpiry) || samples[4].Before(storeExpiry) {
+		t.Fatalf("retain sample and the later read = %v, store expiry %s", samples, storeExpiry.Format(time.RFC3339Nano))
+	}
+	if recaptured.Ref.CutID != first.Ref.CutID || len(recaptured.Filter.Assets) == 0 {
+		t.Fatalf("filtered recapture %+v, want %s", recaptured.Ref, first.Ref.CutID)
+	}
+	pinned, err := svc.Lookup(ctx, graph.CutRef{CutID: first.Ref.CutID})
+	if err != nil || pinned.Ref.CutID != first.Ref.CutID || len(pinned.Filter.Assets) != 0 {
+		t.Fatalf("digest pin %+v %v", pinned.Ref, err)
+	}
+	held, err := svc.Lookup(ctx, recaptured.Ref)
+	if err != nil || !reflect.DeepEqual(held.Ref, recaptured.Ref) {
+		t.Fatalf("full reference %+v %v", held.Ref, err)
 	}
 }
 

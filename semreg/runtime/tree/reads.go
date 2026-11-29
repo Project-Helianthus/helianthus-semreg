@@ -39,6 +39,43 @@ func omissions(view CutView) []graph.NotIncludedAsset {
 	return append([]graph.NotIncludedAsset(nil), view.Ref.NotIncluded...)
 }
 
+// listFromCapture reads one capture's cut and members. The shared store can
+// already hold a later body of the same digest, and reading it would return
+// that body's completeness beside this capture's omissions. A continuation
+// token is recorded on the view's store so capacity eviction still sees it.
+// That recording's page is not the one returned.
+func listFromCapture(view CutView, digest semreg.Digest, request graph.ListRequest) (graph.ResourcePage, error) {
+	request.CutID = &digest
+	if view.Cut == nil || view.Catalog == nil {
+		return view.Store.ListResources(request)
+	}
+	page, err := graph.ListResources(view.Cut, view.Members, view.Catalog, request)
+	if err != nil {
+		return graph.ResourcePage{}, err
+	}
+	if page.NextPage != "" && view.Store != nil {
+		_, _ = view.Store.ListResources(request)
+	}
+	return page, nil
+}
+
+// traverseFromCapture reads one capture's cut and members, as listFromCapture
+// does for a listing.
+func traverseFromCapture(view CutView, digest semreg.Digest, request graph.TraversalRequest) (graph.TraversalPage, error) {
+	request.CutID = &digest
+	if view.Cut == nil || view.Catalog == nil {
+		return view.Store.Traverse(request)
+	}
+	page, err := graph.Traverse(view.Cut, view.Members, view.Catalog, request)
+	if err != nil {
+		return graph.TraversalPage{}, err
+	}
+	if page.NextPage != "" && view.Store != nil {
+		_, _ = view.Store.Traverse(request)
+	}
+	return page, nil
+}
+
 // conflict names the pinned revision, and its expiry when the cut source says
 // when it expired, in a revision_conflict.
 func conflict(pinned semreg.Digest, err error) error {
@@ -80,8 +117,7 @@ func (c *TreeCut) ListResources(ctx context.Context, request graph.ListRequest) 
 	if err != nil {
 		return ListResult{}, err
 	}
-	request.CutID = &digest
-	page, err := view.Store.ListResources(request)
+	page, err := listFromCapture(view, digest, request)
 	if err != nil {
 		return ListResult{}, conflict(digest, err)
 	}
@@ -94,8 +130,7 @@ func (c *TreeCut) Traverse(ctx context.Context, request graph.TraversalRequest) 
 	if err != nil {
 		return TraversalResult{}, err
 	}
-	request.CutID = &digest
-	page, err := view.Store.Traverse(request)
+	page, err := traverseFromCapture(view, digest, request)
 	if err != nil {
 		return TraversalResult{}, conflict(digest, err)
 	}
@@ -223,8 +258,7 @@ func (t *Tree) ListResources(ctx context.Context, request graph.ListRequest) (Li
 	if err != nil {
 		return ListResult{}, err
 	}
-	request.CutID = &digest
-	page, err := view.Store.ListResources(request)
+	page, err := listFromCapture(view, digest, request)
 	if err != nil {
 		return ListResult{}, conflict(digest, err)
 	}
@@ -237,8 +271,7 @@ func (t *Tree) Traverse(ctx context.Context, request graph.TraversalRequest) (Tr
 	if err != nil {
 		return TraversalResult{}, err
 	}
-	request.CutID = &digest
-	page, err := view.Store.Traverse(request)
+	page, err := traverseFromCapture(view, digest, request)
 	if err != nil {
 		return TraversalResult{}, conflict(digest, err)
 	}

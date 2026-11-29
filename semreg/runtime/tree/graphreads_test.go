@@ -1,6 +1,7 @@
 package tree_test
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 )
 
@@ -220,6 +222,114 @@ func TestLensPageTwoAfterClockAdvanceAndAfterPublication(t *testing.T) {
 	}
 	if len(second.Resources) != 1 || second.Resources[0].Resource.ResourceID == first.Resources[0].Resource.ResourceID {
 		t.Fatalf("page two = %+v", second.Resources)
+	}
+}
+
+// racedCuts returns one capture from Lookup while its store already holds a
+// later body of the same digest. Capture returns a different digest, so an
+// open cut that names the raced id goes through lookup.
+type racedCuts struct {
+	lookup tree.CutView
+	other  tree.CutView
+}
+
+func (r racedCuts) Capture(context.Context, driver.Filter) (tree.CutView, error) {
+	return r.other, nil
+}
+
+func (r racedCuts) Lookup(context.Context, graph.CutRef) (tree.CutView, error) {
+	return r.lookup, nil
+}
+
+func (r racedCuts) Resume(context.Context, driver.Cursor, driver.Filter) (driver.Changes, error) {
+	return driver.Changes{}, nil
+}
+
+// TestPinnedReadServesTheCaptureItLookedUp pins a list and a traversal whose
+// lookup still names the earlier capture while the shared store has already
+// retained a later body of that digest. Completeness and omissions are the
+// earlier capture's, on the tree entry and through an open cut that names it.
+func TestPinnedReadServesTheCaptureItLookedUp(t *testing.T) {
+	w := threeResourceWorld(t)
+	earlier, err := w.cuts.build(driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if earlier.Ref.Completeness != graph.CutComplete || len(earlier.Ref.NotIncluded) != 0 || earlier.Cut == nil {
+		t.Fatalf("earlier capture %+v", earlier.Ref)
+	}
+	w.cuts.declared["asset.pending"] = graph.NotIncludedSourceUnavailable
+	later, err := w.cuts.build(driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if later.Ref.CutID != earlier.Ref.CutID || later.Ref.Completeness != graph.CutPartial || len(later.Ref.NotIncluded) != 1 {
+		t.Fatalf("later capture %+v, earlier %s", later.Ref, earlier.Ref.CutID)
+	}
+	stored, err := w.cuts.store.ListResources(graph.ListRequest{CutID: &earlier.Ref.CutID, PageSize: 10})
+	if err != nil || stored.Completeness != graph.CutPartial {
+		t.Fatalf("store completeness = %s %v", stored.Completeness, err)
+	}
+	w.cuts.add(equipmentAsset("asset.b", "res:eq-b"))
+	other, err := w.cuts.build(driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.Ref.CutID == earlier.Ref.CutID {
+		t.Fatal("the open cut shares the raced digest")
+	}
+	// The looked-up view is the earlier capture. Its store is the shared one,
+	// which now retains the later body under the same digest.
+	if _, err := w.cuts.store.ListResources(graph.ListRequest{CutID: &earlier.Ref.CutID, PageSize: 10}); err != nil || earlier.Store != w.cuts.store {
+		t.Fatal("the earlier view does not point at the shared store")
+	}
+	api, err := tree.New(tree.Config{
+		Registry:   tree.RegistryConfig{Installation: installation, Bridge: bridge, Incarnation: incarnation, Lifecycle: w.life},
+		Cuts:       racedCuts{lookup: earlier, other: other},
+		Operations: w.ops,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := earlier.Ref.CutID
+	listed, err := api.ListResources(ctx, graph.ListRequest{CutID: &pin, PageSize: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listed.Page.Completeness != graph.CutComplete || len(listed.NotIncluded) != 0 || listed.Page.CutID != pin {
+		t.Fatalf("pinned list %s omissions %+v", listed.Page.Completeness, listed.NotIncluded)
+	}
+	traversal := graph.TraversalRequest{
+		Entry: graph.EntryPoint{Kind: graph.EntrySites}, Lens: lensHierarchy,
+		Direction: graph.DirectionBoth, Depth: 4, PageSize: 10, CutID: &pin,
+	}
+	traversed, err := api.Traverse(ctx, traversal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if traversed.Page.Completeness != graph.CutComplete || len(traversed.NotIncluded) != 0 || traversed.Page.CutID != pin {
+		t.Fatalf("pinned traversal %s omissions %+v", traversed.Page.Completeness, traversed.NotIncluded)
+	}
+	opened, err := api.Capture(ctx, tree.CutOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mustDigest(t, opened) == pin {
+		t.Fatal("the open cut is the raced digest")
+	}
+	through, err := opened.ListResources(ctx, graph.ListRequest{CutID: &pin, PageSize: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if through.Page.Completeness != graph.CutComplete || len(through.NotIncluded) != 0 {
+		t.Fatalf("open cut naming the pin listed %s omissions %+v", through.Page.Completeness, through.NotIncluded)
+	}
+	traversedThrough, err := opened.Traverse(ctx, traversal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if traversedThrough.Page.Completeness != graph.CutComplete || len(traversedThrough.NotIncluded) != 0 {
+		t.Fatalf("open cut naming the pin traversed %s omissions %+v", traversedThrough.Page.Completeness, traversedThrough.NotIncluded)
 	}
 }
 
