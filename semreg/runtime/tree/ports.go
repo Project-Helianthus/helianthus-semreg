@@ -17,14 +17,35 @@ import (
 // catalog held with that cut) and the evaluation context of the captured owner
 // view, retained with that view.
 type CutView struct {
-	Ref           graph.CutRef
-	Cut           *graph.Cut
-	Members       []semreg.Snapshot
-	Store         *graph.CutStore
-	Catalog       *graph.Catalog
-	Evaluation    semreg.EvaluationContext
+	Ref        graph.CutRef
+	Cut        *graph.Cut
+	Members    []semreg.Snapshot
+	Store      *graph.CutStore
+	Catalog    *graph.Catalog
+	Evaluation semreg.EvaluationContext
+	// Evaluations are the contexts a lens page token of this cut may still
+	// bind, beginning with Evaluation. Empty means only Evaluation is tried.
+	Evaluations   []semreg.EvaluationContext
 	Cursor        driver.Cursor
 	SettingRoutes []driver.SettingRoute
+	// OnToken reports that a lens page token was issued for eval of ref.
+	// Nil when the cut source does not retain evaluations.
+	OnToken func(ref graph.CutRef, eval semreg.EvaluationContext)
+	// LensAttempts are other retained captures of this cut. A page token binds
+	// the omission vector of the capture that issued it.
+	LensAttempts []LensAttempt
+}
+
+// LensAttempt is one retained capture a lens page token of the same cut may
+// still bind. Cut and Members are the body of that capture. A continuation
+// reads them, so a later capture of the same digest cannot change the
+// completeness the token resumes.
+type LensAttempt struct {
+	Ref         graph.CutRef
+	Cut         *graph.Cut
+	Members     []semreg.Snapshot
+	NotIncluded []graph.NotIncludedAsset
+	Evaluations []semreg.EvaluationContext
 }
 
 // CutSource is the injected cut port. Capture reads the newest cut inside the

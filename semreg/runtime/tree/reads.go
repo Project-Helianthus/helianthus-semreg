@@ -121,14 +121,86 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 	if err != nil {
 		return graph.LensResult{}, err
 	}
-	request.CutID = &digest
-	request.Members = members
-	request.NotIncluded = omissions(view)
-	result, err := graph.RetrieveLens(view.Store, view.Catalog, request, view.Evaluation)
-	if err != nil {
-		return graph.LensResult{}, conflict(digest, err)
+	type attempt struct {
+		ref         graph.CutRef
+		store       *graph.CutStore
+		members     []semreg.Snapshot
+		notIncluded []graph.NotIncludedAsset
+		evals       []semreg.EvaluationContext
 	}
-	return result, nil
+	attempts := []attempt{{
+		ref:         view.Ref,
+		store:       view.Store,
+		members:     members,
+		notIncluded: omissions(view),
+		evals:       lensEvals(view, request.PageToken != ""),
+	}}
+	if request.PageToken != "" {
+		for _, extra := range view.LensAttempts {
+			// The shared store holds the newest body of this digest. A token
+			// bound to an earlier capture has to read that capture's cut, or
+			// the resumed page reports the newer completeness.
+			store := view.Store
+			body := members
+			if extra.Cut != nil {
+				body, err = cloneSnapshots(extra.Members)
+				if err != nil {
+					return graph.LensResult{}, err
+				}
+				store = graph.NewCutStore(nil)
+				if err = store.Retain(extra.Cut, body, view.Catalog); err != nil {
+					return graph.LensResult{}, err
+				}
+			}
+			attempts = append(attempts, attempt{
+				ref: extra.Ref, store: store, members: body,
+				notIncluded: append([]graph.NotIncludedAsset(nil), extra.NotIncluded...),
+				evals:       extra.Evaluations,
+			})
+		}
+	}
+	var last error
+	for _, attempt := range attempts {
+		req := request
+		req.CutID = &digest
+		req.Members = attempt.members
+		req.NotIncluded = append([]graph.NotIncludedAsset(nil), attempt.notIncluded...)
+		if len(attempt.evals) == 0 {
+			continue
+		}
+		for _, eval := range attempt.evals {
+			result, err := graph.RetrieveLens(attempt.store, view.Catalog, req, eval)
+			if err == nil {
+				if result.NextPage != nil && attempt.store != view.Store && view.Store != nil {
+					// The page was read from the earlier capture. Its next
+					// token was minted on the temporary store, which is
+					// discarded. Replaying the same request on the shared
+					// store mints that token again and records it there, so
+					// capacity eviction still sees it after the token that
+					// opened this page expires. The replay's page is not the
+					// one returned: the shared body reports the newer
+					// completeness.
+					_, _ = graph.RetrieveLens(view.Store, view.Catalog, req, eval)
+				}
+				if result.NextPage != nil && view.OnToken != nil {
+					view.OnToken(attempt.ref, eval)
+				}
+				return result, nil
+			}
+			last = err
+			if request.PageToken == "" || semreg.ErrorIdentifier(err) != semreg.RevisionConflict {
+				return graph.LensResult{}, conflict(digest, err)
+			}
+		}
+	}
+	return graph.LensResult{}, conflict(digest, last)
+}
+
+func lensEvals(view CutView, token bool) []semreg.EvaluationContext {
+	if token && len(view.Evaluations) > 0 {
+		return view.Evaluations
+	}
+	return []semreg.EvaluationContext{view.Evaluation}
 }
 
 // Catalog reads the element catalog held with the cut.

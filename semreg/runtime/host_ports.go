@@ -45,7 +45,10 @@ var _ tree.CutSource = (*hostCuts)(nil)
 func (h *hostCuts) viewOf(v View) tree.CutView {
 	return tree.CutView{
 		Ref: v.Ref, Cut: v.Cut, Members: v.Members, Store: h.svc.store, Catalog: v.Catalog,
-		Evaluation: v.Evaluation, Cursor: v.Cursor, SettingRoutes: v.Routes,
+		Evaluation: v.Evaluation, Evaluations: lensContexts(v), Cursor: v.Cursor, SettingRoutes: v.Routes,
+		OnToken: func(ref graph.CutRef, eval semreg.EvaluationContext) {
+			h.svc.noteLensToken(ref, eval)
+		},
 	}
 }
 
@@ -104,7 +107,29 @@ func (h *hostCuts) Lookup(ctx context.Context, ref graph.CutRef) (tree.CutView, 
 	if err != nil {
 		return tree.CutView{}, err
 	}
-	return h.viewOf(view), nil
+	out := h.viewOf(view)
+	if idOnly(ref) {
+		out.LensAttempts = h.lensAttempts(view.Ref.CutID, view.Ref)
+	}
+	return out, nil
+}
+
+func (h *hostCuts) lensAttempts(id semreg.Digest, current graph.CutRef) []tree.LensAttempt {
+	others := h.svc.otherCaptures(id, current)
+	if len(others) == 0 {
+		return nil
+	}
+	out := make([]tree.LensAttempt, 0, len(others))
+	for _, view := range others {
+		out = append(out, tree.LensAttempt{
+			Ref:         view.Ref,
+			Cut:         view.Cut,
+			Members:     append([]semreg.Snapshot(nil), view.Members...),
+			NotIncluded: append([]graph.NotIncludedAsset(nil), view.Omissions...),
+			Evaluations: lensContexts(view),
+		})
+	}
+	return out
 }
 
 func (h *hostCuts) Resume(ctx context.Context, cursor driver.Cursor, filter driver.Filter) (driver.Changes, error) {
@@ -299,9 +324,17 @@ func (h *hostInput) Resume(ctx context.Context, cursor driver.Cursor, filter dri
 }
 
 func (h *hostInput) RetrieveLens(ctx context.Context, ref graph.CutRef, request graph.LensRequest) (graph.LensResult, error) {
+	ref, err := boundSessionRef(h.session, ref)
+	if err != nil {
+		return graph.LensResult{}, err
+	}
 	return h.scoped.RetrieveLens(ctx, ref, request)
 }
 
 func (h *hostInput) SumMembers(ctx context.Context, ref graph.CutRef, request graph.LensRequest, fact semreg.DefinitionRef, scope semreg.ResourceID) (graph.MemberSum, error) {
+	ref, err := boundSessionRef(h.session, ref)
+	if err != nil {
+		return graph.MemberSum{}, err
+	}
 	return h.scoped.SumMembers(ctx, ref, request, fact, scope)
 }
