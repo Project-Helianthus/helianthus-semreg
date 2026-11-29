@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
@@ -522,6 +523,157 @@ func TestFilteredRecaptureAfterCutRetentionIsFoundByItsReference(t *testing.T) {
 	held, err := svc.Lookup(ctx, recaptured.Ref)
 	if err != nil || !reflect.DeepEqual(held.Ref, recaptured.Ref) {
 		t.Fatalf("lookup of the recaptured reference = %+v %v", held.Ref, err)
+	}
+}
+
+// TestFilteredRecaptureOnTheExpiryBoundaryDoesNotRestoreTheUnfilteredPin is
+// the same recapture when the retention probe still sees the unfiltered view
+// and Retain runs at its expiry. The full reference resolves. The digest-only
+// pin does not: that view had expired, and the recapture must not put it back.
+func TestFilteredRecaptureOnTheExpiryBoundaryDoesNotRestoreTheUnfilteredPin(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc, session, device := factService(t, clock)
+	first := publishAndCapture(t, svc, session, device, "1", "32165", clock.Now())
+	extra := openPlain(t, svc, "unit.extra", "asset:extra", "source:extra", "epoch:extra", "1")
+	commit(t, extra, func(b *v1.PublicationBatch) {
+		b.SourceUpserts = []v1.SourceDescriptor{descriptorOf(extra.spec, "registry:extra")}
+	}, nil)
+	newer, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newer.Ref.CutID == first.Ref.CutID {
+		t.Fatal("the later publication did not change the cut")
+	}
+	expiry := clock.Now().Add(graph.CutRetention)
+	// CaptureView reads the clock for the evaluation, the retention index,
+	// the retention probe, then Retain. The probe is the third read and
+	// Retain the fourth, one nanosecond later, so the probe is still inside
+	// the retention and Retain is at the expiry.
+	clock.set(expiry.Add(-4 * time.Nanosecond))
+	clock.stepBy(time.Nanosecond)
+	clock.startTrace()
+	assets := make([]v1.AssetID, 0, len(first.Ref.Members))
+	for _, member := range first.Ref.Members {
+		assets = append(assets, member.AssetID)
+	}
+	recaptured, err := svc.CaptureView(ctx, driver.Filter{Assets: assets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.stepBy(0)
+	samples := clock.samples()
+	var before, atOrAfter bool
+	for _, sample := range samples {
+		if sample.Before(expiry) {
+			before = true
+			continue
+		}
+		atOrAfter = true
+	}
+	if !before || !atOrAfter {
+		t.Fatalf("clock samples did not cross %s: %v", expiry.Format(time.RFC3339Nano), samples)
+	}
+	if len(samples) < 4 || !samples[2].Before(expiry) || samples[3].Before(expiry) {
+		t.Fatalf("probe and retain samples = %v, expiry %s", samples, expiry.Format(time.RFC3339Nano))
+	}
+	if recaptured.Ref.CutID != first.Ref.CutID || len(recaptured.Filter.Assets) == 0 {
+		t.Fatalf("filtered recapture %+v, want %s", recaptured.Ref, first.Ref.CutID)
+	}
+	held, err := svc.Lookup(ctx, recaptured.Ref)
+	if err != nil || !reflect.DeepEqual(held.Ref, recaptured.Ref) {
+		t.Fatalf("full reference = %+v %v", held.Ref, err)
+	}
+	_, err = svc.Lookup(ctx, graph.CutRef{CutID: recaptured.Ref.CutID})
+	requireIdent(t, err, v1.RevisionConflict)
+	if !strings.Contains(err.Error(), string(recaptured.Ref.CutID)) {
+		t.Fatal(err)
+	}
+}
+
+// TestSameReferenceRecaptureRefreshesLookupCursors pins a filtered capture,
+// a publication to an asset outside that filter, and a recapture of the same
+// filter. The reference does not change. Lookup by that reference and lookup
+// with an empty reference both return the recapture's cursor.
+func TestSameReferenceRecaptureRefreshesLookupCursors(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc, session, device := factService(t, clock)
+	publishRevision(t, session, device, "1", "32165", clock.Now())
+	filter := driver.Filter{Assets: []v1.AssetID{"asset:unit.one"}}
+	first, err := svc.CaptureView(ctx, filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Filter.Assets) == 0 || first.Cursor == (driver.Cursor{}) {
+		t.Fatalf("filtered capture %+v cursor %+v", first.Ref, first.Cursor)
+	}
+	outside := openPlain(t, svc, "unit.outside", "asset:outside", "source:outside", "epoch:outside", "1")
+	commit(t, outside, func(b *v1.PublicationBatch) {
+		b.SourceUpserts = []v1.SourceDescriptor{descriptorOf(outside.spec, "registry:outside")}
+	}, nil)
+	again, err := svc.CaptureView(ctx, filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(again.Ref, first.Ref) || again.Cursor == first.Cursor {
+		t.Fatalf("recapture %+v cursor %+v, first %+v cursor %+v", again.Ref, again.Cursor, first.Ref, first.Cursor)
+	}
+	byRef, err := svc.Lookup(ctx, again.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byEmpty, err := svc.Lookup(ctx, graph.CutRef{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if byRef.Cursor != again.Cursor || byEmpty.Cursor != again.Cursor {
+		t.Fatalf("full cursor %+v, empty cursor %+v, recapture %+v", byRef.Cursor, byEmpty.Cursor, again.Cursor)
+	}
+}
+
+// TestHostLensContinuationKeepsTheFirstPageCut pins a host lens page of a
+// complete cut, then an asset registered with no snapshot. The next capture
+// keeps the digest and is partial. Resuming the original token returns the
+// first page's cut reference, including its completeness.
+func TestHostLensContinuationKeepsTheFirstPageCut(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc := openService(t, clock)
+	if err := svc.Install(ctx, installationPlan(t)); err != nil {
+		t.Fatal(err)
+	}
+	api, err := tree.New(tree.Config{
+		Registry:   tree.RegistryConfig{Installation: "installation.test", Bridge: "bridge.test", Incarnation: "incarnation.test", Lifecycle: &hostLifecycle{}},
+		Cuts:       &hostCuts{svc: svc},
+		Operations: &hostOperations{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := graph.LensRequest{
+		Lens: "lens.equipment_composition", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 1,
+	}
+	first, err := api.RetrieveLens(ctx, request)
+	if err != nil || first.NextPage == nil || first.Cut.Completeness != graph.CutComplete {
+		t.Fatalf("first page %+v %v", first.Cut, err)
+	}
+	openPlain(t, svc, "unit.held", "asset:held", "source:held", "epoch:held", "1")
+	again, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Ref.CutID != first.Cut.CutID || again.Ref.Completeness != graph.CutPartial || reflect.DeepEqual(again.Ref, first.Cut) {
+		t.Fatalf("partial recapture %+v, first page %+v", again.Ref, first.Cut)
+	}
+	pin := first.Cut.CutID
+	request.CutID = &pin
+	request.PageToken = *first.NextPage
+	continued, err := api.RetrieveLens(ctx, request)
+	if err != nil || !reflect.DeepEqual(continued.Cut, first.Cut) {
+		t.Fatalf("continuation %+v, first page %+v, %v", continued.Cut, first.Cut, err)
 	}
 }
 

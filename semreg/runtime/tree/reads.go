@@ -123,30 +123,53 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 	}
 	type attempt struct {
 		ref         graph.CutRef
+		store       *graph.CutStore
+		members     []semreg.Snapshot
 		notIncluded []graph.NotIncludedAsset
 		evals       []semreg.EvaluationContext
 	}
 	attempts := []attempt{{
 		ref:         view.Ref,
+		store:       view.Store,
+		members:     members,
 		notIncluded: omissions(view),
 		evals:       lensEvals(view, request.PageToken != ""),
 	}}
 	if request.PageToken != "" {
 		for _, extra := range view.LensAttempts {
-			attempts = append(attempts, attempt{ref: extra.Ref, notIncluded: extra.NotIncluded, evals: extra.Evaluations})
+			// The shared store holds the newest body of this digest. A token
+			// bound to an earlier capture has to read that capture's cut, or
+			// the resumed page reports the newer completeness.
+			store := view.Store
+			body := members
+			if extra.Cut != nil {
+				body, err = cloneSnapshots(extra.Members)
+				if err != nil {
+					return graph.LensResult{}, err
+				}
+				store = graph.NewCutStore(nil)
+				if err = store.Retain(extra.Cut, body, view.Catalog); err != nil {
+					return graph.LensResult{}, err
+				}
+			}
+			attempts = append(attempts, attempt{
+				ref: extra.Ref, store: store, members: body,
+				notIncluded: append([]graph.NotIncludedAsset(nil), extra.NotIncluded...),
+				evals:       extra.Evaluations,
+			})
 		}
 	}
 	var last error
 	for _, attempt := range attempts {
 		req := request
 		req.CutID = &digest
-		req.Members = members
+		req.Members = attempt.members
 		req.NotIncluded = append([]graph.NotIncludedAsset(nil), attempt.notIncluded...)
 		if len(attempt.evals) == 0 {
 			continue
 		}
 		for _, eval := range attempt.evals {
-			result, err := graph.RetrieveLens(view.Store, view.Catalog, req, eval)
+			result, err := graph.RetrieveLens(attempt.store, view.Catalog, req, eval)
 			if err == nil {
 				if result.NextPage != nil && view.OnToken != nil {
 					view.OnToken(attempt.ref, eval)

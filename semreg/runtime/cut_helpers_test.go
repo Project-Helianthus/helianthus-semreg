@@ -22,10 +22,12 @@ import (
 const testKind driver.DriverKind = "driver.test"
 
 type testClock struct {
-	mu   sync.Mutex
-	now  time.Time
-	mono uint64
-	fail error
+	mu    sync.Mutex
+	now   time.Time
+	mono  uint64
+	fail  error
+	step  time.Duration
+	trace []time.Time
 }
 
 func newTestClock() *testClock {
@@ -35,6 +37,13 @@ func newTestClock() *testClock {
 func (c *testClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.step != 0 {
+		c.now = c.now.Add(c.step)
+		c.mono += uint64(c.step)
+	}
+	if c.trace != nil {
+		c.trace = append(c.trace, c.now)
+	}
 	return c.now
 }
 
@@ -43,6 +52,30 @@ func (c *testClock) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 	c.mono += uint64(d)
 	c.mu.Unlock()
+}
+
+func (c *testClock) set(at time.Time) {
+	c.mu.Lock()
+	c.now = at
+	c.mu.Unlock()
+}
+
+func (c *testClock) stepBy(d time.Duration) {
+	c.mu.Lock()
+	c.step = d
+	c.mu.Unlock()
+}
+
+func (c *testClock) startTrace() {
+	c.mu.Lock()
+	c.trace = []time.Time{}
+	c.mu.Unlock()
+}
+
+func (c *testClock) samples() []time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]time.Time(nil), c.trace...)
 }
 
 func (c *testClock) Sample() (uint64, error) {

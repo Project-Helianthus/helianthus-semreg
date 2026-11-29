@@ -37,9 +37,13 @@ type CutView struct {
 }
 
 // LensAttempt is one retained capture a lens page token of the same cut may
-// still bind.
+// still bind. Cut and Members are the body of that capture. A continuation
+// reads them, so a later capture of the same digest cannot change the
+// completeness the token resumes.
 type LensAttempt struct {
 	Ref         graph.CutRef
+	Cut         *graph.Cut
+	Members     []semreg.Snapshot
 	NotIncluded []graph.NotIncludedAsset
 	Evaluations []semreg.EvaluationContext
 }

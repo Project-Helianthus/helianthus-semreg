@@ -75,6 +75,7 @@ type Service struct {
 	mu             sync.Mutex
 	catalog        *graph.Catalog
 	store          *graph.CutStore
+	storeClock     *storeClock
 	clock          life.Clock
 	eval           v1.MonotonicPoint
 	opened         uint64
@@ -250,7 +251,8 @@ func NewCutService(opts Options) (*Service, error) {
 		failed:         map[life.InstanceID]bool{},
 		fencedGen:      map[string]bool{},
 	}
-	svc.store = graph.NewCutStore(func() time.Time { return opts.Clock.Now() })
+	svc.storeClock = &storeClock{now: func() time.Time { return svc.clock.Now() }}
+	svc.store = graph.NewCutStore(svc.storeClock.Now)
 	svc.receipt = &receiptClock{sample: svc.receiptSample}
 	table, err := sources.NewTable(svc.receipt.now)
 	if err != nil {
@@ -488,6 +490,11 @@ func (s *Service) remember(view *View) (View, error) {
 			}
 		}
 		s.keepEvaluationLocked(prior, view)
+		// Lookup of this stored view is how the full reference and the empty
+		// reference are answered. The evaluation above is this capture's.
+		// The cursor has to be as well: a publication outside the filter
+		// advances it without changing the reference.
+		prior.Cursor = view.Cursor
 		copyHolds(view, prior)
 		s.lastByID[id] = prior
 		return serveView(view), nil
@@ -523,7 +530,87 @@ func (s *Service) retainCutLocked(id v1.Digest, view *View) error {
 			body = kept
 		}
 	}
-	return s.store.Retain(body.Cut, body.Members, body.Catalog)
+	before, _ := s.storeSample()
+	if err := s.store.Retain(body.Cut, body.Members, body.Catalog); err != nil {
+		return err
+	}
+	// The probe that decided the unfiltered view was still retained and
+	// Retain read the clock separately. When Retain's own sample is already
+	// at expiry it drops that view and then writes the body it was given,
+	// which is the expired unfiltered view. Keep the capture in hand instead,
+	// and do not leave the expired view as the digest-only pin.
+	taken, at := s.storeSample()
+	if body == view || taken == before || !s.unfilteredExpired(id, at) {
+		return nil
+	}
+	s.forgetUnfilteredLocked(id, view.Ref)
+	return s.store.Retain(view.Cut, view.Members, view.Catalog)
+}
+
+// storeSample is the store clock's latest sample and how many samples it has
+// taken. A store whose clock is not this one leaves the count unchanged.
+func (s *Service) storeSample() (uint64, time.Time) {
+	if s.storeClock == nil {
+		return 0, time.Time{}
+	}
+	return s.storeClock.sample()
+}
+
+// unfilteredExpired reports that id's demotion had reached the cut retention
+// at the store sample Retain used.
+func (s *Service) unfilteredExpired(id v1.Digest, at time.Time) bool {
+	demoted, ok := s.demoted[id]
+	if !ok || at.IsZero() {
+		return false
+	}
+	return !at.Before(demoted.Add(graph.CutRetention))
+}
+
+// forgetUnfilteredLocked drops the unfiltered pin of id. The capture whose
+// reference is keep stays, so a lookup of that reference still resolves.
+func (s *Service) forgetUnfilteredLocked(id v1.Digest, keep graph.CutRef) {
+	pin := s.unfilteredByID[id]
+	delete(s.unfilteredByID, id)
+	if pin == nil || viewKey(pin.Ref) == viewKey(keep) {
+		return
+	}
+	key := viewKey(pin.Ref)
+	delete(s.views, key)
+	kept := make([]string, 0, len(s.keysByID[id]))
+	for _, candidate := range s.keysByID[id] {
+		if candidate != key {
+			kept = append(kept, candidate)
+		}
+	}
+	if len(kept) == 0 {
+		delete(s.keysByID, id)
+		return
+	}
+	s.keysByID[id] = kept
+}
+
+// storeClock records each sample the cut store takes. The retention probe and
+// Retain both read it, and those two samples are not one instant.
+type storeClock struct {
+	mu   sync.Mutex
+	now  func() time.Time
+	last time.Time
+	n    uint64
+}
+
+func (c *storeClock) Now() time.Time {
+	sample := c.now()
+	c.mu.Lock()
+	c.last = sample
+	c.n++
+	c.mu.Unlock()
+	return sample
+}
+
+func (c *storeClock) sample() (uint64, time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n, c.last
 }
 
 // keepEvaluationLocked serves view's evaluation from the stored reference.

@@ -123,6 +123,8 @@ func (h *hostCuts) lensAttempts(id semreg.Digest, current graph.CutRef) []tree.L
 	for _, view := range others {
 		out = append(out, tree.LensAttempt{
 			Ref:         view.Ref,
+			Cut:         view.Cut,
+			Members:     append([]semreg.Snapshot(nil), view.Members...),
 			NotIncluded: append([]graph.NotIncludedAsset(nil), view.Omissions...),
 			Evaluations: lensContexts(view),
 		})
