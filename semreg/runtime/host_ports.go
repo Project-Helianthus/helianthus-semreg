@@ -46,8 +46,9 @@ func (h *hostCuts) viewOf(v View) tree.CutView {
 	return tree.CutView{
 		Ref: v.Ref, Cut: v.Cut, Members: v.Members, Store: h.svc.store, Catalog: v.Catalog,
 		Evaluation: v.Evaluation, Evaluations: lensContexts(v), Cursor: v.Cursor, SettingRoutes: v.Routes,
-		OnToken: func(ref graph.CutRef, eval semreg.EvaluationContext) {
-			h.svc.noteLensToken(ref, eval, v.evalFiltered)
+		Seq: v.seq,
+		OnToken: func(ref graph.CutRef, eval semreg.EvaluationContext, token string) {
+			h.svc.noteLensToken(ref, eval, v.evalFiltered, token)
 		},
 	}
 }
@@ -107,11 +108,11 @@ func (h *hostCuts) Lookup(ctx context.Context, ref graph.CutRef) (tree.CutView, 
 	if err != nil {
 		return tree.CutView{}, err
 	}
-	if idOnly(ref) {
-		view = h.svc.preparePinTokenRead(view)
-	}
 	out := h.viewOf(view)
 	if idOnly(ref) {
+		// The pin rejects the filtered capture's tokens and still serves a
+		// different request of the same evaluation.
+		out.RejectedTokens = h.svc.filteredTokenList(view.Ref.CutID)
 		out.LensAttempts = h.lensAttempts(view.Ref.CutID, view.Ref)
 	}
 	return out, nil
@@ -303,7 +304,9 @@ func (h *hostInput) Capture(ctx context.Context, filter driver.Filter) (driver.S
 	h.session.Pin(cut.Ref)
 	// The slot is the one this capture stored. A later retain at the store
 	// deadline writes the same reference again as a different slot, and a
-	// digest read must not serve the view this session captured.
+	// digest read must not serve the view this session captured. When this
+	// session recaptures that expired reference, the scoped view is the new
+	// slot, and the next lens page reads that evaluation.
 	if viewed, err := h.session.svc.Lookup(ctx, cut.Ref); err == nil {
 		h.session.svc.noteSessionCut(h.session, viewed)
 	}

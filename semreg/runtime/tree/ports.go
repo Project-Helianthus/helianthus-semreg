@@ -29,9 +29,18 @@ type CutView struct {
 	Evaluations   []semreg.EvaluationContext
 	Cursor        driver.Cursor
 	SettingRoutes []driver.SettingRoute
+	// Seq is the retained slot of this capture. Zero means the cut source
+	// does not distinguish slots. A later capture of the same reference
+	// replaces the session view only when the slot differs: the previous
+	// slot expired, and the page is the new evaluation.
+	Seq uint64
+	// RejectedTokens are page tokens a pin read must not continue. A filtered
+	// capture issued them. A different request of the same evaluation is not
+	// in this list.
+	RejectedTokens []string
 	// OnToken reports that a lens page token was issued for eval of ref.
 	// Nil when the cut source does not retain evaluations.
-	OnToken func(ref graph.CutRef, eval semreg.EvaluationContext)
+	OnToken func(ref graph.CutRef, eval semreg.EvaluationContext, token string)
 	// LensAttempts are other retained captures of this cut. A page token binds
 	// the omission vector of the capture that issued it.
 	LensAttempts []LensAttempt

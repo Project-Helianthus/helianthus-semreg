@@ -201,6 +201,9 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 			})
 		}
 	}
+	if request.PageToken != "" && rejectedToken(view.RejectedTokens, request.PageToken) {
+		return graph.LensResult{}, conflict(digest, &semreg.Error{ID: semreg.RevisionConflict, Detail: "pinned revision " + string(digest)})
+	}
 	var last error
 	for _, attempt := range attempts {
 		req := request
@@ -228,7 +231,7 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 					_, _ = graph.RetrieveLens(view.Store, view.Catalog, req, eval)
 				}
 				if result.NextPage != nil && view.OnToken != nil {
-					view.OnToken(attempt.ref, eval)
+					view.OnToken(attempt.ref, eval, *result.NextPage)
 				}
 				return result, nil
 			}
@@ -239,6 +242,15 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 		}
 	}
 	return graph.LensResult{}, conflict(digest, last)
+}
+
+func rejectedToken(tokens []string, token string) bool {
+	for _, have := range tokens {
+		if have == token {
+			return true
+		}
+	}
+	return false
 }
 
 func lensEvals(view CutView, token bool) []semreg.EvaluationContext {
@@ -383,19 +395,24 @@ func (s *ScopedInput) Capture(ctx context.Context, filter driver.Filter) (driver
 	// the captured cut body, so neither a consumer's edit of what it was handed
 	// nor a later retain of the same digest changes what a page continuation of
 	// this CutRef is answered from. A later capture that yields an equal CutRef
-	// does not replace the view the first capture issued its tokens on.
+	// keeps the view the first capture issued its tokens on, unless that
+	// capture is a new retained slot. The previous slot then expired, and the
+	// next page is the new evaluation.
 	s.tree.mu.Lock()
 	held, kept := s.views[key]
 	s.tree.mu.Unlock()
-	if !kept {
-		if held, err = detachView(view); err != nil {
+	sameSlot := kept && (view.Seq == 0 || held.Seq == view.Seq)
+	if !sameSlot {
+		detached, err := detachView(view)
+		if err != nil {
 			return driver.SemanticCut{}, err
 		}
 		s.tree.mu.Lock()
-		if again, ok := s.views[key]; ok {
+		if again, ok := s.views[key]; ok && (view.Seq == 0 || again.Seq == view.Seq) {
 			held = again
 		} else {
-			s.views[key] = held
+			s.views[key] = detached
+			held = detached
 		}
 		s.tree.mu.Unlock()
 	}

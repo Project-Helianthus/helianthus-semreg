@@ -2104,6 +2104,30 @@ func TestCutIDPinRejectsAFilteredTokenAtTheSameClockSample(t *testing.T) {
 	} else {
 		requireIdent(t, err, v1.RevisionConflict)
 	}
+	// A different request of the same evaluation mints a different token. The
+	// pin continues that token. The filtered token stays rejected.
+	otherDepth := request.Depth - 1
+	pinOther, err := api.RetrieveLens(ctx, graph.LensRequest{
+		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: otherDepth,
+		PageSize: request.PageSize, CutID: &shared,
+	})
+	if err != nil || pinOther.NextPage == nil || *pinOther.NextPage == *filteredPage.NextPage {
+		t.Fatalf("pin token %v, filtered %v, %v", pinOther.NextPage, filteredPage.NextPage, err)
+	}
+	continuedPin, err := api.RetrieveLens(ctx, graph.LensRequest{
+		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: otherDepth,
+		PageSize: request.PageSize, CutID: &shared, PageToken: *pinOther.NextPage,
+	})
+	if err != nil || continuedPin.Cut.CutID != shared {
+		t.Fatalf("pin continuation %+v %v", continuedPin.Cut, err)
+	}
+	continuedSvc, err := svc.RetrieveLens(ctx, graph.CutRef{CutID: shared}, graph.LensRequest{
+		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: otherDepth,
+		PageSize: request.PageSize, PageToken: *pinOther.NextPage,
+	})
+	if err != nil || continuedSvc.Cut.CutID != shared {
+		t.Fatalf("service pin continuation %+v %v", continuedSvc.Cut, err)
+	}
 }
 
 // TestGraphPinRejectsAFilteredSessionTokenPagedAfterReplacement takes two
@@ -2189,6 +2213,91 @@ func TestGraphPinRejectsAFilteredSessionTokenPagedAfterReplacement(t *testing.T)
 	requireIdent(t, err, v1.RevisionConflict)
 	if !strings.Contains(err.Error(), string(shared)) {
 		t.Fatal(err)
+	}
+	owned, err := reader.Input().RetrieveLens(ctx, graph.CutRef{CutID: shared}, graph.LensRequest{
+		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: request.Depth,
+		PageSize: request.PageSize, PageToken: *page.NextPage,
+	})
+	if err != nil || owned.Cut.CutID != first.Ref.CutID {
+		t.Fatalf("session continuation %+v %v", owned.Cut, err)
+	}
+	t.Run("same clock before the session pages", graphPinRejectsFilteredSessionTokenPagedAtSameClock)
+}
+
+// graphPinRejectsFilteredSessionTokenPagedAtSameClock holds the clock fixed.
+// An unfiltered caller recaptures the session's reference, and only then does
+// the session take its first page. The stored view is the unfiltered
+// evaluation, which compares equal. The pin still rejects the session token.
+// The session continues it.
+func graphPinRejectsFilteredSessionTokenPagedAtSameClock(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc := openService(t, clock)
+	if err := svc.Install(ctx, installationPlan(t)); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := svc.OpenSession(SessionSpec{
+		Driver: testKind, Instance: "unit.reader", Asset: "asset:reader",
+		Source: "source:reader", Epoch: "epoch:reader", Generation: "1",
+		Validators: []v1.PackValidator{labValidator{}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := driver.Filter{Assets: installedAssets(t, svc)}
+	first, err := reader.Input().Capture(ctx, filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Ref.CutID == "" || len(filter.Assets) == 0 {
+		t.Fatalf("session capture %+v", first.Ref)
+	}
+	saved, err := svc.Lookup(ctx, first.Ref)
+	if err != nil || len(saved.Filter.Assets) == 0 {
+		t.Fatalf("session view %+v %v", saved.Ref, err)
+	}
+	unfiltered, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(unfiltered.Ref, first.Ref) || len(unfiltered.Filter.Assets) != 0 || !reflect.DeepEqual(unfiltered.Evaluation, saved.Evaluation) {
+		t.Fatalf("unfiltered %+v evaluation %s, session %+v evaluation %s", unfiltered.Ref, unfiltered.Evaluation.EvaluateMonotonic.Nanoseconds, first.Ref, saved.Evaluation.EvaluateMonotonic.Nanoseconds)
+	}
+	request := graph.LensRequest{
+		Lens: "lens.equipment_composition", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 1,
+	}
+	page, err := reader.Input().RetrieveLens(ctx, graph.CutRef{CutID: first.Ref.CutID}, request)
+	if err != nil || page.NextPage == nil || page.Cut.CutID != first.Ref.CutID {
+		t.Fatalf("session token page %+v %v", page.Cut, err)
+	}
+	api, err := tree.New(tree.Config{
+		Registry:   tree.RegistryConfig{Installation: "installation.test", Bridge: "bridge.test", Incarnation: "incarnation.test", Lifecycle: &hostLifecycle{}},
+		Cuts:       &hostCuts{svc: svc},
+		Operations: &hostOperations{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := first.Ref.CutID
+	rejected, err := api.RetrieveLens(ctx, graph.LensRequest{
+		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: request.Depth,
+		PageSize: request.PageSize, CutID: &shared, PageToken: *page.NextPage,
+	})
+	if err == nil {
+		t.Fatalf("digest pin served %+v for a filtered session token issued after an unfiltered recapture", rejected.Cut)
+	}
+	requireIdent(t, err, v1.RevisionConflict)
+	if !strings.Contains(err.Error(), string(shared)) {
+		t.Fatal(err)
+	}
+	if _, err := svc.RetrieveLens(ctx, graph.CutRef{CutID: shared}, graph.LensRequest{
+		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: request.Depth,
+		PageSize: request.PageSize, PageToken: *page.NextPage,
+	}); err == nil {
+		t.Fatal("service digest read continued the filtered session token")
+	} else {
+		requireIdent(t, err, v1.RevisionConflict)
 	}
 	owned, err := reader.Input().RetrieveLens(ctx, graph.CutRef{CutID: shared}, graph.LensRequest{
 		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: request.Depth,
@@ -2394,6 +2503,12 @@ func TestHostDriverSessionConflictsWhenRecaptureReachesTheStoreDeadline(t *testi
 	if _, err := input.RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request); err != nil {
 		t.Fatal(err)
 	}
+	paged := request
+	paged.PageSize = 1
+	before, err := input.RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, paged)
+	if err != nil || before.NextPage == nil || before.Cut.CutID != captured.Ref.CutID {
+		t.Fatalf("host lens page %+v %v", before.Cut, err)
+	}
 	storeExpiry := clock.Now().Add(graph.CutRetention)
 	clock.set(storeExpiry.Add(-4 * time.Nanosecond))
 	clock.stepBy(time.Nanosecond)
@@ -2421,6 +2536,26 @@ func TestHostDriverSessionConflictsWhenRecaptureReachesTheStoreDeadline(t *testi
 	requireIdent(t, err, v1.RevisionConflict)
 	if !strings.Contains(err.Error(), string(captured.Ref.CutID)) {
 		t.Fatal(err)
+	}
+	// The session recaptures its own expired reference before a read drops
+	// the scoped view. The next lens page is the new evaluation.
+	renewed, err := input.Capture(ctx, driver.Filter{Assets: assets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(renewed.Ref, captured.Ref) || len(renewed.Ref.Members) == 0 {
+		t.Fatalf("session recapture %+v, original %+v", renewed.Ref, captured.Ref)
+	}
+	after, err := input.RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, paged)
+	if err != nil || after.NextPage == nil || after.Cut.CutID != captured.Ref.CutID {
+		t.Fatalf("recaptured lens %+v %v", after.Cut, err)
+	}
+	if *after.NextPage == *before.NextPage {
+		t.Fatal("host lens page stayed on the expired evaluation")
+	}
+	direct, err := svc.RetrieveLens(ctx, renewed.Ref, paged)
+	if err != nil || direct.NextPage == nil || *direct.NextPage != *after.NextPage {
+		t.Fatalf("host lens token %v, new evaluation %v, %v", after.NextPage, direct.NextPage, err)
 	}
 }
 
