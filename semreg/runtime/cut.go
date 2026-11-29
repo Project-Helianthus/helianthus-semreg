@@ -410,10 +410,7 @@ func (s *Service) CaptureView(ctx context.Context, filter driver.Filter) (View, 
 		Evals: evals, Overlay: overlay, Sources: sourcesNow, Filter: cloneFilter(filter),
 		Nodes: nodes, Elements: s.elementStates(declared, evals),
 	}
-	if err := s.remember(view); err != nil {
-		return View{}, err
-	}
-	return *view, nil
+	return s.remember(view)
 }
 
 func (s *Service) consistent() (snaps []v1.Snapshot, position uint64, known map[v1.AssetID]graph.NotIncludedReason) {
@@ -433,7 +430,7 @@ func (s *Service) consistent() (snaps []v1.Snapshot, position uint64, known map[
 	return snaps, s.position, known
 }
 
-func (s *Service) remember(view *View) error {
+func (s *Service) remember(view *View) (View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.clock.Now()
@@ -451,27 +448,22 @@ func (s *Service) remember(view *View) error {
 			s.demotedOrder = append(s.demotedOrder, demotion{id: s.newest, at: now})
 		}
 	}
-	// A filtered capture of a digest that already has an unfiltered view must
-	// not replace that view's cut body. The graph pin serves the unfiltered
-	// body; the shared store keeps one body per digest. A digest the store
-	// no longer holds is retained again, filtered or not.
-	if len(view.Filter.Assets) == 0 || s.unfilteredByID[id] == nil {
-		if err := s.store.Retain(view.Cut, view.Members, view.Catalog); err != nil {
-			return err
-		}
+	if err := s.retainCutLocked(id, view); err != nil {
+		return View{}, err
 	}
 	delete(s.demoted, id)
 	s.newest = id
 	key := viewKey(view.Ref)
 	prior := s.views[key]
-	// The same full reference keeps the view that already bound a lens
-	// continuation: a later capture, filtered or not, must not change its
-	// evaluation. The later context is kept beside it so a page token issued
-	// from that capture still matches. A filtered view at that reference
-	// yields to an unfiltered one, so the pin still finds an empty filter.
+	// The same full reference keeps one stored view. This capture's evaluation
+	// is what a token-less read and a formula pin resolve; the evaluation it
+	// replaces stays beside it so a page token issued from that earlier
+	// capture still matches. A filtered view at that reference yields to an
+	// unfiltered one, so the pin still finds an empty filter.
 	if prior != nil && (len(prior.Filter.Assets) == 0 || len(view.Filter.Assets) != 0) {
-		s.noteEvaluationLocked(prior, view.Evaluation)
-		return nil
+		s.keepEvaluationLocked(prior, view)
+		view.evaluations = append([]v1.EvaluationContext(nil), prior.evaluations...)
+		return serveView(view), nil
 	}
 	if prior != nil {
 		view.evaluations = append([]v1.EvaluationContext(nil), prior.evaluations...)
@@ -485,12 +477,46 @@ func (s *Service) remember(view *View) error {
 	if len(view.Filter.Assets) == 0 {
 		s.unfilteredByID[id] = view
 	}
-	return nil
+	// Copy under the lock. The stored view's evaluation list is appended on
+	// a later capture of this reference; a copy after the unlock races that
+	// append.
+	return serveView(view), nil
 }
 
-// noteEvaluationLocked records eval on view when it is not the context a
-// token-less read serves and not one already recorded. Contexts older than
-// the cut retention are dropped; the view's own Evaluation stays.
+// retainCutLocked makes id newest in the shared store. A filtered capture
+// whose digest already has an unfiltered view refreshes that stored body
+// instead of replacing it and instead of skipping the refresh. Skipping the
+// refresh left the previous digest newest in the store while the runtime
+// index had already moved on, so the two dropped different cuts at the
+// original expiry. A digest the store no longer holds is retained from the
+// capture in hand, filtered or not.
+func (s *Service) retainCutLocked(id v1.Digest, view *View) error {
+	body := view
+	if len(view.Filter.Assets) != 0 {
+		if kept := s.unfilteredByID[id]; kept != nil {
+			body = kept
+		}
+	}
+	return s.store.Retain(body.Cut, body.Members, body.Catalog)
+}
+
+// keepEvaluationLocked serves view's evaluation from the stored reference and
+// keeps the evaluation it replaces for a page token.
+func (s *Service) keepEvaluationLocked(prior, view *View) {
+	previous := prior.Evaluation
+	prior.Evaluation = view.Evaluation
+	prior.Evals = view.Evals
+	prior.Elements = view.Elements
+	s.noteEvaluationLocked(prior, previous)
+}
+
+// noteEvaluationLocked records eval on view when it is not the evaluation a
+// token-less read serves and not one already recorded. Recorded evaluations
+// stay for the life of the view. A page token is issued from one at a later
+// read and stays inside the store retention window after that evaluation's
+// wall time is older than the cut retention, including while this cut is
+// still the newest. Dropping it on that age made the next page of an
+// unchanged cut revision_conflict.
 func (s *Service) noteEvaluationLocked(view *View, eval v1.EvaluationContext) {
 	if view == nil || eval == view.Evaluation {
 		return
@@ -501,15 +527,6 @@ func (s *Service) noteEvaluationLocked(view *View, eval v1.EvaluationContext) {
 		}
 	}
 	view.evaluations = append(view.evaluations, eval)
-	cutoff := s.clock.Now().Add(-graph.CutRetention)
-	kept := make([]v1.EvaluationContext, 0, len(view.evaluations))
-	for _, have := range view.evaluations {
-		if evaluationWall(have).Before(cutoff) {
-			continue
-		}
-		kept = append(kept, have)
-	}
-	view.evaluations = kept
 }
 
 // pruneExpiredLocked drops cuts whose demotion time is at least the cut

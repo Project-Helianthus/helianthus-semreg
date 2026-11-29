@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -562,6 +563,238 @@ func TestScopedInputDigestOnlyDoesNotSubstituteTheUnfilteredView(t *testing.T) {
 	if err != nil || len(wideLens.Cut.NotIncluded) == 0 || reflect.DeepEqual(got.Cut, wideLens.Cut) {
 		t.Fatalf("installation-wide lens %+v %v", wideLens.Cut, err)
 	}
+}
+
+// TestFilteredRecaptureKeepsBothIndexesOnTheRecapturedCut pins an unfiltered
+// capture A, a later unfiltered capture B, then a filtered recapture of A.
+// At A's original expiry the store and the runtime still agree: A is served
+// and B is gone. A store that skipped the retention refresh would drop A and
+// keep B.
+func TestFilteredRecaptureKeepsBothIndexesOnTheRecapturedCut(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc, session, device := factService(t, clock)
+	first := publishAndCapture(t, svc, session, device, "1", "32165", clock.Now())
+	extra := openPlain(t, svc, "unit.extra", "asset:extra", "source:extra", "epoch:extra", "1")
+	commit(t, extra, func(b *v1.PublicationBatch) {
+		b.SourceUpserts = []v1.SourceDescriptor{descriptorOf(extra.spec, "registry:extra")}
+	}, nil)
+	second, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Ref.CutID == first.Ref.CutID || len(second.Filter.Assets) != 0 {
+		t.Fatalf("later unfiltered capture %+v", second.Ref)
+	}
+	assets := make([]v1.AssetID, 0, len(first.Ref.Members))
+	for _, member := range first.Ref.Members {
+		assets = append(assets, member.AssetID)
+	}
+	recaptured, err := svc.CaptureView(ctx, driver.Filter{Assets: assets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recaptured.Ref.CutID != first.Ref.CutID || len(recaptured.Filter.Assets) == 0 {
+		t.Fatalf("filtered recapture %+v, want %s", recaptured.Ref, first.Ref.CutID)
+	}
+	clock.advance(graph.CutRetention)
+	got, err := svc.Lookup(ctx, graph.CutRef{CutID: first.Ref.CutID})
+	if err != nil || got.Ref.CutID != first.Ref.CutID || len(got.Filter.Assets) != 0 {
+		t.Fatalf("pin of the recaptured cut = %+v %v", got.Ref, err)
+	}
+	if _, err := svc.Lookup(ctx, first.Ref); err != nil {
+		t.Fatalf("full reference of the recaptured cut: %v", err)
+	}
+	_, err = svc.Lookup(ctx, graph.CutRef{CutID: second.Ref.CutID})
+	requireIdent(t, err, v1.RevisionConflict)
+	if !strings.Contains(err.Error(), string(second.Ref.CutID)) {
+		t.Fatal(err)
+	}
+	if _, err := svc.store.ListResources(graph.ListRequest{CutID: &first.Ref.CutID, PageSize: 1}); err != nil {
+		t.Fatalf("store dropped the recaptured cut: %v", err)
+	}
+	if _, err := svc.store.ListResources(graph.ListRequest{CutID: &second.Ref.CutID, PageSize: 1}); err == nil {
+		t.Fatal("store still retains the cut the recapture demoted")
+	}
+}
+
+// TestRecaptureAfterFreshnessDeadlineIsWhatBothLookupsReturn pins a fact that
+// goes stale with no publication. The recapture and both lookups, the full
+// reference and the cut id alone, carry that later evaluation, so a formula
+// pin resolves the fact as stale.
+func TestRecaptureAfterFreshnessDeadlineIsWhatBothLookupsReturn(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc := openService(t, clock)
+	node := memberNode(t, svc, "unit.one", "slot.one")
+	session := openPlain(t, svc, "unit.one", "asset:one", "source:one", "epoch:one", "1")
+	fact := keepFresh(observedFact(session.spec, "candidate:one", "binding:one", "1", "32165", clock.Now(), 1000))
+	fact.Times.ReceiptMonotonic = monoNS(1000)
+	fact.Times.EvaluateMonotonic = monoNS(1000)
+	fact.FreshnessPolicy.FreshForNS = "1000"
+	fact.FreshnessPolicy.RetainForNS = "5000"
+	source := declareFact(node, node, "path.one", 30, fact)
+	publishFact(t, session, "binding:one", source, fact)
+	first, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freshnessAt(t, first, "asset:one", "candidate:one") != v1.FreshnessFresh {
+		t.Fatalf("first evaluation %s", first.Evaluation.EvaluateMonotonic.Nanoseconds)
+	}
+	clock.advance(2000 * time.Nanosecond)
+	again, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Ref.CutID != first.Ref.CutID || reflect.DeepEqual(again.Evaluation, first.Evaluation) {
+		t.Fatalf("recapture %+v evaluation %+v", again.Ref.CutID, again.Evaluation.EvaluateMonotonic.Nanoseconds)
+	}
+	if freshnessAt(t, again, "asset:one", "candidate:one") != v1.FreshnessStale {
+		t.Fatal("the recapture still evaluates the fact as fresh")
+	}
+	byRef, err := svc.Lookup(ctx, again.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID, err := svc.Lookup(ctx, graph.CutRef{CutID: again.Ref.CutID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(byRef.Evaluation, again.Evaluation) || !reflect.DeepEqual(byID.Evaluation, again.Evaluation) {
+		t.Fatalf("full %s id %s recapture %s", byRef.Evaluation.EvaluateMonotonic.Nanoseconds, byID.Evaluation.EvaluateMonotonic.Nanoseconds, again.Evaluation.EvaluateMonotonic.Nanoseconds)
+	}
+	if freshnessAt(t, byRef, "asset:one", "candidate:one") != v1.FreshnessStale || freshnessAt(t, byID, "asset:one", "candidate:one") != v1.FreshnessStale {
+		t.Fatal("a lookup still evaluates the fact as fresh")
+	}
+	session.Pin(again.Ref)
+	resolved, ok := session.resolveInput(driver.InputRef{At: again.Ref, Subject: node, Candidate: "candidate:one", Revision: "1"})
+	if !ok || resolved.Evaluation.Freshness != v1.FreshnessStale {
+		t.Fatalf("formula pin found %v freshness %+v", ok, resolved.Evaluation.Freshness)
+	}
+}
+
+// TestPageTokenEvaluationSurvivesARecaptureInsideStoreRetention pins a lens
+// page token issued from a later evaluation of an unchanged cut. After that
+// evaluation's wall time passes the cut retention, and before the token
+// leaves the store retention window, a recapture still serves the token.
+func TestPageTokenEvaluationSurvivesARecaptureInsideStoreRetention(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc := openService(t, clock)
+	if err := svc.Install(ctx, installationPlan(t)); err != nil {
+		t.Fatal(err)
+	}
+	first, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(time.Second)
+	again, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Ref.CutID != first.Ref.CutID || reflect.DeepEqual(again.Evaluation, first.Evaluation) {
+		t.Fatalf("later capture %+v", again.Ref.CutID)
+	}
+	clock.advance(graph.CutRetention - time.Second)
+	request := graph.LensRequest{
+		Lens: "lens.equipment_composition", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 1,
+	}
+	id := again.Ref.CutID
+	request.CutID = &id
+	request.Members = again.Members
+	request.NotIncluded = append([]graph.NotIncludedAsset(nil), again.Omissions...)
+	page, err := graph.RetrieveLens(svc.store, again.Catalog, request, again.Evaluation)
+	if err != nil || page.NextPage == nil || page.Cut.CutID != again.Ref.CutID {
+		t.Fatalf("page from the later evaluation %+v %v", page.Cut, err)
+	}
+	token := *page.NextPage
+	clock.advance(2 * time.Second)
+	if _, err := svc.CaptureView(ctx, driver.Filter{}); err != nil {
+		t.Fatal(err)
+	}
+	request = graph.LensRequest{
+		Lens: "lens.equipment_composition", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 1, PageToken: token,
+	}
+	continued, err := svc.RetrieveLens(ctx, graph.CutRef{CutID: again.Ref.CutID}, request)
+	if err != nil || continued.Cut.CutID != again.Ref.CutID {
+		t.Fatalf("continuation = %+v %v", continued.Cut, err)
+	}
+}
+
+// TestConcurrentCapturesOfAnUnchangedCutDoNotRace pins captures of one
+// unchanged graph. Each capture returns its view after the service has
+// finished recording it, so two captures do not share the evaluation list.
+func TestConcurrentCapturesOfAnUnchangedCutDoNotRace(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc := openService(t, clock)
+	if err := svc.Install(ctx, installationPlan(t)); err != nil {
+		t.Fatal(err)
+	}
+	const racers = 4
+	const rounds = 10
+	var wg sync.WaitGroup
+	errCh := make(chan error, racers)
+	kept := make(chan View, racers*rounds)
+	wg.Add(racers)
+	for i := 0; i < racers; i++ {
+		go func() {
+			defer wg.Done()
+			for n := 0; n < rounds; n++ {
+				// Distinct evaluation contexts on an unchanged graph, so a
+				// capture records another context while another copies the
+				// view it returns.
+				clock.advance(time.Nanosecond)
+				view, err := svc.CaptureView(ctx, driver.Filter{})
+				if err != nil {
+					errCh <- err
+					return
+				}
+				kept <- view
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	close(kept)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+	if n := len(kept); n != racers*rounds {
+		t.Fatalf("captures = %d", n)
+	}
+	svc.mu.Lock()
+	recorded := 0
+	for _, view := range svc.views {
+		recorded += len(view.evaluations)
+	}
+	svc.mu.Unlock()
+	if recorded == 0 {
+		t.Fatal("concurrent captures recorded no later evaluation")
+	}
+}
+
+func freshnessAt(t *testing.T, view View, asset v1.AssetID, candidate v1.CandidateID) v1.Freshness {
+	t.Helper()
+	snap, ok := snapOf(view.Members, asset)
+	if !ok {
+		t.Fatalf("missing member %s", asset)
+	}
+	evaluated, err := v1.EvaluateSnapshot(snap, view.Evaluation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range evaluated.Facts {
+		if item.CandidateID == candidate {
+			return item.Freshness
+		}
+	}
+	t.Fatalf("missing candidate %s", candidate)
+	return ""
 }
 
 func assetsIn(view View) []v1.AssetID {
