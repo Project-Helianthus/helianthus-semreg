@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strconv"
 	"strings"
@@ -231,17 +232,156 @@ func TestCutIDPinKeepsTheUnfilteredViewWhenAFilterCoversIt(t *testing.T) {
 	if first.Ref.Completeness != graph.CutPartial || len(first.Omissions) == 0 || len(first.Filter.Assets) != 0 {
 		t.Fatalf("unfiltered capture = %+v %+v", first.Ref, first.Omissions)
 	}
+	clock.advance(time.Second)
 	covered, err := svc.CaptureView(ctx, driver.Filter{Assets: assetsIn(first)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(covered.Ref, first.Ref) || len(covered.Filter.Assets) == 0 {
+	if !reflect.DeepEqual(covered.Ref, first.Ref) || len(covered.Filter.Assets) == 0 || reflect.DeepEqual(covered.Evaluation, first.Evaluation) {
 		t.Fatalf("covering filter = %+v %+v, unfiltered %+v", covered.Ref, covered.Filter, first.Ref)
+	}
+	newest, err := svc.Lookup(ctx, graph.CutRef{})
+	if err != nil || !reflect.DeepEqual(newest.Filter, covered.Filter) {
+		t.Fatalf("empty-ref filter %+v, scoped capture %+v, %v", newest.Filter, covered.Filter, err)
 	}
 	got, err := svc.Lookup(ctx, graph.CutRef{CutID: first.Ref.CutID})
 	if err != nil || len(got.Filter.Assets) != 0 || !reflect.DeepEqual(got.Ref, first.Ref) {
 		t.Fatalf("pin = %+v %v, want the unfiltered view %+v", got.Ref, err, first.Ref)
 	}
+	if !reflect.DeepEqual(got.Evaluation, first.Evaluation) || reflect.DeepEqual(got.Evaluation, covered.Evaluation) {
+		t.Fatalf("pin evaluation %s, unfiltered %s, scoped %s", got.Evaluation.EvaluateMonotonic.Nanoseconds, first.Evaluation.EvaluateMonotonic.Nanoseconds, covered.Evaluation.EvaluateMonotonic.Nanoseconds)
+	}
+}
+
+// TestRecaptureDoesNotRegisterAPageTokenAtTheCutCap pins a second capture of
+// one multi-resource cut, then eight later revisions inside the retention
+// window and without a caller page. The oldest cut is the one that leaves.
+// The next one stays. A page token taken by the retention check would keep
+// the oldest cut and evict the newer one.
+func TestRecaptureDoesNotRegisterAPageTokenAtTheCutCap(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc, session, device := factService(t, clock)
+	first := publishAndCapture(t, svc, session, device, "1", "32165", clock.Now())
+	if n := currentResources(first); n < 2 {
+		t.Fatalf("resources = %d", n)
+	}
+	again, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Ref.CutID != first.Ref.CutID {
+		t.Fatalf("recapture %s, first %s", again.Ref.CutID, first.Ref.CutID)
+	}
+	var second View
+	for i := 2; i <= 9; i++ {
+		clock.advance(time.Millisecond)
+		view := publishAndCapture(t, svc, session, device, strconv.Itoa(i), strconv.Itoa(32000+i), clock.Now())
+		if view.Ref.CutID == first.Ref.CutID {
+			t.Fatalf("revision %d did not change the cut", i)
+		}
+		if i == 2 {
+			second = view
+		}
+	}
+	if _, err := svc.Lookup(ctx, graph.CutRef{CutID: first.Ref.CutID}); v1.ErrorIdentifier(err) != v1.RevisionConflict {
+		t.Fatalf("oldest cut = %v", err)
+	}
+	if _, err := svc.store.ListResources(graph.ListRequest{CutID: &first.Ref.CutID, PageSize: graph.MaxPageSize}); err == nil {
+		t.Fatal("store still retains the oldest cut")
+	}
+	got, err := svc.Lookup(ctx, graph.CutRef{CutID: second.Ref.CutID})
+	if err != nil || got.Ref.CutID != second.Ref.CutID {
+		t.Fatalf("second cut = %+v %v", got.Ref, err)
+	}
+	if _, err := svc.store.ListResources(graph.ListRequest{CutID: &second.Ref.CutID, PageSize: graph.MaxPageSize}); err != nil {
+		t.Fatalf("store dropped the second cut: %v", err)
+	}
+}
+
+// TestPinAndStoreAgreeBetweenDemotionSamples places a read between the
+// runtime demotion deadline and the store demotion deadline. The two answers
+// agree. A demotion time taken before the store indexes the replacement makes
+// the runtime answer revision_conflict while the store still holds the cut.
+func TestPinAndStoreAgreeBetweenDemotionSamples(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc, session, device := factService(t, clock)
+	clock.mu.Lock()
+	step := &stepClock{now: clock.now, mono: clock.mono, step: time.Nanosecond, stepOn: true}
+	clock.mu.Unlock()
+	svc.clock = step
+	svc.store = graph.NewCutStore(func() time.Time { return step.Now() })
+	first := publishAndCapture(t, svc, session, device, "1", "32165", clock.Now())
+	publishRevision(t, session, device, "2", "32265", clock.Now())
+	second, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Ref.CutID == first.Ref.CutID {
+		t.Fatal("the later publication did not change the cut")
+	}
+	step.freeze()
+	sampled := step.Now()
+	step.set(sampled.Add(graph.CutRetention - time.Nanosecond))
+	_, storeErr := svc.store.ListResources(graph.ListRequest{CutID: &first.Ref.CutID, PageSize: graph.MaxPageSize})
+	_, runtimeErr := svc.Lookup(ctx, graph.CutRef{CutID: first.Ref.CutID})
+	if (storeErr == nil) != (runtimeErr == nil) {
+		t.Fatalf("store %v, runtime %v", storeErr, runtimeErr)
+	}
+}
+
+// stepClock advances on every wall read while it is armed, so two samples
+// taken inside one capture are not the same instant.
+type stepClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	mono   uint64
+	step   time.Duration
+	stepOn bool
+}
+
+func (c *stepClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stepOn {
+		c.now = c.now.Add(c.step)
+		c.mono += uint64(c.step)
+	}
+	return c.now
+}
+
+func (c *stepClock) freeze() {
+	c.mu.Lock()
+	c.stepOn = false
+	c.mu.Unlock()
+}
+
+func (c *stepClock) set(at time.Time) {
+	c.mu.Lock()
+	c.now = at
+	c.mu.Unlock()
+}
+
+func (c *stepClock) Sample() (uint64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.mono, nil
+}
+
+func (c *stepClock) Anchor(sample uint64) ([]byte, error) {
+	return []byte(strconv.FormatUint(sample, 10)), nil
+}
+
+func (c *stepClock) Elapsed(anchor []byte, sample uint64) (uint64, error) {
+	base, err := strconv.ParseUint(string(anchor), 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	if sample < base {
+		return 0, errors.New("backward sample")
+	}
+	return sample - base, nil
 }
 
 // TestCutIDPinKeepsTheLensContinuationAfterTheClockAdvances pins a lens page
@@ -795,6 +935,25 @@ func freshnessAt(t *testing.T, view View, asset v1.AssetID, candidate v1.Candida
 	}
 	t.Fatalf("missing candidate %s", candidate)
 	return ""
+}
+
+func currentResources(view View) int {
+	excluded := map[v1.AssetID]bool{}
+	for _, id := range view.Cut.Excluded() {
+		excluded[id] = true
+	}
+	n := 0
+	for _, snap := range view.Members {
+		if excluded[snap.AssetID] {
+			continue
+		}
+		for _, resource := range snap.Resources {
+			if resource.State == v1.ResourceCurrent {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 func assetsIn(view View) []v1.AssetID {

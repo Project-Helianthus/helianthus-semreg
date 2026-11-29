@@ -11,6 +11,7 @@ import (
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 )
 
@@ -259,5 +260,100 @@ func TestPinnedLensContinuationUsesTheTokenFromTheLaterPage(t *testing.T) {
 	held, err := api.RetrieveLens(ctx, lens)
 	if err != nil || held.Cut.CutID != first.Cut.CutID {
 		t.Fatalf("continuation of the first token: %+v %v", held.Cut, err)
+	}
+}
+
+// TestHostSessionDigestOnlyReadsTheCapturedCut repeats the session rule
+// through a driver session the host opened. A lens or sum that names only
+// the captured cut id is that capture. The same calls with the full reference
+// match it. A later cut id, and the unfiltered view when the session's
+// capture is a different reference of the same digest, do not.
+func TestHostSessionDigestOnlyReadsTheCapturedCut(t *testing.T) {
+	ctx := context.Background()
+	clock := newFixedClock(baseTime)
+	factory := newSynthFactory(clock)
+	cfg := Config{
+		InstallationKey: "installation.pin", BridgeID: "bridge.pin", StateDir: t.TempDir(), Clock: clock, Calendar: ptr("UTC"),
+		Instances: []InstanceConfig{
+			{Kind: kindOwner, Instance: "owner.one", Enabled: true, Options: options(kindOwner)},
+			{Kind: kindConsumer, Instance: "consumer.one", Enabled: true, Options: options(kindConsumer)},
+		},
+	}
+	site := openStarted(t, cfg, factory)
+	defer func() { _ = site.Close(ctx) }()
+	consumer := factory.started["consumer.one"]
+	if consumer == nil || consumer.session == nil {
+		t.Fatal("the consumer session was not opened")
+	}
+	input := consumer.session.SemanticInput()
+	wide, err := input.Capture(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wide.Ref.Members) == 0 {
+		t.Fatal("the unfiltered capture has no member")
+	}
+	captured, err := input.Capture(ctx, driver.Filter{Assets: []v1.AssetID{wide.Ref.Members[0].AssetID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captured.Ref.CutID == "" || len(captured.Ref.Members) == 0 || reflect.DeepEqual(captured.Ref, wide.Ref) {
+		t.Fatalf("session capture %+v, unfiltered %+v", captured.Ref, wide.Ref)
+	}
+	request := lensRequest()
+	byID, err := input.RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byRef, err := input.RetrieveLens(ctx, captured.Ref, request)
+	if err != nil || !reflect.DeepEqual(byID, byRef) {
+		t.Fatalf("digest-only lens %+v, full reference %+v, %v", byID.Cut, byRef.Cut, err)
+	}
+	wideLens, err := input.RetrieveLens(ctx, wide.Ref, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captured.Ref.CutID == wide.Ref.CutID && !reflect.DeepEqual(captured.Ref, wide.Ref) && reflect.DeepEqual(byID, wideLens) {
+		t.Fatal("digest-only lens returned the unfiltered view of the same digest")
+	}
+	resource := ""
+	for _, item := range byRef.Resources {
+		if item.Resource.ResourceID != "" {
+			resource = string(item.Resource.ResourceID)
+			break
+		}
+	}
+	if resource == "" {
+		t.Fatal("the session lens has no resource")
+	}
+	facts := thermalSetting(t)
+	fact := v1.DefinitionRef{Pack: facts.op.Ref.Pack, ID: facts.op.Argument.ID, Version: facts.op.Ref.Version}
+	scope := v1.ResourceID(resource)
+	sumID, err := input.SumMembers(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request, fact, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sumRef, err := input.SumMembers(ctx, captured.Ref, request, fact, scope)
+	if err != nil || !reflect.DeepEqual(sumID, sumRef) {
+		t.Fatalf("digest-only sum %+v, full reference %+v, %v", sumID, sumRef, err)
+	}
+	owners := factory.ownerInstances()
+	if len(owners) != 1 {
+		t.Fatalf("owners = %d", len(owners))
+	}
+	publishOwnerCoefficient(t, owners[0], "29415")
+	newer, err := site.Tree().ListResources(ctx, graph.ListRequest{PageSize: 64})
+	if err != nil || newer.Page.CutID == "" || newer.Page.CutID == captured.Ref.CutID {
+		t.Fatalf("newer cut %s err %v", newer.Page.CutID, err)
+	}
+	if _, err := input.RetrieveLens(ctx, graph.CutRef{CutID: newer.Page.CutID}, request); v1.ErrorIdentifier(err) != v1.DanglingReference {
+		t.Fatalf("later cut id through the session = %v", err)
+	}
+	if _, err := input.SumMembers(ctx, graph.CutRef{CutID: newer.Page.CutID}, request, fact, scope); v1.ErrorIdentifier(err) != v1.DanglingReference {
+		t.Fatalf("later cut sum through the session = %v", err)
+	}
+	held, err := input.RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request)
+	if err != nil || !reflect.DeepEqual(held, byRef) {
+		t.Fatalf("session pin after a later cut %+v %v", held.Cut, err)
 	}
 }

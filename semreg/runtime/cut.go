@@ -442,19 +442,32 @@ func (s *Service) remember(view *View) (View, error) {
 	if !s.retained(id) {
 		s.dropCutLocked(id)
 	}
-	if s.newest != "" && s.newest != id {
-		if _, ok := s.demoted[s.newest]; !ok {
-			s.demoted[s.newest] = now
-			s.demotedOrder = append(s.demotedOrder, demotion{id: s.newest, at: now})
-		}
-	}
+	previous := s.newest
 	if err := s.retainCutLocked(id, view); err != nil {
 		return View{}, err
+	}
+	// Retain stamps the previous cut on the store's own clock sample. Using
+	// the earlier sample made this index expire first, so a pin in the gap
+	// was revision_conflict while the store still held the cut.
+	indexed := s.clock.Now()
+	if previous != "" && previous != id {
+		if _, ok := s.demoted[previous]; !ok {
+			s.demoted[previous] = indexed
+			s.demotedOrder = append(s.demotedOrder, demotion{id: previous, at: indexed})
+		}
 	}
 	delete(s.demoted, id)
 	s.newest = id
 	key := viewKey(view.Ref)
 	prior := s.views[key]
+	// A scoped capture that reproduces the unfiltered reference does not
+	// replace that view or its evaluation. An empty reference still reads
+	// this capture, so its filter is the scope. Writing the scoped evaluation
+	// onto the unfiltered view made a graph pin report that freshness change.
+	if prior != nil && len(prior.Filter.Assets) == 0 && len(view.Filter.Assets) != 0 {
+		s.lastByID[id] = view
+		return serveView(view), nil
+	}
 	// The same full reference keeps one stored view. This capture's evaluation
 	// is what a token-less read and a formula pin resolve; the evaluation it
 	// replaces stays beside it so a page token issued from that earlier
@@ -463,6 +476,7 @@ func (s *Service) remember(view *View) (View, error) {
 	if prior != nil && (len(prior.Filter.Assets) == 0 || len(view.Filter.Assets) != 0) {
 		s.keepEvaluationLocked(prior, view)
 		view.evaluations = append([]v1.EvaluationContext(nil), prior.evaluations...)
+		s.lastByID[id] = prior
 		return serveView(view), nil
 	}
 	if prior != nil {
@@ -818,8 +832,13 @@ func (s *Service) RetrieveLens(ctx context.Context, ref graph.CutRef, request gr
 	return graph.LensResult{}, last
 }
 
+// retained reports whether the store still holds id. The probe names a kind
+// no resource has, so the listing has no continuation and registers no page
+// token. A one-item listing of a multi-resource cut would register one, and
+// that token would keep the oldest cut when a newer one should leave at the cap.
 func (s *Service) retained(id v1.Digest) bool {
-	page, err := s.store.ListResources(graph.ListRequest{CutID: &id, PageSize: 1})
+	kind := v1.DefinitionID("resource.retention_probe")
+	page, err := s.store.ListResources(graph.ListRequest{CutID: &id, PageSize: 1, Kind: &kind})
 	return err == nil && page.CutID == id
 }
 
@@ -1086,18 +1105,25 @@ func (in *Input) SumMembers(ctx context.Context, ref graph.CutRef, request graph
 // pin's installation-wide unfiltered view is not that capture, including when
 // both name one digest. A full reference is unchanged.
 func (in *Input) boundRef(ref graph.CutRef) (graph.CutRef, error) {
+	return boundSessionRef(in.session, ref)
+}
+
+// boundSessionRef resolves a digest-only reference to the capture the session
+// pinned. A full reference is unchanged. A digest the session did not capture
+// is dangling_reference.
+func boundSessionRef(session *Session, ref graph.CutRef) (graph.CutRef, error) {
 	if !idOnly(ref) {
 		return ref, nil
 	}
-	if in.session == nil {
+	if session == nil {
 		return graph.CutRef{}, &v1.Error{ID: v1.DanglingReference, Detail: "cut is not captured in this session"}
 	}
-	in.session.mu.Lock()
-	defer in.session.mu.Unlock()
-	if in.session.pin == nil || in.session.pin.CutID != ref.CutID {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.pin == nil || session.pin.CutID != ref.CutID {
 		return graph.CutRef{}, &v1.Error{ID: v1.DanglingReference, Detail: "cut is not captured in this session"}
 	}
-	return *in.session.pin, nil
+	return *session.pin, nil
 }
 
 func resourceInView(view View, id v1.ResourceID) bool {

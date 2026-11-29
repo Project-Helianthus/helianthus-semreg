@@ -299,9 +299,17 @@ func (h *hostInput) Resume(ctx context.Context, cursor driver.Cursor, filter dri
 }
 
 func (h *hostInput) RetrieveLens(ctx context.Context, ref graph.CutRef, request graph.LensRequest) (graph.LensResult, error) {
+	ref, err := boundSessionRef(h.session, ref)
+	if err != nil {
+		return graph.LensResult{}, err
+	}
 	return h.scoped.RetrieveLens(ctx, ref, request)
 }
 
 func (h *hostInput) SumMembers(ctx context.Context, ref graph.CutRef, request graph.LensRequest, fact semreg.DefinitionRef, scope semreg.ResourceID) (graph.MemberSum, error) {
+	ref, err := boundSessionRef(h.session, ref)
+	if err != nil {
+		return graph.MemberSum{}, err
+	}
 	return h.scoped.SumMembers(ctx, ref, request, fact, scope)
 }
