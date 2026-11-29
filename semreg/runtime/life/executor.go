@@ -284,7 +284,9 @@ func (e *instanceExecutor) forward(st *epochState) {
 					var err error
 					if obs.State == ObservedFailed && obs.Reason == ReasonProviderUnavailable &&
 						e.runtime.providerFailed(snapshot.Generation) {
-						err = e.withdrawEpoch(e.manager.ctx, st, corr)
+						ctx, cancel := context.WithTimeout(e.manager.ctx, e.manager.lateRetireTimeout)
+						err = e.withdrawEpoch(ctx, st, corr)
+						cancel()
 					}
 					observe(corr, obs)
 					if err != nil && e.report != nil {

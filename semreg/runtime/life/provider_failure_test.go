@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
@@ -106,6 +107,73 @@ func TestProviderFailureWithdrawsAdmittedGeneration(t *testing.T) {
 				t.Fatalf("withdrawals after stop = %+v, want %+v", got, opened)
 			}
 		})
+	}
+}
+
+type blockedFailureWithdrawal struct {
+	Publication
+	first   sync.Once
+	entered chan context.Context
+	release chan struct{}
+}
+
+func (p *blockedFailureWithdrawal) Withdraw(ctx context.Context, corr LifecycleCorrelation) error {
+	block := false
+	p.first.Do(func() { block = true })
+	if !block {
+		return p.Publication.Withdraw(ctx, corr)
+	}
+	p.entered <- ctx
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-p.release:
+		return errors.New("released blocked withdrawal during test cleanup")
+	}
+}
+
+func TestProviderFailureWithdrawalTimeoutLeavesCleanupForStop(t *testing.T) {
+	signal := make(chan struct{})
+	r := newFailureRig(t, signal)
+	r.sup.manager.lateRetireTimeout = 100 * time.Millisecond
+	pub := &blockedFailureWithdrawal{
+		Publication: r.pub,
+		entered:     make(chan context.Context, 1),
+		release:     make(chan struct{}),
+	}
+	t.Cleanup(func() { close(pub.release) })
+	r.sup.byID[ref(failureInstance).ID()].executor.pub = pub
+	r.start()
+	close(signal)
+
+	var withdrawCtx context.Context
+	select {
+	case withdrawCtx = <-pub.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("provider failure did not start withdrawal")
+	}
+	if _, ok := withdrawCtx.Deadline(); !ok {
+		t.Fatal("provider failure withdrawal has no deadline")
+	}
+	failed := r.waitState(failureInstance, ObservedFailed)
+	if failed.Reason != ReasonProviderUnavailable || !errors.Is(withdrawCtx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("failure status = %+v, withdrawal error = %v", failed, withdrawCtx.Err())
+	}
+	if got := r.pub.withdrawals(); len(got) != 0 {
+		t.Fatalf("withdrawals before stop = %+v, want none", got)
+	}
+
+	r.decide(failureInstance, MethodStop)
+	r.waitState(failureInstance, ObservedStopped)
+	r.close()
+	opened := r.pub.openedSessions()
+	withdrawn := r.pub.withdrawals()
+	if len(opened) != 1 || len(withdrawn) != 1 || withdrawn[0].InstanceID != opened[0].InstanceID ||
+		withdrawn[0].Epoch != opened[0].Epoch || withdrawn[0].Generation != opened[0].Generation {
+		t.Fatalf("withdrawals after stop = %+v, want one for the opened generation %+v", withdrawn, opened)
+	}
+	if got := r.factory.instance(0).stopCount(); got != 1 {
+		t.Fatalf("teardown calls = %d, want one", got)
 	}
 }
 
