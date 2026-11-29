@@ -135,6 +135,9 @@ func TestShutdownWithdrawsAdmittedGenerations(t *testing.T) {
 	}
 	count := map[LifecycleCorrelation]int{}
 	for _, w := range r.pub.withdrawals() {
+		// A stop's sequence identifies its control operation, while the
+		// publication belongs to the instance, epoch and generation.
+		w.Sequence = 0
 		count[w]++
 	}
 	for key, corr := range byKey {

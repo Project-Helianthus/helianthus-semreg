@@ -166,3 +166,17 @@ type Instance interface {
 	// Stop stops the work, drains and closes, and reports an unconfirmed close.
 	Stop(context.Context) CloseReport
 }
+
+// TerminalFailureSource is an optional interface for an Instance whose
+// background provider can fail after a successful Start. The provider owns
+// one channel per instance generation. It signals a terminal failure by
+// closing the channel, including if the failure occurs before the host begins
+// monitoring. A nil channel means no signal.
+//
+// TerminalFailure returns promptly after Start succeeds. The provider leaves
+// the channel open during normal stop and cancellation. The host monitors only
+// the admitted generation and owns fencing, withdrawal, and lifecycle status.
+// The provider still implements FenceWithdrawal and Stop for that generation.
+type TerminalFailureSource interface {
+	TerminalFailure() <-chan struct{}
+}

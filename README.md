@@ -4,6 +4,18 @@
 semantic code, versioned capability packages, interfaces, types, and
 compatibility fixtures.
 
+## Driver lifecycle
+
+The [v1 driver contract](semreg/v1/driver/factory.go) lets an instance implement
+`driver.TerminalFailureSource` for a background provider. The driver owns one
+channel per constructed generation and closes it on terminal failure, even if
+the host has yet to admit the generation. It leaves the channel open on normal
+stop or cancellation. SemReg's [lifecycle runtime](semreg/runtime/life/) monitors
+the admitted generation, fences it and withdraws its publications, and reports
+`FAILED` with reason `PROVIDER_UNAVAILABLE`. The existing driver `Start`,
+`FenceWithdrawal`, and `Stop` methods retain their roles. Stop and restart settle
+any remaining cleanup through the existing lifecycle path.
+
 ## Capability packs
 
 Capability packs are read-only at run time: no publication, evaluation or

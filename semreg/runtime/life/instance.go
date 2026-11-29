@@ -149,10 +149,14 @@ type instanceRuntime struct {
 	plan    driver.InstancePlan
 	factory driver.Factory
 	pub     Publication
+	manager *Manager
 
+	stopMu      sync.Mutex
 	mu          sync.Mutex
 	inst        driver.Instance
 	track       *tracker
+	signal      <-chan struct{}
+	monitor     *providerMonitor
 	corr        LifecycleCorrelation
 	generation  uint64
 	revision    uint64
@@ -198,6 +202,7 @@ func (r *instanceRuntime) SafetyQuarantined() bool {
 func (r *instanceRuntime) FenceWithdrawal() {
 	r.mu.Lock()
 	inst, track := r.inst, r.track
+	r.cancelMonitoringLocked()
 	r.mu.Unlock()
 	if track != nil {
 		track.fence()
@@ -236,7 +241,9 @@ func (r *instanceRuntime) Start(ctx context.Context) (uint64, error) {
 	if err != nil {
 		// The constructed instance is stopped before the error is returned: its
 		// close result decides quarantine and the release of the store lock.
-		r.retire(inst, newTracker())
+		ctx, cancel := context.WithTimeout(context.Background(), defaultLateRetireTimeout)
+		defer cancel()
+		_ = r.closeInstance(ctx, inst)
 		return 0, err
 	}
 	track := newTracker()
@@ -244,13 +251,22 @@ func (r *instanceRuntime) Start(ctx context.Context) (uint64, error) {
 	r.inst, r.track = inst, track
 	r.mu.Unlock()
 	if err := inst.Start(ctx, trackedSession{Session: session, track: track}); err != nil {
-		r.retire(inst, track)
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), defaultLateRetireTimeout)
+		defer cancel()
+		_ = r.Stop(cleanupCtx)
 		if werr := r.withdrawFailed(corr); werr != nil {
 			return 0, errors.Join(err, werr)
 		}
 		return 0, err
 	}
+	var signal <-chan struct{}
+	if source, ok := inst.(driver.TerminalFailureSource); ok {
+		signal = source.TerminalFailure()
+	}
 	r.mu.Lock()
+	if r.track == track {
+		r.signal = signal
+	}
 	r.generation++
 	r.revision++
 	generation := r.generation
@@ -276,46 +292,37 @@ func (r *instanceRuntime) Replace(ctx context.Context) (uint64, error) {
 // Stop stops the current instance. An unconfirmed close quarantines the
 // runtime and is returned as ErrSafetyQuarantined.
 func (r *instanceRuntime) Stop(ctx context.Context) error {
+	r.stopMu.Lock()
+	defer r.stopMu.Unlock()
 	r.mu.Lock()
-	inst, track := r.inst, r.track
+	inst, track, monitor := r.inst, r.track, r.monitor
+	r.cancelMonitoringLocked()
+	r.inst, r.track = nil, nil
 	r.mu.Unlock()
+	if monitor != nil {
+		<-monitor.done
+	}
 	if inst == nil {
 		return nil
 	}
 	if track != nil {
 		track.fence()
 	}
+	return r.closeInstance(ctx, inst)
+}
+
+func (r *instanceRuntime) closeInstance(ctx context.Context, inst driver.Instance) error {
 	report := inst.Stop(ctx)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.inst == inst {
-		r.inst, r.track = nil, nil
-	}
 	if !report.Confirmed {
+		r.mu.Lock()
 		r.quarantined = true
+		r.mu.Unlock()
 		if report.Err != nil {
 			return fmt.Errorf("%w: %v", ErrSafetyQuarantined, report.Err)
 		}
 		return ErrSafetyQuarantined
 	}
 	return nil
-}
-
-// retire closes a partially started instance on the manager's independent
-// late-retirement deadline: nothing stays open after a failed start.
-func (r *instanceRuntime) retire(inst driver.Instance, track *tracker) {
-	track.fence()
-	ctx, cancel := context.WithTimeout(context.Background(), defaultLateRetireTimeout)
-	defer cancel()
-	report := inst.Stop(ctx)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.inst == inst {
-		r.inst, r.track = nil, nil
-	}
-	if !report.Confirmed {
-		r.quarantined = true
-	}
 }
 
 // withdrawFailed withdraws what a failed start registered, on the manager's
