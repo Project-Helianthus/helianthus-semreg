@@ -460,6 +460,9 @@ func cloneSnapshots(in []semreg.Snapshot) ([]semreg.Snapshot, error) {
 // detachView copies the members and the reference vectors of a view and retains
 // the captured cut with its members and catalog in a store of its own.
 func detachView(view CutView) (CutView, error) {
+	// A detached capture starts with its own evaluation. Unpinned tree
+	// continuations can use the held evaluations on the source view.
+	view.Evaluations = nil
 	members, err := cloneSnapshots(view.Members)
 	if err != nil {
 		return CutView{}, err

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"time"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/call"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/identity"
@@ -94,13 +93,6 @@ func (h *hostCuts) Capture(ctx context.Context, filter driver.Filter) (tree.CutV
 			sink.haveView = true
 		}
 		h.svc.mu.Unlock()
-		// The view handed to this capture is its own evaluation. Holds on the
-		// stored reference belong to earlier captures. Copying them made a
-		// session that captured this reference accept a token issued before it.
-		view.evaluations = nil
-		view.until = nil
-		view.holdFiltered = nil
-		view.evalHeld = time.Time{}
 		return h.viewOf(view), nil
 	}
 }

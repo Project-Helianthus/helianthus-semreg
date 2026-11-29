@@ -1123,6 +1123,65 @@ func resumedOutsideOnly(changes driver.Changes) bool {
 // complete cut, then an asset registered with no snapshot. The next capture
 // keeps the digest and is partial. Resuming the original token returns the
 // first page's cut reference, including its completeness.
+func TestUnpinnedTreeLensContinuationAfterClockAdvance(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc := openService(t, clock)
+	if err := svc.Install(ctx, installationPlan(t)); err != nil {
+		t.Fatal(err)
+	}
+	api, err := tree.New(tree.Config{
+		Registry:   tree.RegistryConfig{Installation: "installation.test", Bridge: "bridge.test", Incarnation: "incarnation.test", Lifecycle: &hostLifecycle{}},
+		Cuts:       &hostCuts{svc: svc},
+		Operations: &hostOperations{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := graph.LensRequest{
+		Lens: "lens.equipment_composition", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 1,
+	}
+	first, err := api.RetrieveLens(ctx, request)
+	if err != nil || first.NextPage == nil || len(first.Resources) != 1 {
+		t.Fatalf("first page cut %+v, resources %d, error %v", first.Cut, len(first.Resources), err)
+	}
+
+	clock.advance(time.Second)
+	continuation := request
+	continuation.PageToken = *first.NextPage
+
+	t.Run("unpinned tree", func(t *testing.T) {
+		second, err := api.RetrieveLens(ctx, continuation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(second.Cut, first.Cut) || len(second.Resources) != 1 ||
+			reflect.DeepEqual(second.Resources, first.Resources) {
+			t.Fatalf("first page %+v, second page %+v", first, second)
+		}
+	})
+	t.Run("new scoped capture", func(t *testing.T) {
+		scoped := api.SemanticInput(driver.Filter{})
+		captured, err := scoped.Capture(ctx, driver.Filter{})
+		if err != nil || !reflect.DeepEqual(captured.Ref, first.Cut) {
+			t.Fatalf("scoped cut %+v, first page cut %+v, error %v", captured.Ref, first.Cut, err)
+		}
+		_, err = scoped.RetrieveLens(ctx, captured.Ref, continuation)
+		requireIdent(t, err, v1.RevisionConflict)
+
+		fresh, err := scoped.RetrieveLens(ctx, captured.Ref, request)
+		if err != nil || fresh.NextPage == nil || *fresh.NextPage == continuation.PageToken {
+			t.Fatalf("fresh scoped cut %+v, token %v, error %v", fresh.Cut, fresh.NextPage, err)
+		}
+		scopedContinuation := request
+		scopedContinuation.PageToken = *fresh.NextPage
+		if _, err := scoped.RetrieveLens(ctx, captured.Ref, scopedContinuation); err != nil {
+			t.Fatalf("continuing the scoped token: %v", err)
+		}
+	})
+}
+
 func TestHostLensContinuationKeepsTheFirstPageCut(t *testing.T) {
 	ctx := context.Background()
 	clock := newTestClock()
