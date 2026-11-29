@@ -424,14 +424,29 @@ func (s *Service) remember(view *View) error {
 			s.demoted[s.newest] = now
 		}
 	}
-	if err := s.store.Retain(view.Cut, view.Members, view.Catalog); err != nil {
-		return err
+	// A filtered capture of a digest that already has an unfiltered view must
+	// not replace that view's cut body. The graph pin serves the unfiltered
+	// body; the shared store keeps one body per digest.
+	if len(view.Filter.Assets) == 0 || s.unfiltered(id) == nil {
+		if err := s.store.Retain(view.Cut, view.Members, view.Catalog); err != nil {
+			return err
+		}
 	}
 	delete(s.demoted, id)
 	s.newest = id
 	key := viewKey(view.Ref)
+	prior := s.views[key]
+	// The same full reference keeps the view that already bound a lens
+	// continuation: a later capture, filtered or not, must not change its
+	// evaluation. A filtered view at that reference yields to an unfiltered
+	// one, so the pin still finds an empty filter.
+	if prior != nil && (len(prior.Filter.Assets) == 0 || len(view.Filter.Assets) != 0) {
+		return nil
+	}
 	s.views[key] = view
-	s.order = append(s.order, key)
+	if prior == nil {
+		s.order = append(s.order, key)
+	}
 	return nil
 }
 
@@ -628,8 +643,9 @@ func (s *Service) Lookup(ctx context.Context, ref graph.CutRef) (View, error) {
 }
 
 // idOnly reports that ref names a cut and carries no completeness, member
-// vector or omission vector. A captured reference always carries completeness,
-// so a scoped consumer's full reference is never id-only.
+// vector or omission vector. A captured reference always carries completeness.
+// The graph pin uses this shape. A scoped session does not: its read resolves
+// a digest-only ref to the capture that session pinned.
 func idOnly(ref graph.CutRef) bool {
 	return ref.CutID != "" && ref.Completeness == "" && len(ref.Members) == 0 && len(ref.NotIncluded) == 0
 }
@@ -885,12 +901,20 @@ func (in *Input) Resume(ctx context.Context, cursor driver.Cursor, filter driver
 // including after the clock moves and after a later capture records a
 // different omission list for the same graph digest.
 func (in *Input) RetrieveLens(ctx context.Context, ref graph.CutRef, request graph.LensRequest) (graph.LensResult, error) {
+	ref, err := in.boundRef(ref)
+	if err != nil {
+		return graph.LensResult{}, err
+	}
 	return in.svc.RetrieveLens(ctx, ref, request)
 }
 
 // SumMembers sums a lens of the captured view. A scope resource that is not
 // in that view is dangling_reference.
 func (in *Input) SumMembers(ctx context.Context, ref graph.CutRef, request graph.LensRequest, fact v1.DefinitionRef, scope v1.ResourceID) (graph.MemberSum, error) {
+	ref, err := in.boundRef(ref)
+	if err != nil {
+		return graph.MemberSum{}, err
+	}
 	view, err := in.svc.Lookup(ctx, ref)
 	if err != nil {
 		return graph.MemberSum{}, err
@@ -922,6 +946,24 @@ func (s *Service) RetrieveLens(ctx context.Context, ref graph.CutRef, request gr
 	request.Members = view.Members
 	request.NotIncluded = append([]graph.NotIncludedAsset(nil), view.Omissions...)
 	return graph.RetrieveLens(op, view.Catalog, request, view.Evaluation)
+}
+
+// boundRef keeps a digest-only read on the session's own capture. The graph
+// pin's installation-wide unfiltered view is not that capture, including when
+// both name one digest. A full reference is unchanged.
+func (in *Input) boundRef(ref graph.CutRef) (graph.CutRef, error) {
+	if !idOnly(ref) {
+		return ref, nil
+	}
+	if in.session == nil {
+		return graph.CutRef{}, &v1.Error{ID: v1.DanglingReference, Detail: "cut is not captured in this session"}
+	}
+	in.session.mu.Lock()
+	defer in.session.mu.Unlock()
+	if in.session.pin == nil || in.session.pin.CutID != ref.CutID {
+		return graph.CutRef{}, &v1.Error{ID: v1.DanglingReference, Detail: "cut is not captured in this session"}
+	}
+	return *in.session.pin, nil
 }
 
 func resourceInView(view View, id v1.ResourceID) bool {

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -202,5 +203,30 @@ func TestPinnedReadConflictNamesTheRevision(t *testing.T) {
 	_, err = api.ListResources(ctx, graph.ListRequest{CutID: &earlier, PageSize: 1})
 	if v1.ErrorIdentifier(err) != v1.RevisionConflict || !strings.Contains(err.Error(), string(earlier)) {
 		t.Fatalf("expired pin = %v", err)
+	}
+}
+
+func TestPinnedLensContinuationSurvivesALaterUnpinnedRead(t *testing.T) {
+	ctx := context.Background()
+	site, _, clock := openOwnerHost(t)
+	defer func() { _ = site.Close(ctx) }()
+	api := site.Tree()
+
+	lens := lensRequest()
+	lens.PageSize = 1
+	first, err := api.RetrieveLens(ctx, lens)
+	if err != nil || first.NextPage == nil || first.Cut.CutID == "" {
+		t.Fatalf("first lens page %+v %v", first.Cut, err)
+	}
+	clock.set(clock.Now().Add(time.Second))
+	if _, err := api.ListResources(ctx, graph.ListRequest{PageSize: 1}); err != nil {
+		t.Fatal(err)
+	}
+	pin := first.Cut.CutID
+	lens.CutID = &pin
+	lens.PageToken = *first.NextPage
+	second, err := api.RetrieveLens(ctx, lens)
+	if err != nil || second.Cut.CutID != pin {
+		t.Fatalf("continuation while %s is retained: %+v %v", pin, second.Cut, err)
 	}
 }

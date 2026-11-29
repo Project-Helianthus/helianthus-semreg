@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -43,6 +44,20 @@ func TestCutIDPinResolvesTheLatestUnfilteredView(t *testing.T) {
 	}
 	if filtered.Ref.CutID != first.Ref.CutID || reflect.DeepEqual(filtered.Ref, first.Ref) || len(filtered.Filter.Assets) == 0 || len(filtered.Omissions) != 0 {
 		t.Fatalf("filtered capture = %+v omissions %+v", filtered.Ref, filtered.Omissions)
+	}
+	// The pin still names the partial unfiltered view. The shared store is what
+	// the host lists from, so its body has to be that view and not the complete
+	// filtered capture of the same digest.
+	pinned, err := svc.Lookup(ctx, graph.CutRef{CutID: first.Ref.CutID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := svc.store.ListResources(graph.ListRequest{CutID: &first.Ref.CutID, PageSize: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.CutID != first.Ref.CutID || page.Completeness != pinned.Ref.Completeness || page.Completeness == graph.CutComplete || len(pinned.Omissions) == 0 {
+		t.Fatalf("pinned listing %s omissions %+v, unfiltered %s, filtered %s", page.Completeness, pinned.Omissions, pinned.Ref.Completeness, filtered.Ref.Completeness)
 	}
 	openPlain(t, svc, "unit.quiet", "asset:quiet", "source:quiet", "epoch:quiet", "1")
 	second, err := svc.CaptureView(ctx, driver.Filter{})
@@ -195,4 +210,255 @@ func TestCutIDPinNamesTheRevisionWhenTheCutIsGone(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(kept.Ref, second.Ref) {
 		t.Fatalf("the newest cut = %+v %v", kept.Ref, err)
 	}
+}
+
+// TestCutIDPinKeepsTheUnfilteredViewWhenAFilterCoversIt pins a filtered
+// capture whose member set and omissions are the unfiltered capture's. The
+// two share one full reference. The pin of that cut id still returns the
+// unfiltered view.
+func TestCutIDPinKeepsTheUnfilteredViewWhenAFilterCoversIt(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc, session, device := factService(t, clock)
+	publishRevision(t, session, device, "1", "32165", clock.Now())
+	openPlain(t, svc, "unit.held", "asset:held", "source:held", "epoch:held", "1")
+	first, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Ref.Completeness != graph.CutPartial || len(first.Omissions) == 0 || len(first.Filter.Assets) != 0 {
+		t.Fatalf("unfiltered capture = %+v %+v", first.Ref, first.Omissions)
+	}
+	covered, err := svc.CaptureView(ctx, driver.Filter{Assets: assetsIn(first)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(covered.Ref, first.Ref) || len(covered.Filter.Assets) == 0 {
+		t.Fatalf("covering filter = %+v %+v, unfiltered %+v", covered.Ref, covered.Filter, first.Ref)
+	}
+	got, err := svc.Lookup(ctx, graph.CutRef{CutID: first.Ref.CutID})
+	if err != nil || len(got.Filter.Assets) != 0 || !reflect.DeepEqual(got.Ref, first.Ref) {
+		t.Fatalf("pin = %+v %v, want the unfiltered view %+v", got.Ref, err, first.Ref)
+	}
+}
+
+// TestCutIDPinKeepsTheLensContinuationAfterTheClockAdvances pins a lens page
+// of one resource. After the clock advances and an unpinned capture records
+// the same cut, the original cut id and continuation still read that page's
+// evaluation.
+func TestCutIDPinKeepsTheLensContinuationAfterTheClockAdvances(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc := openService(t, clock)
+	if err := svc.Install(ctx, installationPlan(t)); err != nil {
+		t.Fatal(err)
+	}
+	view, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := graph.LensRequest{
+		Lens: "lens.equipment_composition", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 1,
+	}
+	first, err := svc.RetrieveLens(ctx, graph.CutRef{CutID: view.Ref.CutID}, request)
+	if err != nil || first.NextPage == nil || first.Cut.CutID != view.Ref.CutID {
+		t.Fatalf("first page %+v %v", first.Cut, err)
+	}
+	clock.advance(time.Second)
+	again, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Ref.CutID != view.Ref.CutID || reflect.DeepEqual(again.Evaluation, view.Evaluation) {
+		t.Fatalf("later unfiltered capture %+v evaluation %+v", again.Ref, again.Evaluation)
+	}
+	request.PageToken = *first.NextPage
+	second, err := svc.RetrieveLens(ctx, graph.CutRef{CutID: view.Ref.CutID}, request)
+	if err != nil || second.Cut.CutID != view.Ref.CutID {
+		t.Fatalf("continuation = %+v %v", second.Cut, err)
+	}
+}
+
+// TestScopedInputDigestOnlyReadsTheSessionCapture pins a session scoped to
+// one asset against a host-wide cut that also holds a second asset. A
+// digest-only lens or sum reads the session's capture, and a digest-only read
+// of the host-wide cut does not.
+func TestScopedInputDigestOnlyReadsTheSessionCapture(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc, _, _ := factService(t, clock)
+	scoped, err := svc.OpenSession(SessionSpec{
+		Driver: testKind, Instance: "unit.scoped", Asset: "asset:scoped",
+		Source: "source:scoped", Epoch: "epoch:scoped", Generation: "1", Graph: true,
+		Scope: driver.Filter{Assets: []v1.AssetID{"asset:scoped"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource, err := svc.operatorResource("resource:scoped", "resource.equipment", "slot.scoped")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit(t, scoped, func(b *v1.PublicationBatch) {
+		b.SourceUpserts = []v1.SourceDescriptor{descriptorOf(scoped.spec, "registry:scoped")}
+		b.ResourceUpserts = []v1.Resource{resource}
+	}, nil)
+	wide, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snapHas(wide.Members, installationAsset) || !snapHas(wide.Members, "asset:scoped") {
+		t.Fatalf("host-wide members = %s", assetList(wide.Members))
+	}
+	captured, err := scoped.Input().Capture(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captured.Ref.CutID == wide.Ref.CutID || !snapHas(captured.Snapshots, "asset:scoped") || snapHas(captured.Snapshots, installationAsset) {
+		t.Fatalf("session capture %+v wide %s", captured.Ref, wide.Ref.CutID)
+	}
+	request := graph.LensRequest{
+		Lens: "lens.equipment_composition", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 10,
+	}
+	got, err := scoped.Input().RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := scoped.Input().RetrieveLens(ctx, captured.Ref, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("digest-only lens cut %+v, session capture %+v", got.Cut, want.Cut)
+	}
+	for _, resource := range got.Resources {
+		if resource.AssetID != "asset:scoped" {
+			t.Fatalf("session lens holds %s", resource.AssetID)
+		}
+	}
+	wideLens, err := svc.RetrieveLens(ctx, wide.Ref, request)
+	if err != nil || !lensHolds(wideLens, installationAsset) {
+		t.Fatalf("host-wide lens %+v %v", wideLens.Cut, err)
+	}
+	if _, err := scoped.Input().RetrieveLens(ctx, graph.CutRef{CutID: wide.Ref.CutID}, request); v1.ErrorIdentifier(err) != v1.DanglingReference {
+		t.Fatalf("host-wide cut id through the session = %v", err)
+	}
+
+	foreign, ok := currentResource(wide.Members, installationAsset)
+	if !ok {
+		t.Fatal("the host-wide cut has no second asset resource")
+	}
+	local, ok := currentResource(captured.Snapshots, "asset:scoped")
+	if !ok {
+		t.Fatal("the session capture has no resource")
+	}
+	fact := v1.DefinitionRef{Pack: labPack, ID: "thermal.measurement.dhw_temperature", Version: "1.0.0"}
+	input := scoped.Input()
+	if _, err := input.SumMembers(ctx, graph.CutRef{CutID: wide.Ref.CutID}, request, fact, foreign); v1.ErrorIdentifier(err) != v1.DanglingReference {
+		t.Fatalf("sum of the host-wide cut = %v", err)
+	}
+	sum, err := input.SumMembers(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request, fact, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := input.SumMembers(ctx, captured.Ref, request, fact, local)
+	if err != nil || !reflect.DeepEqual(sum, full) {
+		t.Fatalf("digest-only sum %+v, session sum %+v, %v", sum, full, err)
+	}
+}
+
+// TestScopedInputDigestOnlyDoesNotSubstituteTheUnfilteredView pins the case
+// where the session's capture and the installation-wide capture share a
+// digest and differ in omissions. A digest-only read returns the session's
+// capture.
+func TestScopedInputDigestOnlyDoesNotSubstituteTheUnfilteredView(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc, session, device := factService(t, clock)
+	publishRevision(t, session, device, "1", "32165", clock.Now())
+	openPlain(t, svc, "unit.held", "asset:held", "source:held", "epoch:held", "1")
+	wide, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped, err := svc.OpenSession(SessionSpec{
+		Driver: testKind, Instance: "unit.scoped", Asset: "asset:unit.one",
+		Source: "source:scoped", Epoch: "epoch:scoped", Generation: "1",
+		Validators: []v1.PackValidator{labValidator{}},
+		Scope:      driver.Filter{Assets: []v1.AssetID{installationAsset, "asset:unit.one"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	captured, err := scoped.Input().Capture(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captured.Ref.CutID != wide.Ref.CutID || len(captured.Ref.NotIncluded) != 0 || len(wide.Ref.NotIncluded) == 0 || reflect.DeepEqual(captured.Ref, wide.Ref) {
+		t.Fatalf("session %+v wide %+v", captured.Ref, wide.Ref)
+	}
+	request := graph.LensRequest{
+		Lens: "lens.equipment_composition", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionOutgoing, Depth: 2, PageSize: 10,
+	}
+	got, err := scoped.Input().RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := scoped.Input().RetrieveLens(ctx, captured.Ref, request)
+	if err != nil || !reflect.DeepEqual(got, want) || len(got.Cut.NotIncluded) != 0 {
+		t.Fatalf("digest-only %+v session %+v %v", got.Cut, want.Cut, err)
+	}
+	wideLens, err := svc.RetrieveLens(ctx, wide.Ref, request)
+	if err != nil || len(wideLens.Cut.NotIncluded) == 0 || reflect.DeepEqual(got.Cut, wideLens.Cut) {
+		t.Fatalf("installation-wide lens %+v %v", wideLens.Cut, err)
+	}
+}
+
+func assetsIn(view View) []v1.AssetID {
+	out := make([]v1.AssetID, 0, len(view.Ref.Members)+len(view.Omissions))
+	for _, member := range view.Ref.Members {
+		out = append(out, member.AssetID)
+	}
+	for _, omitted := range view.Omissions {
+		out = append(out, omitted.AssetID)
+	}
+	return out
+}
+
+func snapHas(snaps []v1.Snapshot, asset v1.AssetID) bool {
+	_, ok := snapOf(snaps, asset)
+	return ok
+}
+
+func assetList(snaps []v1.Snapshot) string {
+	parts := make([]string, 0, len(snaps))
+	for _, snap := range snaps {
+		parts = append(parts, string(snap.AssetID))
+	}
+	return strings.Join(parts, ",")
+}
+
+func currentResource(snaps []v1.Snapshot, asset v1.AssetID) (v1.ResourceID, bool) {
+	snap, ok := snapOf(snaps, asset)
+	if !ok {
+		return "", false
+	}
+	for _, resource := range snap.Resources {
+		if resource.State == v1.ResourceCurrent && resource.ResourceID != "" {
+			return resource.ResourceID, true
+		}
+	}
+	return "", false
+}
+
+func lensHolds(result graph.LensResult, asset v1.AssetID) bool {
+	for _, resource := range result.Resources {
+		if resource.AssetID == asset {
+			return true
+		}
+	}
+	return false
 }
