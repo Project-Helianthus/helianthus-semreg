@@ -72,6 +72,7 @@ type publishSpec struct {
 	validator    semreg.PackValidator
 	operation    semreg.DefinitionID
 	resource     semreg.ResourceID
+	resourceKind semreg.DefinitionID
 	asset        semreg.AssetID
 	constraints  []semreg.TypedField
 	value        semreg.Value
@@ -106,9 +107,13 @@ func publishPlant(t *testing.T, spec publishSpec) *plant {
 			t.Fatal(catalogErr)
 		}
 		publication, err = semreg.NewGraphPublicationKernel(spec.asset, catalog, spec.validator)
-		kind, ok := catalog.ServiceSubjectKind(op.Service)
-		if !ok {
-			t.Fatalf("service %s has no subject kind", op.Service.ID)
+		kind := spec.resourceKind
+		if kind == "" {
+			var ok bool
+			kind, ok = catalog.ServiceSubjectKind(op.Service)
+			if !ok {
+				t.Fatalf("service %s has no subject kind", op.Service.ID)
+			}
 		}
 		class, ok := catalog.ResourceKindClass(kind)
 		if !ok {

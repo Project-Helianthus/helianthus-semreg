@@ -27,6 +27,15 @@ are kernel records defined by the
 their implementation follows in
 [#90](https://github.com/Project-Helianthus/helianthus-semreg/issues/90).
 
+The [scoped operation runtime](semreg/runtime/call/) uses the Energy Management
+v1 pack for built-in operation lookup, admission and readback. The consumption
+limit requires a qualified setting route on the target's `energy.service.subject`.
+For the active and inactive forms, the caller supplies a watt value and the
+corresponding active flag. Duration is optional. An inactive request with only
+the flag is missing the required power argument. The expected effect concerns
+the power field. Establishing that the limit is inactive requires separate
+evidence of the active flag.
+
 ## Element catalog
 
 `semreg/v1/graph` holds the element catalog of the
