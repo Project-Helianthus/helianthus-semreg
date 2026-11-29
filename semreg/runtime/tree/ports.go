@@ -24,7 +24,8 @@ type CutView struct {
 	Catalog    *graph.Catalog
 	Evaluation semreg.EvaluationContext
 	// Evaluations are the contexts a lens page token of this cut may still
-	// bind, beginning with Evaluation. Empty means only Evaluation is tried.
+	// bind, beginning with Evaluation. Nil means only Evaluation is tried.
+	// An empty list means a page token has no evaluation on this capture.
 	Evaluations   []semreg.EvaluationContext
 	Cursor        driver.Cursor
 	SettingRoutes []driver.SettingRoute

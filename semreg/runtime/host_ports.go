@@ -47,7 +47,7 @@ func (h *hostCuts) viewOf(v View) tree.CutView {
 		Ref: v.Ref, Cut: v.Cut, Members: v.Members, Store: h.svc.store, Catalog: v.Catalog,
 		Evaluation: v.Evaluation, Evaluations: lensContexts(v), Cursor: v.Cursor, SettingRoutes: v.Routes,
 		OnToken: func(ref graph.CutRef, eval semreg.EvaluationContext) {
-			h.svc.noteLensToken(ref, eval)
+			h.svc.noteLensToken(ref, eval, v.evalFiltered)
 		},
 	}
 }
@@ -107,9 +107,20 @@ func (h *hostCuts) Lookup(ctx context.Context, ref graph.CutRef) (tree.CutView, 
 	if err != nil {
 		return tree.CutView{}, err
 	}
+	if idOnly(ref) {
+		view = h.svc.preparePinTokenRead(view)
+	}
 	out := h.viewOf(view)
 	if idOnly(ref) {
 		out.LensAttempts = h.lensAttempts(view.Ref.CutID, view.Ref)
+		prev := out.OnToken
+		cutID := view.Ref.CutID
+		out.OnToken = func(ref graph.CutRef, eval semreg.EvaluationContext) {
+			if prev != nil {
+				prev(ref, eval)
+			}
+			h.svc.notePinIssued(cutID, eval)
+		}
 	}
 	return out, nil
 }

@@ -201,6 +201,9 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 		req.Members = attempt.members
 		req.NotIncluded = append([]graph.NotIncludedAsset(nil), attempt.notIncluded...)
 		if len(attempt.evals) == 0 {
+			if last == nil {
+				last = &semreg.Error{ID: semreg.RevisionConflict, Detail: "graph read: page token is for another cut or request"}
+			}
 			continue
 		}
 		for _, eval := range attempt.evals {
@@ -232,7 +235,7 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 }
 
 func lensEvals(view CutView, token bool) []semreg.EvaluationContext {
-	if token && len(view.Evaluations) > 0 {
+	if token && view.Evaluations != nil {
 		return view.Evaluations
 	}
 	return []semreg.EvaluationContext{view.Evaluation}
