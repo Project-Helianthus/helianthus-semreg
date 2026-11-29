@@ -52,11 +52,14 @@ type View struct {
 	Filter     driver.Filter
 	Nodes      []placedNode
 	Elements   []elementHold
-	// evaluations are contexts of later captures of this same reference.
-	// Evaluation itself stays the context a read without a page token serves,
-	// so a continuation bound before those captures still matches. A page
-	// token is matched against Evaluation and then these contexts.
+	// evaluations are contexts a lens page token still names, other than
+	// Evaluation. Evaluation itself stays the context a read without a page
+	// token serves. until is the token retention of each of those contexts,
+	// and evalHeld is that retention for Evaluation. A capture that issued
+	// no page token adds nothing here.
 	evaluations []v1.EvaluationContext
+	until       []time.Time
+	evalHeld    time.Time
 }
 
 // elementHold is the source resolution of one element at the capture, so a
@@ -460,28 +463,37 @@ func (s *Service) remember(view *View) (View, error) {
 	s.newest = id
 	key := viewKey(view.Ref)
 	prior := s.views[key]
-	// A scoped capture that reproduces the unfiltered reference does not
-	// replace that view or its evaluation. An empty reference still reads
-	// this capture, so its filter is the scope. Writing the scoped evaluation
-	// onto the unfiltered view made a graph pin report that freshness change.
+	// A filtered capture can share the unfiltered reference. The graph pin
+	// keeps that unfiltered evaluation. A formula pin resolves the shared
+	// reference, so the stored view serves this capture's evaluation. An
+	// empty reference still reads this capture, whose filter is the scope.
 	if prior != nil && len(prior.Filter.Assets) == 0 && len(view.Filter.Assets) != 0 {
+		if s.unfilteredByID[id] == prior {
+			s.unfilteredByID[id] = detachPin(prior)
+		}
+		s.keepEvaluationLocked(prior, view)
+		copyHolds(view, prior)
 		s.lastByID[id] = view
 		return serveView(view), nil
 	}
 	// The same full reference keeps one stored view. This capture's evaluation
-	// is what a token-less read and a formula pin resolve; the evaluation it
-	// replaces stays beside it so a page token issued from that earlier
-	// capture still matches. A filtered view at that reference yields to an
-	// unfiltered one, so the pin still finds an empty filter.
+	// is what a token-less read and a formula pin resolve. An evaluation a
+	// lens page token still names stays beside it. A filtered view at that
+	// reference yields to an unfiltered one, so the pin still finds an empty
+	// filter.
 	if prior != nil && (len(prior.Filter.Assets) == 0 || len(view.Filter.Assets) != 0) {
+		if len(view.Filter.Assets) == 0 {
+			if pin := s.unfilteredByID[id]; pin != nil && pin != prior && viewKey(pin.Ref) == key {
+				s.keepEvaluationLocked(pin, view)
+			}
+		}
 		s.keepEvaluationLocked(prior, view)
-		view.evaluations = append([]v1.EvaluationContext(nil), prior.evaluations...)
+		copyHolds(view, prior)
 		s.lastByID[id] = prior
 		return serveView(view), nil
 	}
 	if prior != nil {
-		view.evaluations = append([]v1.EvaluationContext(nil), prior.evaluations...)
-		s.noteEvaluationLocked(view, prior.Evaluation)
+		s.carryHoldsLocked(view, prior)
 	}
 	s.views[key] = view
 	if prior == nil {
@@ -514,33 +526,136 @@ func (s *Service) retainCutLocked(id v1.Digest, view *View) error {
 	return s.store.Retain(body.Cut, body.Members, body.Catalog)
 }
 
-// keepEvaluationLocked serves view's evaluation from the stored reference and
-// keeps the evaluation it replaces for a page token.
+// keepEvaluationLocked serves view's evaluation from the stored reference.
+// The evaluation it replaces stays only when a lens page token still names
+// it. A capture that issued no page token does not grow that list.
 func (s *Service) keepEvaluationLocked(prior, view *View) {
 	previous := prior.Evaluation
+	held := prior.evalHeld
 	prior.Evaluation = view.Evaluation
+	prior.evalHeld = time.Time{}
 	prior.Evals = view.Evals
 	prior.Elements = view.Elements
-	s.noteEvaluationLocked(prior, previous)
-}
-
-// noteEvaluationLocked records eval on view when it is not the evaluation a
-// token-less read serves and not one already recorded. Recorded evaluations
-// stay for the life of the view. A page token is issued from one at a later
-// read and stays inside the store retention window after that evaluation's
-// wall time is older than the cut retention, including while this cut is
-// still the newest. Dropping it on that age made the next page of an
-// unchanged cut revision_conflict.
-func (s *Service) noteEvaluationLocked(view *View, eval v1.EvaluationContext) {
-	if view == nil || eval == view.Evaluation {
-		return
-	}
-	for _, have := range view.evaluations {
-		if have == eval {
-			return
+	now := s.clock.Now()
+	if !held.IsZero() && now.Before(held) {
+		if previous == prior.Evaluation {
+			prior.evalHeld = held
+		} else {
+			s.rememberHoldLocked(prior, previous, held)
 		}
 	}
+	s.pruneHoldsLocked(prior, now)
+}
+
+// carryHoldsLocked copies the page-token evaluations of src onto dst,
+// including src's own evaluation when a token still names it.
+func (s *Service) carryHoldsLocked(dst, src *View) {
+	if dst == nil || src == nil {
+		return
+	}
+	now := s.clock.Now()
+	s.pruneHoldsLocked(src, now)
+	copyHolds(dst, src)
+	if !src.evalHeld.IsZero() && now.Before(src.evalHeld) {
+		s.rememberHoldLocked(dst, src.Evaluation, src.evalHeld)
+	}
+}
+
+// noteLensToken records that a lens page token bound to eval of ref was
+// issued. The evaluation stays through the cut retention measured from this
+// issuance, including when its own wall time is already older than that.
+func (s *Service) noteLensToken(ref graph.CutRef, eval v1.EvaluationContext) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock.Now()
+	until := now.Add(graph.CutRetention)
+	s.markHeldLocked(s.views[viewKey(ref)], eval, until, now)
+	if pin := s.unfilteredByID[ref.CutID]; pin != nil && viewKey(pin.Ref) == viewKey(ref) {
+		s.markHeldLocked(pin, eval, until, now)
+	}
+}
+
+func (s *Service) markHeldLocked(view *View, eval v1.EvaluationContext, until time.Time, now time.Time) {
+	if view == nil {
+		return
+	}
+	s.pruneHoldsLocked(view, now)
+	s.rememberHoldLocked(view, eval, until)
+}
+
+func (s *Service) rememberHoldLocked(view *View, eval v1.EvaluationContext, until time.Time) {
+	if view == nil || until.IsZero() {
+		return
+	}
+	if view.Evaluation == eval {
+		if view.evalHeld.Before(until) {
+			view.evalHeld = until
+		}
+		return
+	}
+	for i, have := range view.evaluations {
+		if have != eval {
+			continue
+		}
+		if i < len(view.until) && view.until[i].Before(until) {
+			view.until[i] = until
+		}
+		return
+	}
 	view.evaluations = append(view.evaluations, eval)
+	view.until = append(view.until, until)
+}
+
+// pruneHoldsLocked drops page-token evaluations whose retention has passed.
+func (s *Service) pruneHoldsLocked(view *View, now time.Time) {
+	if view == nil {
+		return
+	}
+	if !view.evalHeld.IsZero() && !now.Before(view.evalHeld) {
+		view.evalHeld = time.Time{}
+	}
+	n := 0
+	for i, eval := range view.evaluations {
+		if i >= len(view.until) || !now.Before(view.until[i]) {
+			continue
+		}
+		view.evaluations[n] = eval
+		view.until[n] = view.until[i]
+		n++
+	}
+	for i := n; i < len(view.evaluations); i++ {
+		view.evaluations[i] = v1.EvaluationContext{}
+	}
+	for i := n; i < len(view.until); i++ {
+		view.until[i] = time.Time{}
+	}
+	if n == 0 {
+		view.evaluations = nil
+		view.until = nil
+		return
+	}
+	view.evaluations = view.evaluations[:n]
+	view.until = view.until[:n]
+}
+
+// detachPin copies the unfiltered view the graph pin serves, so a later
+// write of the shared reference does not move the pin's evaluation.
+func detachPin(prior *View) *View {
+	pin := *prior
+	pin.evaluations = nil
+	pin.until = nil
+	copyHolds(&pin, prior)
+	return &pin
+}
+
+func copyHolds(dst, src *View) {
+	if len(src.evaluations) == 0 {
+		dst.evaluations = nil
+		dst.until = nil
+		return
+	}
+	dst.evaluations = append([]v1.EvaluationContext(nil), src.evaluations...)
+	dst.until = append([]time.Time(nil), src.until...)
 }
 
 // pruneExpiredLocked drops cuts whose demotion time is at least the cut
@@ -575,14 +690,12 @@ func (s *Service) dropCutLocked(id v1.Digest) {
 
 func serveView(view *View) View {
 	out := *view
-	if len(view.evaluations) > 0 {
-		out.evaluations = append([]v1.EvaluationContext(nil), view.evaluations...)
-	}
+	copyHolds(&out, view)
 	return out
 }
 
-// lensContexts is the evaluation of view followed by later captures of the
-// same reference. A page token is tried against each until one matches.
+// lensContexts is the evaluation of view followed by contexts a lens page
+// token of this capture still names.
 func lensContexts(view View) []v1.EvaluationContext {
 	out := make([]v1.EvaluationContext, 0, 1+len(view.evaluations))
 	out = append(out, view.Evaluation)
@@ -770,6 +883,7 @@ func (s *Service) Lookup(ctx context.Context, ref graph.CutRef) (View, error) {
 		if view == nil {
 			return View{}, &v1.Error{ID: v1.RevisionConflict, Detail: "pinned revision " + string(s.newest)}
 		}
+		s.pruneHoldsLocked(view, s.clock.Now())
 		return serveView(view), nil
 	}
 	var view *View
@@ -780,6 +894,7 @@ func (s *Service) Lookup(ctx context.Context, ref graph.CutRef) (View, error) {
 	}
 	kept := s.retained(ref.CutID)
 	if view != nil && kept && view.Ref.CutID == ref.CutID {
+		s.pruneHoldsLocked(view, s.clock.Now())
 		return serveView(view), nil
 	}
 	if !kept {
@@ -800,12 +915,33 @@ func idOnly(ref graph.CutRef) bool {
 // against that capture's own cut, catalog and evaluation, not against whatever
 // the v1 store last retained under the same digest. A page token is matched
 // to the evaluation that issued it when a later capture of the same reference
-// recorded another context.
+// recorded another context. A token issued before a later unfiltered capture
+// changed the omission vector is tried against that earlier capture as well:
+// the token binds the omissions of the capture that issued it.
 func (s *Service) RetrieveLens(ctx context.Context, ref graph.CutRef, request graph.LensRequest) (graph.LensResult, error) {
 	view, err := s.Lookup(ctx, ref)
 	if err != nil {
 		return graph.LensResult{}, err
 	}
+	views := []View{view}
+	if request.PageToken != "" && idOnly(ref) {
+		views = append(views, s.otherCaptures(view.Ref.CutID, view.Ref)...)
+	}
+	var last error
+	for _, candidate := range views {
+		result, err := s.retrieveLensView(candidate, request)
+		if err == nil {
+			return result, nil
+		}
+		last = err
+		if request.PageToken == "" || v1.ErrorIdentifier(err) != v1.RevisionConflict {
+			return graph.LensResult{}, err
+		}
+	}
+	return graph.LensResult{}, last
+}
+
+func (s *Service) retrieveLensView(view View, request graph.LensRequest) (graph.LensResult, error) {
 	op := graph.NewCutStore(func() time.Time { return evaluationWall(view.Evaluation) })
 	if err := op.Retain(view.Cut, view.Members, view.Catalog); err != nil {
 		return graph.LensResult{}, err
@@ -822,6 +958,9 @@ func (s *Service) RetrieveLens(ctx context.Context, ref graph.CutRef, request gr
 	for _, eval := range evals {
 		result, err := graph.RetrieveLens(op, view.Catalog, request, eval)
 		if err == nil {
+			if result.NextPage != nil {
+				s.noteLensToken(view.Ref, eval)
+			}
 			return result, nil
 		}
 		last = err
@@ -830,6 +969,33 @@ func (s *Service) RetrieveLens(ctx context.Context, ref graph.CutRef, request gr
 		}
 	}
 	return graph.LensResult{}, last
+}
+
+// otherCaptures returns retained views of id other than the capture current
+// names. A page token binds one capture's omission vector, and a later
+// capture of the same digest can record a different one.
+func (s *Service) otherCaptures(id v1.Digest, current graph.CutRef) []View {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := map[string]bool{viewKey(current): true}
+	var out []View
+	add := func(view *View) {
+		if view == nil || view.Ref.CutID != id {
+			return
+		}
+		key := viewKey(view.Ref)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		s.pruneHoldsLocked(view, s.clock.Now())
+		out = append(out, serveView(view))
+	}
+	for _, key := range s.keysByID[id] {
+		add(s.views[key])
+	}
+	add(s.unfilteredByID[id])
+	return out
 }
 
 // retained reports whether the store still holds id. The probe names a kind

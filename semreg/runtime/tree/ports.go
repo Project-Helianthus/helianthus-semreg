@@ -28,6 +28,20 @@ type CutView struct {
 	Evaluations   []semreg.EvaluationContext
 	Cursor        driver.Cursor
 	SettingRoutes []driver.SettingRoute
+	// OnToken reports that a lens page token was issued for eval of ref.
+	// Nil when the cut source does not retain evaluations.
+	OnToken func(ref graph.CutRef, eval semreg.EvaluationContext)
+	// LensAttempts are other retained captures of this cut. A page token binds
+	// the omission vector of the capture that issued it.
+	LensAttempts []LensAttempt
+}
+
+// LensAttempt is one retained capture a lens page token of the same cut may
+// still bind.
+type LensAttempt struct {
+	Ref         graph.CutRef
+	NotIncluded []graph.NotIncludedAsset
+	Evaluations []semreg.EvaluationContext
 }
 
 // CutSource is the injected cut port. Capture reads the newest cut inside the

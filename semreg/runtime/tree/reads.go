@@ -121,25 +121,52 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 	if err != nil {
 		return graph.LensResult{}, err
 	}
-	request.CutID = &digest
-	request.Members = members
-	request.NotIncluded = omissions(view)
-	evals := []semreg.EvaluationContext{view.Evaluation}
-	if request.PageToken != "" && len(view.Evaluations) > 0 {
-		evals = view.Evaluations
+	type attempt struct {
+		ref         graph.CutRef
+		notIncluded []graph.NotIncludedAsset
+		evals       []semreg.EvaluationContext
+	}
+	attempts := []attempt{{
+		ref:         view.Ref,
+		notIncluded: omissions(view),
+		evals:       lensEvals(view, request.PageToken != ""),
+	}}
+	if request.PageToken != "" {
+		for _, extra := range view.LensAttempts {
+			attempts = append(attempts, attempt{ref: extra.Ref, notIncluded: extra.NotIncluded, evals: extra.Evaluations})
+		}
 	}
 	var last error
-	for _, eval := range evals {
-		result, err := graph.RetrieveLens(view.Store, view.Catalog, request, eval)
-		if err == nil {
-			return result, nil
+	for _, attempt := range attempts {
+		req := request
+		req.CutID = &digest
+		req.Members = members
+		req.NotIncluded = append([]graph.NotIncludedAsset(nil), attempt.notIncluded...)
+		if len(attempt.evals) == 0 {
+			continue
 		}
-		last = err
-		if request.PageToken == "" || semreg.ErrorIdentifier(err) != semreg.RevisionConflict {
-			return graph.LensResult{}, conflict(digest, err)
+		for _, eval := range attempt.evals {
+			result, err := graph.RetrieveLens(view.Store, view.Catalog, req, eval)
+			if err == nil {
+				if result.NextPage != nil && view.OnToken != nil {
+					view.OnToken(attempt.ref, eval)
+				}
+				return result, nil
+			}
+			last = err
+			if request.PageToken == "" || semreg.ErrorIdentifier(err) != semreg.RevisionConflict {
+				return graph.LensResult{}, conflict(digest, err)
+			}
 		}
 	}
 	return graph.LensResult{}, conflict(digest, last)
+}
+
+func lensEvals(view CutView, token bool) []semreg.EvaluationContext {
+	if token && len(view.Evaluations) > 0 {
+		return view.Evaluations
+	}
+	return []semreg.EvaluationContext{view.Evaluation}
 }
 
 // Catalog reads the element catalog held with the cut.
