@@ -116,6 +116,36 @@ func TestCutIDPinResolvesTheLatestUnfilteredView(t *testing.T) {
 	if _, err := svc.Lookup(ctx, withOmission); v1.ErrorIdentifier(err) != v1.RevisionConflict {
 		t.Fatalf("a different omission vector = %v", err)
 	}
+
+	// A page token issued for the filtered capture must not be accepted by a
+	// digest pin. That read would return the filtered completeness and omissions.
+	lensReq := graph.LensRequest{
+		Lens: "lens.equipment_composition", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 1,
+	}
+	filteredPage, err := svc.RetrieveLens(ctx, filtered.Ref, lensReq)
+	if err != nil || filteredPage.NextPage == nil || filteredPage.Cut.Completeness != filtered.Ref.Completeness || len(filteredPage.Cut.NotIncluded) != 0 {
+		t.Fatalf("filtered token page %+v %v", filteredPage.Cut, err)
+	}
+	api, err := tree.New(tree.Config{
+		Registry:   tree.RegistryConfig{Installation: "installation.test", Bridge: "bridge.test", Incarnation: "incarnation.test", Lifecycle: &hostLifecycle{}},
+		Cuts:       &hostCuts{svc: svc},
+		Operations: &hostOperations{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := filtered.Ref.CutID
+	lensReq.CutID = &shared
+	lensReq.PageToken = *filteredPage.NextPage
+	if got, err := api.RetrieveLens(ctx, lensReq); err == nil {
+		t.Fatalf("digest pin served %+v for a token of the filtered capture %+v", got.Cut, filtered.Ref)
+	} else {
+		requireIdent(t, err, v1.RevisionConflict)
+		if !strings.Contains(err.Error(), string(shared)) {
+			t.Fatal(err)
+		}
+	}
 }
 
 // TestCutIDPinDoesNotRebuildAMissingUnfilteredView pins the case where the
@@ -530,7 +560,19 @@ func TestFilteredRecaptureAfterCutRetentionIsFoundByItsReference(t *testing.T) {
 // the same recapture when the retention probe still sees the unfiltered view
 // and Retain runs at its expiry. The full reference resolves. The digest-only
 // pin does not: that view had expired, and the recapture must not put it back.
+// The store can demote the cut on an earlier sample than the runtime index.
+// Retain in that gap must not put the expired body back either.
 func TestFilteredRecaptureOnTheExpiryBoundaryDoesNotRestoreTheUnfilteredPin(t *testing.T) {
+	t.Run("shared deadline", func(t *testing.T) {
+		filteredRecaptureAtExpiry(t, false)
+	})
+	t.Run("between store expiry and runtime deadline", func(t *testing.T) {
+		filteredRecaptureAtExpiry(t, true)
+	})
+}
+
+func filteredRecaptureAtExpiry(t *testing.T, stepDemotion bool) {
+	t.Helper()
 	ctx := context.Background()
 	clock := newTestClock()
 	svc, session, device := factService(t, clock)
@@ -539,6 +581,16 @@ func TestFilteredRecaptureOnTheExpiryBoundaryDoesNotRestoreTheUnfilteredPin(t *t
 	commit(t, extra, func(b *v1.PublicationBatch) {
 		b.SourceUpserts = []v1.SourceDescriptor{descriptorOf(extra.spec, "registry:extra")}
 	}, nil)
+	var storeExpiry, runtimeDeadline time.Time
+	if stepDemotion {
+		// The capture that demotes the first cut reads the clock for the
+		// evaluation, the retention index, the probe, Retain, then the
+		// runtime index. Retain is the fourth read and is the store's
+		// demotion sample. The runtime index is the fifth, one nanosecond
+		// later.
+		clock.stepBy(time.Nanosecond)
+		clock.startTrace()
+	}
 	newer, err := svc.CaptureView(ctx, driver.Filter{})
 	if err != nil {
 		t.Fatal(err)
@@ -546,12 +598,27 @@ func TestFilteredRecaptureOnTheExpiryBoundaryDoesNotRestoreTheUnfilteredPin(t *t
 	if newer.Ref.CutID == first.Ref.CutID {
 		t.Fatal("the later publication did not change the cut")
 	}
-	expiry := clock.Now().Add(graph.CutRetention)
+	if stepDemotion {
+		clock.stepBy(0)
+		demotion := clock.samples()
+		if len(demotion) < 5 || !demotion[4].After(demotion[3]) || svc.demoted[first.Ref.CutID] != demotion[4] {
+			t.Fatalf("demotion samples %v, runtime %s", demotion, svc.demoted[first.Ref.CutID].Format(time.RFC3339Nano))
+		}
+		storeExpiry = demotion[3].Add(graph.CutRetention)
+		runtimeDeadline = demotion[4].Add(graph.CutRetention)
+		if !storeExpiry.Before(runtimeDeadline) {
+			t.Fatalf("store expiry %s, runtime deadline %s", storeExpiry.Format(time.RFC3339Nano), runtimeDeadline.Format(time.RFC3339Nano))
+		}
+	} else {
+		storeExpiry = clock.Now().Add(graph.CutRetention)
+		runtimeDeadline = storeExpiry
+	}
 	// CaptureView reads the clock for the evaluation, the retention index,
 	// the retention probe, then Retain. The probe is the third read and
 	// Retain the fourth, one nanosecond later, so the probe is still inside
-	// the retention and Retain is at the expiry.
-	clock.set(expiry.Add(-4 * time.Nanosecond))
+	// the store retention and Retain is at the store expiry, before the
+	// runtime deadline when the two differ.
+	clock.set(storeExpiry.Add(-4 * time.Nanosecond))
 	clock.stepBy(time.Nanosecond)
 	clock.startTrace()
 	assets := make([]v1.AssetID, 0, len(first.Ref.Members))
@@ -566,17 +633,20 @@ func TestFilteredRecaptureOnTheExpiryBoundaryDoesNotRestoreTheUnfilteredPin(t *t
 	samples := clock.samples()
 	var before, atOrAfter bool
 	for _, sample := range samples {
-		if sample.Before(expiry) {
+		if sample.Before(storeExpiry) {
 			before = true
 			continue
 		}
 		atOrAfter = true
 	}
 	if !before || !atOrAfter {
-		t.Fatalf("clock samples did not cross %s: %v", expiry.Format(time.RFC3339Nano), samples)
+		t.Fatalf("clock samples did not cross %s: %v", storeExpiry.Format(time.RFC3339Nano), samples)
 	}
-	if len(samples) < 4 || !samples[2].Before(expiry) || samples[3].Before(expiry) {
-		t.Fatalf("probe and retain samples = %v, expiry %s", samples, expiry.Format(time.RFC3339Nano))
+	if len(samples) < 4 || !samples[2].Before(storeExpiry) || samples[3].Before(storeExpiry) {
+		t.Fatalf("probe and retain samples = %v, store expiry %s", samples, storeExpiry.Format(time.RFC3339Nano))
+	}
+	if stepDemotion && !samples[3].Before(runtimeDeadline) {
+		t.Fatalf("retain %s is not before the runtime deadline %s", samples[3].Format(time.RFC3339Nano), runtimeDeadline.Format(time.RFC3339Nano))
 	}
 	if recaptured.Ref.CutID != first.Ref.CutID || len(recaptured.Filter.Assets) == 0 {
 		t.Fatalf("filtered recapture %+v, want %s", recaptured.Ref, first.Ref.CutID)
@@ -592,21 +662,45 @@ func TestFilteredRecaptureOnTheExpiryBoundaryDoesNotRestoreTheUnfilteredPin(t *t
 	}
 }
 
-// TestSameReferenceRecaptureRefreshesLookupCursors pins a filtered capture,
-// a publication to an asset outside that filter, and a recapture of the same
-// filter. The reference does not change. Lookup by that reference and lookup
-// with an empty reference both return the recapture's cursor.
+// TestSameReferenceRecaptureRefreshesLookupCursors pins a capture, a
+// publication to an asset outside the filter, and a recapture of that filter.
+// The reference does not change. Lookup by that reference and lookup with an
+// empty reference both return the recapture's cursor. Starting from an
+// unfiltered capture, the full-reference cursor is the recapture's as well:
+// a resume from it does not replay the publication from before that capture,
+// and the digest pin keeps the unfiltered cursor.
 func TestSameReferenceRecaptureRefreshesLookupCursors(t *testing.T) {
+	t.Run("filtered", func(t *testing.T) {
+		sameReferenceRecaptureCursors(t, false)
+	})
+	t.Run("unfiltered", func(t *testing.T) {
+		sameReferenceRecaptureCursors(t, true)
+	})
+}
+
+func sameReferenceRecaptureCursors(t *testing.T, unfilteredFirst bool) {
+	t.Helper()
 	ctx := context.Background()
 	clock := newTestClock()
 	svc, session, device := factService(t, clock)
 	publishRevision(t, session, device, "1", "32165", clock.Now())
 	filter := driver.Filter{Assets: []v1.AssetID{"asset:unit.one"}}
-	first, err := svc.CaptureView(ctx, filter)
+	var first View
+	var err error
+	if unfilteredFirst {
+		first, err = svc.CaptureView(ctx, driver.Filter{})
+		filter = driver.Filter{Assets: assetsIn(first)}
+	} else {
+		first, err = svc.CaptureView(ctx, filter)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first.Filter.Assets) == 0 || first.Cursor == (driver.Cursor{}) {
+	if unfilteredFirst {
+		if len(first.Filter.Assets) != 0 || first.Cursor == (driver.Cursor{}) {
+			t.Fatalf("unfiltered capture %+v cursor %+v", first.Ref, first.Cursor)
+		}
+	} else if len(first.Filter.Assets) == 0 || first.Cursor == (driver.Cursor{}) {
 		t.Fatalf("filtered capture %+v cursor %+v", first.Ref, first.Cursor)
 	}
 	outside := openPlain(t, svc, "unit.outside", "asset:outside", "source:outside", "epoch:outside", "1")
@@ -628,9 +722,51 @@ func TestSameReferenceRecaptureRefreshesLookupCursors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if byRef.Cursor != again.Cursor || byEmpty.Cursor != again.Cursor {
+	if byRef.Cursor != again.Cursor || byEmpty.Cursor != again.Cursor || !reflect.DeepEqual(byRef.Evaluation, again.Evaluation) {
 		t.Fatalf("full cursor %+v, empty cursor %+v, recapture %+v", byRef.Cursor, byEmpty.Cursor, again.Cursor)
 	}
+	if !unfilteredFirst {
+		return
+	}
+	byID, err := svc.Lookup(ctx, graph.CutRef{CutID: again.Ref.CutID})
+	if err != nil || byID.Cursor != first.Cursor || !reflect.DeepEqual(byID.Evaluation, first.Evaluation) || len(byID.Filter.Assets) != 0 {
+		t.Fatalf("digest pin cursor %+v filter %d, unfiltered cursor %+v, %v", byID.Cursor, len(byID.Filter.Assets), first.Cursor, err)
+	}
+	later := openPlain(t, svc, "unit.later", "asset:later", "source:later", "epoch:later", "1")
+	commit(t, later, func(b *v1.PublicationBatch) {
+		b.SourceUpserts = []v1.SourceDescriptor{descriptorOf(later.spec, "registry:later")}
+	}, nil)
+	replay, err := svc.Resume(ctx, byRef.Cursor, driver.Filter{})
+	if err != nil || replay.Resync {
+		t.Fatalf("resume from the looked-up cursor: %+v %v", replay, err)
+	}
+	if resumedOutsideOnly(replay) || !resumedAsset(replay, "asset:later") {
+		t.Fatalf("resume from %+v replayed changes from before the recapture: %+v", byRef.Cursor, replay.Commits)
+	}
+	fromFirst, err := svc.Resume(ctx, first.Cursor, driver.Filter{})
+	if err != nil || fromFirst.Resync || !resumedOutsideOnly(fromFirst) {
+		t.Fatalf("resume from the unfiltered cursor: %+v %v", fromFirst, err)
+	}
+}
+
+func resumedAsset(changes driver.Changes, asset v1.AssetID) bool {
+	for _, commit := range changes.Commits {
+		if snapHas(commit.Snapshots, asset) {
+			return true
+		}
+	}
+	return false
+}
+
+// resumedOutsideOnly reports a commit that carries the publication from before
+// the recapture and not the publication from after it.
+func resumedOutsideOnly(changes driver.Changes) bool {
+	for _, commit := range changes.Commits {
+		if snapHas(commit.Snapshots, "asset:outside") && !snapHas(commit.Snapshots, "asset:later") {
+			return true
+		}
+	}
+	return false
 }
 
 // TestHostLensContinuationKeepsTheFirstPageCut pins a host lens page of a
@@ -660,6 +796,7 @@ func TestHostLensContinuationKeepsTheFirstPageCut(t *testing.T) {
 	if err != nil || first.NextPage == nil || first.Cut.Completeness != graph.CutComplete {
 		t.Fatalf("first page %+v %v", first.Cut, err)
 	}
+	opened := clock.Now()
 	openPlain(t, svc, "unit.held", "asset:held", "source:held", "epoch:held", "1")
 	again, err := svc.CaptureView(ctx, driver.Filter{})
 	if err != nil {
@@ -671,9 +808,56 @@ func TestHostLensContinuationKeepsTheFirstPageCut(t *testing.T) {
 	pin := first.Cut.CutID
 	request.CutID = &pin
 	request.PageToken = *first.NextPage
+	// The second page is issued after the first token, so its token outlives
+	// the first. The omission change sends this continuation through a
+	// temporary store. The next token still has to reach the shared store.
+	clock.advance(time.Second)
 	continued, err := api.RetrieveLens(ctx, request)
-	if err != nil || !reflect.DeepEqual(continued.Cut, first.Cut) {
+	if err != nil || continued.NextPage == nil || !reflect.DeepEqual(continued.Cut, first.Cut) {
 		t.Fatalf("continuation %+v, first page %+v, %v", continued.Cut, first.Cut, err)
+	}
+	secondToken := *continued.NextPage
+	clock.set(opened.Add(graph.CutRetention))
+	if !clock.Now().Before(opened.Add(time.Second).Add(graph.CutRetention)) {
+		t.Fatal("the second token is no longer live")
+	}
+	var fillers []v1.Digest
+	previous := first.Cut.CutID
+	for i := 0; i < graph.MaxRetainedCuts; i++ {
+		// Distinct demotion times, so the oldest unpaged cut is this one
+		// when its continuation token is not on the shared store.
+		if i > 0 {
+			clock.advance(time.Nanosecond)
+		}
+		name := strconv.Itoa(i)
+		extra := openPlain(t, svc, "unit.cap"+name, "asset:cap"+name, "source:cap"+name, "epoch:cap"+name, "1")
+		commit(t, extra, func(b *v1.PublicationBatch) {
+			b.SourceUpserts = []v1.SourceDescriptor{descriptorOf(extra.spec, "registry:cap"+name)}
+		}, nil)
+		filled, err := svc.CaptureView(ctx, driver.Filter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if filled.Ref.CutID == previous {
+			t.Fatalf("filler %d did not change the cut", i)
+		}
+		previous = filled.Ref.CutID
+		fillers = append(fillers, filled.Ref.CutID)
+	}
+	request.PageToken = secondToken
+	third, err := api.RetrieveLens(ctx, request)
+	if err != nil || !reflect.DeepEqual(third.Cut, first.Cut) {
+		t.Fatalf("third page %+v, first page %+v, %v", third.Cut, first.Cut, err)
+	}
+	dropped := 0
+	for _, id := range fillers {
+		probed := id
+		if _, err := svc.store.ListResources(graph.ListRequest{CutID: &probed, PageSize: 1}); err != nil {
+			dropped++
+		}
+	}
+	if dropped == 0 {
+		t.Fatal("the retention cap did not drop an unpaged cut")
 	}
 }
 

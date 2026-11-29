@@ -102,6 +102,7 @@ type Service struct {
 	lastByID       map[v1.Digest]*View
 	keysByID       map[v1.Digest][]string
 	demoted        map[v1.Digest]time.Time
+	storeDemoted   map[v1.Digest]time.Time
 	demotedOrder   []demotion
 	newest         v1.Digest
 	recovery       *Recovery
@@ -248,6 +249,7 @@ func NewCutService(opts Options) (*Service, error) {
 		lastByID:       map[v1.Digest]*View{},
 		keysByID:       map[v1.Digest][]string{},
 		demoted:        map[v1.Digest]time.Time{},
+		storeDemoted:   map[v1.Digest]time.Time{},
 		failed:         map[life.InstanceID]bool{},
 		fencedGen:      map[string]bool{},
 	}
@@ -448,7 +450,8 @@ func (s *Service) remember(view *View) (View, error) {
 		s.dropCutLocked(id)
 	}
 	previous := s.newest
-	if err := s.retainCutLocked(id, view); err != nil {
+	storedAt, err := s.retainCutLocked(id, view)
+	if err != nil {
 		return View{}, err
 	}
 	// Retain stamps the previous cut on the store's own clock sample. Using
@@ -460,8 +463,16 @@ func (s *Service) remember(view *View) (View, error) {
 			s.demoted[previous] = indexed
 			s.demotedOrder = append(s.demotedOrder, demotion{id: previous, at: indexed})
 		}
+		// storedAt is the sample the store used to demote the previous cut.
+		// It can be earlier than indexed. A filtered recapture compares
+		// against this earlier expiry, so it does not write that body back
+		// in the gap before indexed.
+		if _, ok := s.storeDemoted[previous]; !ok && !storedAt.IsZero() {
+			s.storeDemoted[previous] = storedAt
+		}
 	}
 	delete(s.demoted, id)
+	delete(s.storeDemoted, id)
 	s.newest = id
 	key := viewKey(view.Ref)
 	prior := s.views[key]
@@ -474,6 +485,12 @@ func (s *Service) remember(view *View) (View, error) {
 			s.unfilteredByID[id] = detachPin(prior)
 		}
 		s.keepEvaluationLocked(prior, view)
+		// The detached pin keeps the unfiltered cursor. Lookup of this stored
+		// view is the full reference, so its cursor is this capture's: a
+		// publication outside the filter advances it without changing the
+		// reference, and a resume from the old cursor would replay those
+		// changes.
+		prior.Cursor = view.Cursor
 		copyHolds(view, prior)
 		s.lastByID[id] = view
 		return serveView(view), nil
@@ -523,7 +540,7 @@ func (s *Service) remember(view *View) (View, error) {
 // index had already moved on, so the two dropped different cuts at the
 // original expiry. A digest the store no longer holds is retained from the
 // capture in hand, filtered or not.
-func (s *Service) retainCutLocked(id v1.Digest, view *View) error {
+func (s *Service) retainCutLocked(id v1.Digest, view *View) (time.Time, error) {
 	body := view
 	if len(view.Filter.Assets) != 0 {
 		if kept := s.unfilteredByID[id]; kept != nil {
@@ -532,19 +549,26 @@ func (s *Service) retainCutLocked(id v1.Digest, view *View) error {
 	}
 	before, _ := s.storeSample()
 	if err := s.store.Retain(body.Cut, body.Members, body.Catalog); err != nil {
-		return err
+		return time.Time{}, err
 	}
 	// The probe that decided the unfiltered view was still retained and
 	// Retain read the clock separately. When Retain's own sample is already
-	// at expiry it drops that view and then writes the body it was given,
-	// which is the expired unfiltered view. Keep the capture in hand instead,
-	// and do not leave the expired view as the digest-only pin.
+	// at the store's expiry it drops that view and then writes the body it
+	// was given, which is the expired unfiltered view. That store expiry can
+	// be earlier than this runtime's demotion deadline. Keep the capture in
+	// hand instead, and do not leave the expired view as the digest-only pin.
 	taken, at := s.storeSample()
+	if taken == before {
+		at = time.Time{}
+	}
 	if body == view || taken == before || !s.unfilteredExpired(id, at) {
-		return nil
+		return at, nil
 	}
 	s.forgetUnfilteredLocked(id, view.Ref)
-	return s.store.Retain(view.Cut, view.Members, view.Catalog)
+	if err := s.store.Retain(view.Cut, view.Members, view.Catalog); err != nil {
+		return time.Time{}, err
+	}
+	return at, nil
 }
 
 // storeSample is the store clock's latest sample and how many samples it has
@@ -557,9 +581,14 @@ func (s *Service) storeSample() (uint64, time.Time) {
 }
 
 // unfilteredExpired reports that id's demotion had reached the cut retention
-// at the store sample Retain used.
+// at the store sample Retain used. The store's own demotion sample is the
+// one that decides: the runtime index is recorded on a later sample, and a
+// retain between the two deadlines would otherwise put the expired body back.
 func (s *Service) unfilteredExpired(id v1.Digest, at time.Time) bool {
-	demoted, ok := s.demoted[id]
+	demoted, ok := s.storeDemoted[id]
+	if !ok {
+		demoted, ok = s.demoted[id]
+	}
 	if !ok || at.IsZero() {
 		return false
 	}
@@ -1058,16 +1087,17 @@ func (s *Service) retrieveLensView(view View, request graph.LensRequest) (graph.
 	return graph.LensResult{}, last
 }
 
-// otherCaptures returns retained views of id other than the capture current
-// names. A page token binds one capture's omission vector, and a later
-// capture of the same digest can record a different one.
+// otherCaptures returns retained unfiltered views of id other than the
+// capture current names. A page token of a graph pin binds an unfiltered
+// capture. A filtered capture of the same digest is not returned: accepting
+// its token would serve that capture's completeness and omissions.
 func (s *Service) otherCaptures(id v1.Digest, current graph.CutRef) []View {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	seen := map[string]bool{viewKey(current): true}
 	var out []View
 	add := func(view *View) {
-		if view == nil || view.Ref.CutID != id {
+		if view == nil || view.Ref.CutID != id || len(view.Filter.Assets) != 0 {
 			return
 		}
 		key := viewKey(view.Ref)

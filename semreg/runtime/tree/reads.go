@@ -171,6 +171,17 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 		for _, eval := range attempt.evals {
 			result, err := graph.RetrieveLens(attempt.store, view.Catalog, req, eval)
 			if err == nil {
+				if result.NextPage != nil && attempt.store != view.Store && view.Store != nil {
+					// The page was read from the earlier capture. Its next
+					// token was minted on the temporary store, which is
+					// discarded. Replaying the same request on the shared
+					// store mints that token again and records it there, so
+					// capacity eviction still sees it after the token that
+					// opened this page expires. The replay's page is not the
+					// one returned: the shared body reports the newer
+					// completeness.
+					_, _ = graph.RetrieveLens(view.Store, view.Catalog, req, eval)
+				}
 				if result.NextPage != nil && view.OnToken != nil {
 					view.OnToken(attempt.ref, eval)
 				}
