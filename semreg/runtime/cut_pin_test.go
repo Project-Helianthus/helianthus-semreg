@@ -2076,6 +2076,34 @@ func TestCutIDPinRejectsAFilteredTokenAtTheSameClockSample(t *testing.T) {
 	if err != nil || continued.Cut.CutID != filtered.Ref.CutID {
 		t.Fatalf("full reference continuation %+v %v", continued.Cut, err)
 	}
+	// The pin's own first page of this request mints the same token. That
+	// issuance must not make the filtered token acceptable on the pin.
+	pinPage, err := api.RetrieveLens(ctx, graph.LensRequest{
+		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: request.Depth,
+		PageSize: request.PageSize, CutID: &shared,
+	})
+	if err != nil || pinPage.NextPage == nil || *pinPage.NextPage != *filteredPage.NextPage {
+		t.Fatalf("pin first page %+v token %v, filtered %v, %v", pinPage.Cut, pinPage.NextPage, filteredPage.NextPage, err)
+	}
+	retried, err := api.RetrieveLens(ctx, graph.LensRequest{
+		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: request.Depth,
+		PageSize: request.PageSize, CutID: &shared, PageToken: *filteredPage.NextPage,
+	})
+	if err == nil {
+		t.Fatalf("digest pin served %+v for a filtered token after the pin read the same page", retried.Cut)
+	}
+	requireIdent(t, err, v1.RevisionConflict)
+	if !strings.Contains(err.Error(), string(shared)) {
+		t.Fatal(err)
+	}
+	if _, err := svc.RetrieveLens(ctx, graph.CutRef{CutID: shared}, graph.LensRequest{
+		Lens: request.Lens, Entry: request.Entry, Direction: request.Direction, Depth: request.Depth,
+		PageSize: request.PageSize, PageToken: *filteredPage.NextPage,
+	}); err == nil {
+		t.Fatal("service digest read continued the filtered token after the pin read the same page")
+	} else {
+		requireIdent(t, err, v1.RevisionConflict)
+	}
 }
 
 // TestGraphPinRejectsAFilteredSessionTokenPagedAfterReplacement takes two
@@ -2181,6 +2209,11 @@ func TestSessionDigestConflictsWhenRecaptureReachesTheStoreDeadline(t *testing.T
 	clock := newTestClock()
 	svc, session, device := factService(t, clock)
 	publishRevision(t, session, device, "1", "32165", clock.Now())
+	// Two known assets without a snapshot, so each filtered capture omits a
+	// different one and both assemble the same cut. extra has a snapshot and
+	// is what the later unfiltered capture adds.
+	openPlain(t, svc, "unit.omit.a", "asset:omit.a", "source:omit.a", "epoch:omit.a", "1")
+	openPlain(t, svc, "unit.omit.b", "asset:omit.b", "source:omit.b", "epoch:omit.b", "1")
 	extra := openPlain(t, svc, "unit.extra", "asset:extra", "source:extra", "epoch:extra", "1")
 	commit(t, extra, func(b *v1.PublicationBatch) {
 		b.SourceUpserts = []v1.SourceDescriptor{descriptorOf(extra.spec, "registry:extra")}
@@ -2193,25 +2226,50 @@ func TestSessionDigestConflictsWhenRecaptureReachesTheStoreDeadline(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	var assets []v1.AssetID
-	for _, id := range installedAssets(t, svc) {
-		if id != "asset:extra" {
-			assets = append(assets, id)
-		}
-	}
-	if len(assets) == 0 {
-		t.Fatal("no asset in the session filter")
-	}
-	captured, err := reader.Input().Capture(ctx, driver.Filter{Assets: assets})
+	other, err := svc.OpenSession(SessionSpec{
+		Driver: testKind, Instance: "unit.other", Asset: "asset:other",
+		Source: "source:other", Epoch: "epoch:other", Generation: "1",
+		Validators: []v1.PackValidator{labValidator{}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if captured.Ref.CutID == "" {
-		t.Fatal("session capture has no cut")
+	skip := map[v1.AssetID]bool{
+		"asset:omit.a": true, "asset:omit.b": true, "asset:extra": true,
+		"asset:reader": true, "asset:other": true,
+	}
+	var snapshots []v1.AssetID
+	for _, id := range installedAssets(t, svc) {
+		if !skip[id] {
+			snapshots = append(snapshots, id)
+		}
+	}
+	if len(snapshots) == 0 {
+		t.Fatal("no snapshot asset in the session filter")
+	}
+	readerFilter := append(append([]v1.AssetID{}, snapshots...), "asset:omit.a")
+	otherFilter := append(append([]v1.AssetID{}, snapshots...), "asset:omit.b")
+	captured, err := reader.Input().Capture(ctx, driver.Filter{Assets: readerFilter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captured.Ref.CutID == "" || len(captured.Ref.NotIncluded) != 1 || captured.Ref.NotIncluded[0].AssetID != "asset:omit.a" {
+		t.Fatalf("session capture %+v", captured.Ref)
+	}
+	otherCaptured, err := other.Input().Capture(ctx, driver.Filter{Assets: otherFilter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otherCaptured.Ref.CutID != captured.Ref.CutID || len(otherCaptured.Ref.NotIncluded) != 1 || otherCaptured.Ref.NotIncluded[0].AssetID != "asset:omit.b" {
+		t.Fatalf("other capture %+v, session %+v", otherCaptured.Ref, captured.Ref)
 	}
 	original, err := svc.Lookup(ctx, captured.Ref)
 	if err != nil || original.seq == 0 {
 		t.Fatalf("session capture seq %d %v", original.seq, err)
+	}
+	otherOriginal, err := svc.Lookup(ctx, otherCaptured.Ref)
+	if err != nil || otherOriginal.seq == 0 {
+		t.Fatalf("other capture seq %d %v", otherOriginal.seq, err)
 	}
 	newer, err := svc.CaptureView(ctx, driver.Filter{})
 	if err != nil {
@@ -2225,6 +2283,115 @@ func TestSessionDigestConflictsWhenRecaptureReachesTheStoreDeadline(t *testing.T
 		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 10,
 	}
 	if _, err := reader.Input().RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Input().RetrieveLens(ctx, graph.CutRef{CutID: otherCaptured.Ref.CutID}, request); err != nil {
+		t.Fatal(err)
+	}
+	storeExpiry := clock.Now().Add(graph.CutRetention)
+	clock.set(storeExpiry.Add(-4 * time.Nanosecond))
+	clock.stepBy(time.Nanosecond)
+	clock.startTrace()
+	recaptured, err := svc.CaptureView(ctx, driver.Filter{Assets: readerFilter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.stepBy(0)
+	samples := clock.samples()
+	if len(samples) < 4 || !samples[2].Before(storeExpiry) || samples[3].Before(storeExpiry) {
+		t.Fatalf("probe and retain samples = %v, store expiry %s", samples, storeExpiry.Format(time.RFC3339Nano))
+	}
+	if !reflect.DeepEqual(recaptured.Ref, captured.Ref) || len(recaptured.Filter.Assets) == 0 {
+		t.Fatalf("recapture %+v, session %+v", recaptured.Ref, captured.Ref)
+	}
+	held, err := svc.Lookup(ctx, captured.Ref)
+	if err != nil || !reflect.DeepEqual(held.Ref, captured.Ref) {
+		t.Fatalf("reference after the deadline %+v %v", held.Ref, err)
+	}
+	if held.seq == original.seq {
+		t.Fatal("recapture at the store deadline kept the expired slot")
+	}
+	_, err = reader.Input().RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request)
+	requireIdent(t, err, v1.RevisionConflict)
+	if !strings.Contains(err.Error(), string(captured.Ref.CutID)) {
+		t.Fatal(err)
+	}
+	otherHeld, err := svc.Lookup(ctx, otherCaptured.Ref)
+	if err != nil || !reflect.DeepEqual(otherHeld.Ref, otherCaptured.Ref) {
+		t.Fatalf("other reference after the deadline %+v %v", otherHeld.Ref, err)
+	}
+	if otherHeld.seq == otherOriginal.seq {
+		t.Fatal("the other filtered reference kept the expired slot")
+	}
+	_, err = other.Input().RetrieveLens(ctx, graph.CutRef{CutID: otherCaptured.Ref.CutID}, request)
+	requireIdent(t, err, v1.RevisionConflict)
+	if !strings.Contains(err.Error(), string(otherCaptured.Ref.CutID)) {
+		t.Fatal(err)
+	}
+}
+
+// TestHostDriverSessionConflictsWhenRecaptureReachesTheStoreDeadline runs the
+// expiry-boundary capture through the host driver's session read. Another
+// caller stores the session's exact reference again at the store deadline.
+// The host read is revision_conflict. It does not serve the expired view.
+func TestHostDriverSessionConflictsWhenRecaptureReachesTheStoreDeadline(t *testing.T) {
+	ctx := context.Background()
+	clock := newTestClock()
+	svc, session, device := factService(t, clock)
+	publishRevision(t, session, device, "1", "32165", clock.Now())
+	extra := openPlain(t, svc, "unit.extra", "asset:extra", "source:extra", "epoch:extra", "1")
+	commit(t, extra, func(b *v1.PublicationBatch) {
+		b.SourceUpserts = []v1.SourceDescriptor{descriptorOf(extra.spec, "registry:extra")}
+	}, nil)
+	reader, err := svc.OpenSession(SessionSpec{
+		Driver: testKind, Instance: "unit.hostreader", Asset: "asset:hostreader",
+		Source: "source:hostreader", Epoch: "epoch:hostreader", Generation: "1",
+		Validators: []v1.PackValidator{labValidator{}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := tree.New(tree.Config{
+		Registry:   tree.RegistryConfig{Installation: "installation.test", Bridge: "bridge.test", Incarnation: "incarnation.test", Lifecycle: &hostLifecycle{}},
+		Cuts:       &hostCuts{svc: svc},
+		Operations: &hostOperations{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := &hostInput{scoped: api.SemanticInput(driver.Filter{}), session: reader}
+	var assets []v1.AssetID
+	for _, id := range installedAssets(t, svc) {
+		if id != "asset:extra" {
+			assets = append(assets, id)
+		}
+	}
+	if len(assets) == 0 {
+		t.Fatal("no asset in the session filter")
+	}
+	captured, err := input.Capture(ctx, driver.Filter{Assets: assets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captured.Ref.CutID == "" {
+		t.Fatal("host session capture has no cut")
+	}
+	original, err := svc.Lookup(ctx, captured.Ref)
+	if err != nil || original.seq == 0 {
+		t.Fatalf("host session capture seq %d %v", original.seq, err)
+	}
+	newer, err := svc.CaptureView(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newer.Ref.CutID == captured.Ref.CutID {
+		t.Fatal("the unfiltered capture did not demote the session cut")
+	}
+	request := graph.LensRequest{
+		Lens: "lens.equipment_composition", Entry: graph.EntryPoint{Kind: graph.EntryLensRoots},
+		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 10,
+	}
+	if _, err := input.RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request); err != nil {
 		t.Fatal(err)
 	}
 	storeExpiry := clock.Now().Add(graph.CutRetention)
@@ -2250,7 +2417,7 @@ func TestSessionDigestConflictsWhenRecaptureReachesTheStoreDeadline(t *testing.T
 	if held.seq == original.seq {
 		t.Fatal("recapture at the store deadline kept the expired slot")
 	}
-	_, err = reader.Input().RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request)
+	_, err = input.RetrieveLens(ctx, graph.CutRef{CutID: captured.Ref.CutID}, request)
 	requireIdent(t, err, v1.RevisionConflict)
 	if !strings.Contains(err.Error(), string(captured.Ref.CutID)) {
 		t.Fatal(err)

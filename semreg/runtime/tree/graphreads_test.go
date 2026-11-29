@@ -3,6 +3,7 @@ package tree_test
 import (
 	"context"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -427,6 +428,68 @@ func TestTreeCutKeepsItsCapturedBodyWhenTheSameDigestIsRetainedAgain(t *testing.
 	}
 	if _, err := cut.RetrieveLens(ctx, request); semreg.ErrorIdentifier(err) != semreg.RevisionConflict {
 		t.Fatalf("an expired capture's lens = %v", err)
+	}
+}
+
+// TestCapacityEvictionBetweenLookupAndContinuationIsRevisionConflict pins a
+// list and a traversal whose lookup still returns the capture after capacity
+// eviction has removed that cut from the store. PageSize 1 yields a
+// continuation. Recording it fails, and the read is revision_conflict rather
+// than a page whose continuation already fails.
+func TestCapacityEvictionBetweenLookupAndContinuationIsRevisionConflict(t *testing.T) {
+	w := threeResourceWorld(t)
+	earlier, err := w.cuts.build(driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if earlier.Cut == nil || earlier.Catalog == nil || earlier.Store == nil {
+		t.Fatal("the capture has no cut to read")
+	}
+	listed, err := graph.ListResources(earlier.Cut, earlier.Members, earlier.Catalog, graph.ListRequest{PageSize: 1})
+	if err != nil || listed.NextPage == "" {
+		t.Fatalf("list page = %+v %v", listed, err)
+	}
+	traversal := graph.TraversalRequest{
+		Entry: graph.EntryPoint{Kind: graph.EntrySites}, Lens: lensHierarchy,
+		Direction: graph.DirectionBoth, Depth: 4, PageSize: 1,
+	}
+	walked, err := graph.Traverse(earlier.Cut, earlier.Members, earlier.Catalog, traversal)
+	if err != nil || walked.NextPage == "" {
+		t.Fatalf("traversal page = %+v %v", walked, err)
+	}
+	for i := 0; i < graph.MaxRetainedCuts; i++ {
+		w.cuts.advance(time.Nanosecond)
+		name := strconv.Itoa(i)
+		w.cuts.add(equipmentAsset(semreg.AssetID("asset.cap"+name), "res:cap"+name))
+		if _, err := w.cuts.build(driver.Filter{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pin := earlier.Ref.CutID
+	if _, err := w.cuts.Lookup(ctx, graph.CutRef{CutID: pin}); err != nil {
+		t.Fatalf("lookup after capacity eviction = %v", err)
+	}
+	if _, err := w.cuts.store.ListResources(graph.ListRequest{CutID: &pin, PageSize: 1}); err == nil {
+		t.Fatal("capacity eviction did not remove the cut")
+	}
+	if _, err := w.tree.ListResources(ctx, graph.ListRequest{CutID: &pin, PageSize: 1}); err == nil {
+		t.Fatal("pinned list returned a page after the cut was evicted")
+	} else {
+		coded := mustCode(t, err, semreg.RevisionConflict)
+		if !strings.Contains(coded.Detail, string(pin)) {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.tree.Traverse(ctx, graph.TraversalRequest{
+		Entry: traversal.Entry, Lens: traversal.Lens, Direction: traversal.Direction,
+		Depth: traversal.Depth, PageSize: 1, CutID: &pin,
+	}); err == nil {
+		t.Fatal("pinned traversal returned a page after the cut was evicted")
+	} else {
+		coded := mustCode(t, err, semreg.RevisionConflict)
+		if !strings.Contains(coded.Detail, string(pin)) {
+			t.Fatal(err)
+		}
 	}
 }
 

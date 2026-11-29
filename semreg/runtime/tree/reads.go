@@ -54,7 +54,12 @@ func listFromCapture(view CutView, digest semreg.Digest, request graph.ListReque
 		return graph.ResourcePage{}, err
 	}
 	if page.NextPage != "" && view.Store != nil {
-		_, _ = view.Store.ListResources(request)
+		// Capacity eviction can remove the cut after lookup and before this
+		// record. The page's continuation would then already fail. Return
+		// that conflict instead of the page.
+		if _, err := view.Store.ListResources(request); err != nil {
+			return graph.ResourcePage{}, err
+		}
 	}
 	return page, nil
 }
@@ -71,7 +76,9 @@ func traverseFromCapture(view CutView, digest semreg.Digest, request graph.Trave
 		return graph.TraversalPage{}, err
 	}
 	if page.NextPage != "" && view.Store != nil {
-		_, _ = view.Store.Traverse(request)
+		if _, err := view.Store.Traverse(request); err != nil {
+			return graph.TraversalPage{}, err
+		}
 	}
 	return page, nil
 }

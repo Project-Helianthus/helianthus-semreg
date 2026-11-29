@@ -113,14 +113,6 @@ func (h *hostCuts) Lookup(ctx context.Context, ref graph.CutRef) (tree.CutView, 
 	out := h.viewOf(view)
 	if idOnly(ref) {
 		out.LensAttempts = h.lensAttempts(view.Ref.CutID, view.Ref)
-		prev := out.OnToken
-		cutID := view.Ref.CutID
-		out.OnToken = func(ref graph.CutRef, eval semreg.EvaluationContext) {
-			if prev != nil {
-				prev(ref, eval)
-			}
-			h.svc.notePinIssued(cutID, eval)
-		}
 	}
 	return out, nil
 }
@@ -309,6 +301,12 @@ func (h *hostInput) Capture(ctx context.Context, filter driver.Filter) (driver.S
 		return driver.SemanticCut{}, err
 	}
 	h.session.Pin(cut.Ref)
+	// The slot is the one this capture stored. A later retain at the store
+	// deadline writes the same reference again as a different slot, and a
+	// digest read must not serve the view this session captured.
+	if viewed, err := h.session.svc.Lookup(ctx, cut.Ref); err == nil {
+		h.session.svc.noteSessionCut(h.session, viewed)
+	}
 	// The cut carries no cursor; the commit position of this very capture is
 	// kept here, so the session resumes from its own baseline.
 	cursor := sink.Cursor
@@ -335,6 +333,9 @@ func (h *hostInput) Resume(ctx context.Context, cursor driver.Cursor, filter dri
 }
 
 func (h *hostInput) RetrieveLens(ctx context.Context, ref graph.CutRef, request graph.LensRequest) (graph.LensResult, error) {
+	if err := h.rejectRecreatedSlot(ctx, ref); err != nil {
+		return graph.LensResult{}, err
+	}
 	ref, err := boundSessionRef(h.session, ref)
 	if err != nil {
 		return graph.LensResult{}, err
@@ -342,7 +343,24 @@ func (h *hostInput) RetrieveLens(ctx context.Context, ref graph.CutRef, request 
 	return h.scoped.RetrieveLens(ctx, ref, request)
 }
 
+// rejectRecreatedSlot is the retained-slot check for a digest read. The
+// scoped tree keeps the captured view whenever lookup of the reference
+// succeeds, including when retention rewrote that reference as a new slot.
+func (h *hostInput) rejectRecreatedSlot(ctx context.Context, ref graph.CutRef) error {
+	if h.session == nil {
+		return nil
+	}
+	_, ok, err := (&Input{svc: h.session.svc, session: h.session}).ownCapture(ctx, ref)
+	if !ok {
+		return nil
+	}
+	return err
+}
+
 func (h *hostInput) SumMembers(ctx context.Context, ref graph.CutRef, request graph.LensRequest, fact semreg.DefinitionRef, scope semreg.ResourceID) (graph.MemberSum, error) {
+	if err := h.rejectRecreatedSlot(ctx, ref); err != nil {
+		return graph.MemberSum{}, err
+	}
 	ref, err := boundSessionRef(h.session, ref)
 	if err != nil {
 		return graph.MemberSum{}, err

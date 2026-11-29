@@ -65,9 +65,9 @@ type View struct {
 	// dropped is a different one, and so is a capture the store recreated
 	// because Retain ran at the demoted cut's deadline.
 	// suppressTokenEval is set on a copy a pin read is about to serve. The
-	// current evaluation compares equal to a filtered capture's page token,
-	// and this pin has not issued that token. recordPinIssue is set on that
-	// same copy so a page the pin issues is recorded as its own.
+	// current evaluation compares equal to a filtered capture's page token.
+	// The pin does not serve that token, including after a pin read of the
+	// same request mints the same bytes.
 	evaluations       []v1.EvaluationContext
 	until             []time.Time
 	evalHeld          time.Time
@@ -75,7 +75,6 @@ type View struct {
 	holdFiltered      []bool
 	seq               uint64
 	suppressTokenEval bool
-	recordPinIssue    bool
 }
 
 // elementHold is the source resolution of one element at the capture, so a
@@ -127,12 +126,10 @@ type Service struct {
 	sessions       []*Session
 	sessionCut     map[*Session]View
 	// filteredIssued are evaluations a filtered capture issued a page token
-	// for. pinIssued are evaluations a graph-pin read has since issued.
-	// The token carries no filter. When the filtered capture and the
-	// unfiltered capture share one clock sample, the pin must not continue
-	// that token until a pin read has issued it.
+	// for. The token carries no filter. A graph pin rejects those
+	// evaluations, including when a pin read of the same request mints the
+	// same token.
 	filteredIssued map[v1.Digest][]v1.EvaluationContext
-	pinIssued      map[v1.Digest][]v1.EvaluationContext
 	nextSeq        uint64
 	// beforeRetain, when set, runs after the store clock is armed and before
 	// Retain reads it. Tests place a store read in that gap. It is nil
@@ -490,8 +487,10 @@ func (s *Service) remember(view *View) (View, error) {
 		return View{}, err
 	}
 	// Retain drops a demoted cut once its sample is at the store deadline
-	// and writes the cut again. That is a new slot. Keeping the old seq
-	// let the session that captured the expired cut keep serving it.
+	// and writes the cut again. That is one new slot for every stored
+	// reference of the digest. Keeping an old sequence let a session that
+	// captured an expired reference keep serving it, including a filtered
+	// reference this capture did not rewrite.
 	recreated := s.unfilteredExpired(id, storedAt)
 	// Retain stamps the previous cut on the store's own clock sample. Using
 	// the earlier sample made this index expire first, so a pin in the gap
@@ -515,8 +514,25 @@ func (s *Service) remember(view *View) (View, error) {
 	s.newest = id
 	key := viewKey(view.Ref)
 	prior := s.views[key]
-	if recreated && prior != nil {
-		prior.seq = s.takeSeq()
+	if recreated {
+		fresh := s.takeSeq()
+		bumped := map[*View]struct{}{}
+		bump := func(stored *View) {
+			if stored == nil {
+				return
+			}
+			if _, ok := bumped[stored]; ok {
+				return
+			}
+			bumped[stored] = struct{}{}
+			stored.seq = fresh
+		}
+		for _, storedKey := range s.keysByID[id] {
+			bump(s.views[storedKey])
+		}
+		bump(s.unfilteredByID[id])
+		bump(s.lastByID[id])
+		bump(prior)
 	}
 	// A filtered capture can share the unfiltered reference. The graph pin
 	// keeps that unfiltered evaluation. A formula pin resolves the shared
@@ -860,18 +876,6 @@ func (s *Service) rememberFilteredTokenLocked(id v1.Digest, eval v1.EvaluationCo
 	s.filteredIssued[id] = append(s.filteredIssued[id], eval)
 }
 
-func (s *Service) notePinIssued(id v1.Digest, eval v1.EvaluationContext) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if evalSeen(s.pinIssued[id], eval) {
-		return
-	}
-	if s.pinIssued == nil {
-		s.pinIssued = map[v1.Digest][]v1.EvaluationContext{}
-	}
-	s.pinIssued[id] = append(s.pinIssued[id], eval)
-}
-
 func evalSeen(list []v1.EvaluationContext, eval v1.EvaluationContext) bool {
 	for _, have := range list {
 		if have == eval {
@@ -881,10 +885,10 @@ func evalSeen(list []v1.EvaluationContext, eval v1.EvaluationContext) bool {
 	return false
 }
 
-// preparePinTokenRead drops evaluations a filtered capture issued and this
-// pin has not. The copy is what the pin read tries, so a token of the
-// filtered capture is not answered from an unfiltered evaluation that
-// compares equal to it.
+// preparePinTokenRead drops evaluations a filtered capture issued. The copy
+// is what the pin read tries, so a token of the filtered capture is not
+// answered from an unfiltered evaluation that compares equal to it, including
+// after the pin has minted that same token.
 func (s *Service) preparePinTokenRead(view View) View {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -916,10 +920,10 @@ func (s *Service) preparePinTokenReadLocked(view View) View {
 	return view
 }
 
+// tokenBlockedLocked reports that a filtered capture issued eval. A pin read
+// that mints the same token does not clear that fact: the two tokens are the
+// same bytes, so accepting one accepts the filtered capture's token.
 func (s *Service) tokenBlockedLocked(id v1.Digest, eval v1.EvaluationContext) bool {
-	if evalSeen(s.pinIssued[id], eval) {
-		return false
-	}
 	return evalSeen(s.filteredIssued[id], eval)
 }
 
@@ -1094,7 +1098,6 @@ func (s *Service) dropCutLocked(id v1.Digest) {
 	delete(s.unfilteredByID, id)
 	delete(s.lastByID, id)
 	delete(s.filteredIssued, id)
-	delete(s.pinIssued, id)
 }
 
 func serveView(view *View) View {
@@ -1336,15 +1339,10 @@ func (s *Service) RetrieveLens(ctx context.Context, ref graph.CutRef, request gr
 	}
 	if idOnly(ref) {
 		view = s.preparePinTokenRead(view)
-		view.recordPinIssue = true
 	}
 	views := []View{view}
 	if request.PageToken != "" && idOnly(ref) {
-		extras := s.otherCaptures(view.Ref.CutID, view.Ref)
-		for i := range extras {
-			extras[i].recordPinIssue = true
-		}
-		views = append(views, extras...)
+		views = append(views, s.otherCaptures(view.Ref.CutID, view.Ref)...)
 	}
 	var last error
 	for _, candidate := range views {
@@ -1382,9 +1380,6 @@ func (s *Service) retrieveLensView(view View, request graph.LensRequest) (graph.
 		if err == nil {
 			if result.NextPage != nil {
 				s.noteLensToken(view.Ref, eval, issuedAsFiltered(view, eval))
-				if view.recordPinIssue {
-					s.notePinIssued(view.Ref.CutID, eval)
-				}
 			}
 			return result, nil
 		}
