@@ -45,8 +45,9 @@ type epochState struct {
 
 	// bound reports that a start of this process bound the epoch; withdrawn
 	// that the semantic withdrawal of the latest bound correlation succeeded.
-	bound     bool
-	withdrawn bool
+	bound      bool
+	withdrawn  bool
+	withdrawMu sync.Mutex
 
 	stopMu     sync.Mutex
 	closed     bool
@@ -71,6 +72,7 @@ type instanceExecutor struct {
 	// observe forwards the manager's later transitions of an admitted generation
 	// to the service.
 	observe func(LifecycleCorrelation, NativeObservation) bool
+	report  func(error)
 	// unproven records a native close the executor could not prove.
 	unproven bool
 }
@@ -163,13 +165,18 @@ func (e *instanceExecutor) Start(ctx context.Context, corr LifecycleCorrelation)
 			return executorFailure(ReasonInternalError, errExecutorStale)
 		}
 		if snapshot.Revision > before.Revision {
-			switch snapshot.ObservedState {
-			case ObservedRunning, ObservedDegraded:
+			// A provider can signal before the executor sees RUNNING. A
+			// signal from the new generation still follows the admitted path.
+			if snapshot.ObservedState == ObservedRunning || snapshot.ObservedState == ObservedDegraded ||
+				(snapshot.ObservedState == ObservedFailed && snapshot.Reason.Code == ReasonProviderUnavailable &&
+					snapshot.Generation > before.Generation && e.runtime.providerFailed(snapshot.Generation)) {
 				e.mu.Lock()
 				st.admitted = true
 				e.mu.Unlock()
 				e.forward(st)
 				return nil
+			}
+			switch snapshot.ObservedState {
 			case ObservedBackoff:
 				if obs, ok := recoveryObservation(snapshot); ok {
 					e.mu.Lock()
@@ -274,12 +281,22 @@ func (e *instanceExecutor) forward(st *epochState) {
 			if snapshot.Revision != last {
 				last = snapshot.Revision
 				if obs, ok := nativeObservation(snapshot); ok {
+					var err error
+					if obs.State == ObservedFailed && obs.Reason == ReasonProviderUnavailable &&
+						e.runtime.providerFailed(snapshot.Generation) {
+						err = e.withdrawEpoch(e.manager.ctx, st, corr)
+					}
 					observe(corr, obs)
+					if err != nil && e.report != nil {
+						e.report(&SemanticError{InstanceID: e.id, Op: "withdraw", Err: err})
+					}
 				}
 			}
 			select {
 			case <-changed:
 			case <-st.fenceCh:
+				return
+			case <-e.manager.ctx.Done():
 				return
 			}
 		}
@@ -335,15 +352,31 @@ func (e *instanceExecutor) Stop(ctx context.Context, corr LifecycleCorrelation) 
 	e.mu.Unlock()
 
 	native := e.ensureNativeStop(ctx, st, isCurrent)
-	semantic := e.pub.Withdraw(ctx, corr) == nil
-	if semantic {
-		e.mu.Lock()
-		if st.corr == corr {
-			st.withdrawn = true
-		}
-		e.mu.Unlock()
-	}
+	semantic := e.withdrawEpoch(ctx, st, corr) == nil
 	return StopOutcome{NativeClosed: native, SemanticCleaned: semantic}
+}
+
+// withdrawEpoch serializes terminal failure, explicit stop and shutdown
+// cleanup. A failed withdrawal keeps the obligation for the next cleanup.
+func (e *instanceExecutor) withdrawEpoch(ctx context.Context, st *epochState, corr LifecycleCorrelation) error {
+	st.withdrawMu.Lock()
+	defer st.withdrawMu.Unlock()
+	e.mu.Lock()
+	// Stop can carry a new operation sequence for this same publication.
+	done := st.corr.Generation == corr.Generation && st.withdrawn
+	e.mu.Unlock()
+	if done {
+		return nil
+	}
+	if err := e.pub.Withdraw(ctx, corr); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	if st.corr.Generation == corr.Generation {
+		st.withdrawn = true
+	}
+	e.mu.Unlock()
+	return nil
 }
 
 // withdrawRemaining withdraws the publications of every generation this
@@ -363,15 +396,9 @@ func (e *instanceExecutor) withdrawRemaining(ctx context.Context) error {
 		e.mu.Lock()
 		corr := st.corr
 		e.mu.Unlock()
-		if err := e.pub.Withdraw(ctx, corr); err != nil {
+		if err := e.withdrawEpoch(ctx, st, corr); err != nil {
 			errs = append(errs, fmt.Errorf("life: withdrawing %s at shutdown: %w", e.id, err))
-			continue
 		}
-		e.mu.Lock()
-		if st.corr == corr {
-			st.withdrawn = true
-		}
-		e.mu.Unlock()
 	}
 	return errors.Join(errs...)
 }

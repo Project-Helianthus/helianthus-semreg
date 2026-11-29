@@ -86,6 +86,7 @@ func NewSupervisor(set PlanSet, opts Options) (*Supervisor, error) {
 	for i := range instances {
 		id := instances[i].InstanceID
 		sv := s.byID[id]
+		sv.runtime.manager = manager
 		sv.executor = newInstanceExecutor(id, manager, sv.runtime, opts.Publication, opts.Incarnation, opts.Store.Exclusive)
 		if err := manager.BindHooks(string(id), LifecycleHooks{HoldAdmission: sv.runtime.holdAdmission, Closed: sv.executor.observeClose}); err != nil {
 			return nil, err
@@ -102,6 +103,7 @@ func NewSupervisor(set PlanSet, opts Options) (*Supervisor, error) {
 	s.service = service
 	for _, sv := range s.byID {
 		sv.executor.observe = service.ObserveNative
+		sv.executor.report = service.report
 	}
 	return s, nil
 }
