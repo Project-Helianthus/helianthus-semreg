@@ -499,7 +499,8 @@ func (s *Service) remember(view *View) (View, error) {
 	// is what a token-less read and a formula pin resolve. An evaluation a
 	// lens page token still names stays beside it. A filtered view at that
 	// reference yields to an unfiltered one, so the pin still finds an empty
-	// filter.
+	// filter. A pin that names a different omission vector follows this
+	// capture: leaving it served those omissions beside the restored body.
 	if prior != nil && (len(prior.Filter.Assets) == 0 || len(view.Filter.Assets) != 0) {
 		if len(view.Filter.Assets) == 0 {
 			if pin := s.unfilteredByID[id]; pin != nil && pin != prior && viewKey(pin.Ref) == key {
@@ -514,6 +515,11 @@ func (s *Service) remember(view *View) (View, error) {
 		prior.Cursor = view.Cursor
 		copyHolds(view, prior)
 		s.lastByID[id] = prior
+		if len(view.Filter.Assets) == 0 {
+			if pin := s.unfilteredByID[id]; pin == nil || (pin != prior && viewKey(pin.Ref) != key) {
+				s.unfilteredByID[id] = prior
+			}
+		}
 		return serveView(view), nil
 	}
 	if prior != nil {
@@ -595,21 +601,22 @@ func (s *Service) unfilteredExpired(id v1.Digest, at time.Time) bool {
 	return !at.Before(demoted.Add(graph.CutRetention))
 }
 
-// forgetUnfilteredLocked drops the unfiltered pin of id. The capture whose
-// reference is keep stays, so a lookup of that reference still resolves.
+// forgetUnfilteredLocked drops every unfiltered view of id. The capture whose
+// reference is keep stays, so a lookup of that reference still resolves. An
+// earlier unfiltered reference of the same digest is expired with the latest
+// one: leaving it made that full reference answer again after this capture
+// put the digest back.
 func (s *Service) forgetUnfilteredLocked(id v1.Digest, keep graph.CutRef) {
-	pin := s.unfilteredByID[id]
 	delete(s.unfilteredByID, id)
-	if pin == nil || viewKey(pin.Ref) == viewKey(keep) {
-		return
-	}
-	key := viewKey(pin.Ref)
-	delete(s.views, key)
+	keepKey := viewKey(keep)
 	kept := make([]string, 0, len(s.keysByID[id]))
-	for _, candidate := range s.keysByID[id] {
-		if candidate != key {
-			kept = append(kept, candidate)
+	for _, key := range s.keysByID[id] {
+		view := s.views[key]
+		if key != keepKey && (view == nil || len(view.Filter.Assets) == 0) {
+			delete(s.views, key)
+			continue
 		}
+		kept = append(kept, key)
 	}
 	if len(kept) == 0 {
 		delete(s.keysByID, id)
@@ -680,15 +687,38 @@ func (s *Service) carryHoldsLocked(dst, src *View) {
 // noteLensToken records that a lens page token bound to eval of ref was
 // issued. The evaluation stays through the cut retention measured from this
 // issuance, including when its own wall time is already older than that.
+// A filtered capture can share the unfiltered reference. Its evaluation is
+// recorded on the stored view only. The unfiltered pin keeps an evaluation
+// it already serves, so a digest continuation does not accept the filtered
+// token.
 func (s *Service) noteLensToken(ref graph.CutRef, eval v1.EvaluationContext) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.clock.Now()
 	until := now.Add(graph.CutRetention)
-	s.markHeldLocked(s.views[viewKey(ref)], eval, until, now)
-	if pin := s.unfilteredByID[ref.CutID]; pin != nil && viewKey(pin.Ref) == viewKey(ref) {
+	stored := s.views[viewKey(ref)]
+	s.markHeldLocked(stored, eval, until, now)
+	pin := s.unfilteredByID[ref.CutID]
+	if pin != nil && pin != stored && viewKey(pin.Ref) == viewKey(ref) && servesEvaluation(pin, eval) {
 		s.markHeldLocked(pin, eval, until, now)
 	}
+}
+
+// servesEvaluation reports that view answers a read with eval, either as the
+// evaluation a token-less read uses or as one a page token still names.
+func servesEvaluation(view *View, eval v1.EvaluationContext) bool {
+	if view == nil {
+		return false
+	}
+	if view.Evaluation == eval {
+		return true
+	}
+	for _, have := range view.evaluations {
+		if have == eval {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) markHeldLocked(view *View, eval v1.EvaluationContext, until time.Time, now time.Time) {
