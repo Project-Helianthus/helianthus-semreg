@@ -822,9 +822,12 @@ func (s *Service) keepEvaluationLocked(prior, view *View) {
 	prior.Elements = view.Elements
 	now := s.clock.Now()
 	if !held.IsZero() && now.Before(held) {
-		if previous == prior.Evaluation {
+		// The hold keeps the flag of the capture that issued it. Restoring
+		// that flag onto this capture, because the two evaluations compare
+		// equal, let a covering recapture issue a filtered token that a
+		// digest pin then accepted.
+		if previous == prior.Evaluation && prevFiltered == prior.evalFiltered {
 			prior.evalHeld = held
-			prior.evalFiltered = prevFiltered
 		} else {
 			s.rememberHoldLocked(prior, previous, held, prevFiltered)
 		}
@@ -846,13 +849,12 @@ func (s *Service) noteLensToken(ref graph.CutRef, eval v1.EvaluationContext, iss
 	now := s.clock.Now()
 	until := now.Add(graph.CutRetention)
 	stored := s.views[viewKey(ref)]
-	// The issuer decides a filtered token. The stored view can serve the same
-	// evaluation from a later unfiltered capture, and that view's provenance
-	// must not turn the filtered token into an unfiltered one.
+	// The issuer decides. A stored capture of the same evaluation can carry
+	// the other flag: a covering recapture shares the unfiltered evaluation
+	// when the clock does not move. Borrowing that flag recorded the pin's
+	// own token as filtered, and the pin then rejected it. A token already
+	// recorded as filtered stays recorded; this does not clear that set.
 	filtered := issuedFiltered
-	if !filtered && servesEvaluation(stored, eval) {
-		filtered = holdIsFiltered(stored, eval)
-	}
 	if filtered {
 		s.rememberFilteredTokenLocked(ref.CutID, token)
 	}

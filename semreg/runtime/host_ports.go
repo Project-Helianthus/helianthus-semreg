@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/call"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/identity"
@@ -26,12 +27,14 @@ type hostCuts struct {
 
 // captureSink receives what one capture produced: the scoped cut reference and
 // the identity resolution at that same cut, so a caller reads the values of its
-// own capture.
+// own capture. View is that capture, including the slot it stored.
 type captureSink struct {
 	Ref      graph.CutRef
 	Cursor   driver.Cursor
 	Identity identity.Resolution
 	Links    []identity.Link
+	View     View
+	haveView bool
 }
 
 type refSinkKey struct{}
@@ -82,8 +85,17 @@ func (h *hostCuts) Capture(ctx context.Context, filter driver.Filter) (tree.CutV
 				}
 			}
 			sink.Ref, sink.Cursor, sink.Identity, sink.Links = view.Ref, view.Cursor, resolution, h.svc.ledger.Links()
+			sink.View = view
+			sink.haveView = true
 		}
 		h.svc.mu.Unlock()
+		// The view handed to this capture is its own evaluation. Holds on the
+		// stored reference belong to earlier captures. Copying them made a
+		// session that captured this reference accept a token issued before it.
+		view.evaluations = nil
+		view.until = nil
+		view.holdFiltered = nil
+		view.evalHeld = time.Time{}
 		return h.viewOf(view), nil
 	}
 }
@@ -291,6 +303,11 @@ type hostInput struct {
 
 	mu       sync.Mutex
 	captured *driver.Cursor
+	// afterScoped runs after the scoped view is saved and before this
+	// session records the slot of that capture. Tests recreate the reference
+	// in that gap. It is nil outside those tests. It runs without the service
+	// lock and must not call this input.
+	afterScoped func()
 }
 
 var _ driver.SemanticInput = (*hostInput)(nil)
@@ -301,14 +318,18 @@ func (h *hostInput) Capture(ctx context.Context, filter driver.Filter) (driver.S
 	if err != nil {
 		return driver.SemanticCut{}, err
 	}
+	if h.afterScoped != nil {
+		h.afterScoped()
+	}
 	h.session.Pin(cut.Ref)
-	// The slot is the one this capture stored. A later retain at the store
-	// deadline writes the same reference again as a different slot, and a
-	// digest read must not serve the view this session captured. When this
-	// session recaptures that expired reference, the scoped view is the new
-	// slot, and the next lens page reads that evaluation.
-	if viewed, err := h.session.svc.Lookup(ctx, cut.Ref); err == nil {
-		h.session.svc.noteSessionCut(h.session, viewed)
+	// The slot is the one this capture stored. Looking it up again can observe
+	// a replacement written after the scoped view was saved, and the digest
+	// read would then keep the expired evaluation because the recorded slot
+	// matches that replacement. When this session recaptures the expired
+	// reference itself, the scoped view is the new slot, and the next lens
+	// page reads that evaluation.
+	if sink.haveView {
+		h.session.svc.noteSessionCut(h.session, sink.View)
 	}
 	// The cut carries no cursor; the commit position of this very capture is
 	// kept here, so the session resumes from its own baseline.
