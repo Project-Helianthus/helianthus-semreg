@@ -45,7 +45,7 @@ var _ tree.CutSource = (*hostCuts)(nil)
 func (h *hostCuts) viewOf(v View) tree.CutView {
 	return tree.CutView{
 		Ref: v.Ref, Cut: v.Cut, Members: v.Members, Store: h.svc.store, Catalog: v.Catalog,
-		Evaluation: v.Evaluation, Cursor: v.Cursor, SettingRoutes: v.Routes,
+		Evaluation: v.Evaluation, Evaluations: lensContexts(v), Cursor: v.Cursor, SettingRoutes: v.Routes,
 	}
 }
 

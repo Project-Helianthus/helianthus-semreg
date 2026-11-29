@@ -230,3 +230,34 @@ func TestPinnedLensContinuationSurvivesALaterUnpinnedRead(t *testing.T) {
 		t.Fatalf("continuation while %s is retained: %+v %v", pin, second.Cut, err)
 	}
 }
+
+func TestPinnedLensContinuationUsesTheTokenFromTheLaterPage(t *testing.T) {
+	ctx := context.Background()
+	site, _, clock := openOwnerHost(t)
+	defer func() { _ = site.Close(ctx) }()
+	api := site.Tree()
+
+	lens := lensRequest()
+	lens.PageSize = 1
+	first, err := api.RetrieveLens(ctx, lens)
+	if err != nil || first.NextPage == nil || first.Cut.CutID == "" {
+		t.Fatalf("first lens page %+v %v", first.Cut, err)
+	}
+	clock.set(clock.Now().Add(time.Second))
+	fresh, err := api.RetrieveLens(ctx, lens)
+	if err != nil || fresh.NextPage == nil || fresh.Cut.CutID != first.Cut.CutID {
+		t.Fatalf("fresh lens page %+v %v", fresh.Cut, err)
+	}
+	pin := fresh.Cut.CutID
+	lens.CutID = &pin
+	lens.PageToken = *fresh.NextPage
+	continued, err := api.RetrieveLens(ctx, lens)
+	if err != nil || continued.Cut.CutID != pin {
+		t.Fatalf("continuation of the fresh token: %+v %v", continued.Cut, err)
+	}
+	lens.PageToken = *first.NextPage
+	held, err := api.RetrieveLens(ctx, lens)
+	if err != nil || held.Cut.CutID != first.Cut.CutID {
+		t.Fatalf("continuation of the first token: %+v %v", held.Cut, err)
+	}
+}

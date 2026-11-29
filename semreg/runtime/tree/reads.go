@@ -124,11 +124,22 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 	request.CutID = &digest
 	request.Members = members
 	request.NotIncluded = omissions(view)
-	result, err := graph.RetrieveLens(view.Store, view.Catalog, request, view.Evaluation)
-	if err != nil {
-		return graph.LensResult{}, conflict(digest, err)
+	evals := []semreg.EvaluationContext{view.Evaluation}
+	if request.PageToken != "" && len(view.Evaluations) > 0 {
+		evals = view.Evaluations
 	}
-	return result, nil
+	var last error
+	for _, eval := range evals {
+		result, err := graph.RetrieveLens(view.Store, view.Catalog, request, eval)
+		if err == nil {
+			return result, nil
+		}
+		last = err
+		if request.PageToken == "" || semreg.ErrorIdentifier(err) != semreg.RevisionConflict {
+			return graph.LensResult{}, conflict(digest, err)
+		}
+	}
+	return graph.LensResult{}, conflict(digest, last)
 }
 
 // Catalog reads the element catalog held with the cut.

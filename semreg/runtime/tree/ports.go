@@ -17,12 +17,15 @@ import (
 // catalog held with that cut) and the evaluation context of the captured owner
 // view, retained with that view.
 type CutView struct {
-	Ref           graph.CutRef
-	Cut           *graph.Cut
-	Members       []semreg.Snapshot
-	Store         *graph.CutStore
-	Catalog       *graph.Catalog
-	Evaluation    semreg.EvaluationContext
+	Ref        graph.CutRef
+	Cut        *graph.Cut
+	Members    []semreg.Snapshot
+	Store      *graph.CutStore
+	Catalog    *graph.Catalog
+	Evaluation semreg.EvaluationContext
+	// Evaluations are the contexts a lens page token of this cut may still
+	// bind, beginning with Evaluation. Empty means only Evaluation is tried.
+	Evaluations   []semreg.EvaluationContext
 	Cursor        driver.Cursor
 	SettingRoutes []driver.SettingRoute
 }
