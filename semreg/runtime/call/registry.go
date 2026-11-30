@@ -16,11 +16,12 @@ type Scope struct {
 }
 
 type registryKey struct {
-	binding         semreg.NativeBindingID
-	pack            string
-	version         string
-	op              string
-	phaseCapability semreg.CapabilityInstanceID
+	binding          semreg.NativeBindingID
+	pack             string
+	version          string
+	op               string
+	scopedCapability semreg.CapabilityInstanceID
+	setting          string
 }
 
 type registration struct {
@@ -51,12 +52,22 @@ func routeKey(route driver.SettingRoute) registryKey {
 	}
 	if isEVSEPhaseCurrentOperation(route.Operation) {
 		// Several phase capability instances can share a binding and operation.
-		key.phaseCapability = route.Route.CapabilityInstance
+		key.scopedCapability = route.Route.CapabilityInstance
+	}
+	if op, ok := findOperation(route.Operation); ok && op.EffectFact != (semreg.DefinitionRef{}) {
+		key.scopedCapability = route.Route.CapabilityInstance
+		raw, _ := semreg.CanonicalJSON(route.For.Key)
+		key.setting = string(raw)
 	}
 	return key
 }
 
 func (r *executorRegistry) Register(scope Scope, route driver.SettingRoute, exec driver.Executor) (func(), error) {
+	if op, ok := findOperation(route.Operation); ok && op.EffectFact != (semreg.DefinitionRef{}) {
+		if err := route.Validate(); err != nil {
+			return nil, err
+		}
+	}
 	if scope.Generation == 0 || exec == nil {
 		return nil, errRegister("registration")
 	}

@@ -6,6 +6,7 @@ import (
 
 func init() {
 	mergeUnion()
+	mergeCoordination()
 }
 
 func mergeUnion() {

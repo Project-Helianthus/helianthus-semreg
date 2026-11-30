@@ -14,10 +14,10 @@ import (
 
 // fixtureHash is the SHA-256 of fixtures/v1/evse-pack-vectors.json.
 var fixtureHash = [sha256.Size]byte{
-	0xcd, 0x2e, 0x0e, 0x00, 0xff, 0xb7, 0x16, 0x5e,
-	0x1a, 0x06, 0x90, 0xe0, 0xaa, 0x17, 0x8b, 0x3f,
-	0xdb, 0x12, 0xff, 0x90, 0x3e, 0xaf, 0xf1, 0xc4,
-	0x22, 0x12, 0x09, 0xce, 0x5c, 0x1e, 0x6a, 0xf3,
+	0x6b, 0xd1, 0xb4, 0xb8, 0x52, 0xeb, 0x20, 0x19,
+	0x8b, 0xdc, 0x29, 0xd4, 0x66, 0xcf, 0x7d, 0x2b,
+	0x30, 0x14, 0xe4, 0xc2, 0x72, 0xb6, 0xce, 0xaa,
+	0x2c, 0x57, 0x86, 0x08, 0x1f, 0x12, 0x4c, 0xb0,
 }
 
 type evseVector struct {
@@ -139,7 +139,7 @@ func validateEVSEBaseline(t *testing.T, document map[string]any) {
 	for _, count := range []struct {
 		value any
 		want  int
-	}{{definitions["fields"], 310}, {definitions["fact_dimensions"], 7}, {definitions["services"], 6}, {definitions["relations"], 6}, {definitions["capabilities"], 18}, {definitions["operations"], 12}, {definitions["effect_rules"], 12}, {definitions["portal_contributions"], 7}} {
+	}{{definitions["fields"], 364}, {definitions["fact_dimensions"], 7}, {definitions["services"], 6}, {definitions["relations"], 6}, {definitions["capabilities"], 26}, {definitions["operations"], 15}, {definitions["effect_rules"], 15}, {definitions["portal_contributions"], 7}} {
 		if len(evseArray(t, count.value)) != count.want {
 			t.Fatalf("catalog count %d", count.want)
 		}

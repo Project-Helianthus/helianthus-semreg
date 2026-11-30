@@ -3,10 +3,13 @@ package graph_test
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"reflect"
 	"sort"
 	"testing"
 
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
 )
 
 // graphVectorsPath is the graph acceptance document this module exercises.
@@ -15,10 +18,10 @@ const graphVectorsPath = "../../../fixtures/v1/graph-acceptance-vectors.json"
 // graphVectorsDigest is the SHA-256 of that document, kept as bytes so that a
 // changed file fails here before any vector runs.
 var graphVectorsDigest = [sha256.Size]byte{
-	0x82, 0x51, 0x70, 0xa5, 0x50, 0xa1, 0x92, 0x80,
-	0xe1, 0x26, 0x1c, 0xf4, 0x74, 0xe2, 0xb4, 0x47,
-	0x82, 0xbf, 0x6a, 0xf0, 0xc4, 0x0a, 0xda, 0x22,
-	0x71, 0x22, 0xb2, 0x79, 0x5b, 0x1c, 0x02, 0x06,
+	0x1e, 0xc5, 0xea, 0x70, 0xcf, 0x79, 0x39, 0xe5,
+	0x6a, 0xc2, 0xbf, 0xdf, 0x87, 0xb8, 0xe4, 0x37,
+	0x73, 0x22, 0x09, 0xe5, 0x3b, 0x7f, 0xc3, 0x16,
+	0x34, 0xc6, 0x92, 0x9b, 0xfc, 0x2a, 0x56, 0x12,
 }
 
 // TestGraphAcceptanceVectorsPin checks the copied bytes and the document
@@ -171,4 +174,73 @@ func gvInputHasSubjectCheck(raw json.RawMessage) bool {
 	}
 	_, ok := input["subject_check"]
 	return ok
+}
+
+// The two coordination subject vectors exercise the actual graph fact
+// validator. The shared graph runner pins abstract subject-check vectors.
+func TestVehicleCoordinationSubjectVectors(t *testing.T) {
+	var doc struct{ Vectors []gvVector }
+	if err := json.Unmarshal(gvReadFixture(t), &doc); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := graph.Enforced(evse.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := graph.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, vector := range doc.Vectors {
+		if vector.ID != "G-POS-COORDINATION-1" && vector.ID != "G-NEG-COORDINATION-1" {
+			continue
+		}
+		count++
+		t.Run(vector.ID, func(t *testing.T) {
+			var input struct {
+				Subject struct {
+					Declared []semreg.DefinitionID `json:"declared_qualifiers"`
+					Key      []semreg.DefinitionID `json:"key_qualifiers"`
+				} `json:"subject_check"`
+			}
+			var expect gvExpect
+			if err := json.Unmarshal(vector.Input, &input); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(vector.Expect, &expect); err != nil {
+				t.Fatal(err)
+			}
+			pack := evse.New().Pack()
+			fact := semreg.DefinitionID("evse.coordination.curve.maximum_power")
+			subject, ok := catalog.FactSubject(pack, fact)
+			if !ok || subject.Kind != "resource.vehicle" || !reflect.DeepEqual(subject.Qualifiers, input.Subject.Declared) {
+				t.Fatalf("unexpected catalog subject %+v", subject)
+			}
+			key := semreg.FactKey{PackID: pack.ID, PackVersion: pack.Version, FactID: fact}
+			for _, id := range input.Subject.Key {
+				selector := semreg.Quantity{Number: semreg.Decimal{Coefficient: "1"}, Unit: "unit.one"}
+				key.Dimensions = append(key.Dimensions, semreg.Dimension{ID: id, Value: semreg.Value{Kind: semreg.ValueQuantity, Quantity: &selector}})
+			}
+			vehicle := "vehicle-1"
+			key.Dimensions = append(key.Dimensions, semreg.Dimension{ID: subject.Dimension, Value: semreg.Value{Kind: semreg.ValueText, Text: &vehicle}})
+			power := semreg.Value{Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{Number: semreg.Decimal{Coefficient: "37", Exponent10: 2}, Unit: "unit.watt"}}
+			err := registry.ValidateFact(key, &power)
+			switch expect.Result {
+			case "accept":
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "reject":
+				if semreg.ErrorIdentifier(err) != semreg.InvalidValue {
+					t.Fatalf("expected a rejected key shape, got %v", err)
+				}
+			default:
+				t.Fatalf("unexpected vector result %q", expect.Result)
+			}
+		})
+	}
+	if count != 2 {
+		t.Fatalf("executed %d coordination subject vectors, want 2", count)
+	}
 }

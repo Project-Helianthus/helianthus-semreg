@@ -21,7 +21,7 @@ func TestEVSEDefinitionAndFields(t *testing.T) {
 	if err := index.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if len(index.Fields) != 310 || len(index.Services) != 6 || len(index.Capabilities) != 18 || len(index.Operations) != 12 || len(index.EffectRules) != 12 {
+	if len(index.Fields) != 364 || len(index.Services) != 6 || len(index.Capabilities) != 26 || len(index.Operations) != 15 || len(index.EffectRules) != 15 {
 		t.Fatalf("definition index: %+v", index)
 	}
 	for _, spec := range fields {
@@ -47,7 +47,7 @@ func TestEVSEDefinitionAndFields(t *testing.T) {
 				require(t, v.ValidateFact(key, &bad), semreg.InvalidValue)
 				return
 			}
-			if spec.minimum != nil {
+			if spec.minimum != nil && spec.id != coordinationPrefix+"curve.duration" {
 				exact := current
 				exact.Quantity = &semreg.Quantity{Number: spec.minimum.decimal(), Unit: spec.unit}
 				if err := v.ValidateFact(key, &exact); err != nil {
@@ -136,12 +136,20 @@ func testValue(spec fieldSpec) semreg.Value {
 		if spec.minimum != nil {
 			number = spec.minimum.decimal()
 		}
+		if spec.id == coordinationPrefix+"curve.duration" {
+			number.Coefficient = "1"
+		}
 		return semreg.Value{Kind: spec.kind, Quantity: &semreg.Quantity{Number: number, Unit: spec.unit}}
 	case semreg.ValueBoolean:
 		flag := false
 		return semreg.Value{Kind: spec.kind, Boolean: &flag}
 	case semreg.ValueText:
 		text := "text"
+		for _, operation := range coordinationOperations {
+			if spec.id == coordinationField(operation.record) {
+				text = "{}"
+			}
+		}
 		return semreg.Value{Kind: spec.kind, Text: &text}
 	case semreg.ValueTime:
 		return semreg.Value{Kind: spec.kind, Time: &semreg.TimePoint{UnixNanoseconds: "0", ClockID: "clock.utc", UncertaintyNS: "0"}}

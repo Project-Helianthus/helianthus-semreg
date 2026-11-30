@@ -55,9 +55,8 @@ mapping, a route, authority, or live operation.
 
 [`v1/evse-pack-vectors.json`](v1/evse-pack-vectors.json) is a byte-for-byte
 copy of `api/v1/packs/evse-acceptance-vectors.json` from the merged
-[QR08 semantic contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/296).
-Its SHA-256 is
-`cd2e0e00ffb7165e1a0690e0aa178b3fdb12ff903eaff1c4221209ce5c1e6af3`.
+[QR09 semantic contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/297).
+The pack tests verify the fixture digest.
 The session and lifetime energy are in `unit.joule` with a maximum of
 3.6 × 10^18. `evse.limit.allocated_current_phase` is in ampere on the phase
 dimension, with the same bounds as the connector allocation, and the
@@ -65,7 +64,9 @@ connector operation still names only the connector field. The EVSE pack tests
 compare every field of the copy with the validator table.
 The runtime executes the phase-current vectors for the allocated and
 recommended settings, including explicit state, optional inactive magnitude
-and phase-scoped readback.
+and phase-scoped readback. Vehicle coordination vectors exercise scoped
+curve and tariff patches, keyed deletion and separately observed demand and
+plan readings.
 The EVSE pack tests execute all twelve static catalog vectors, including the
 five-domain catalog, relation and Portal metadata, operation safety, Tesla,
 eeBUS, Matter, and counter-policy boundaries. The fixture does not create a
@@ -373,14 +374,13 @@ limit ratio, the infrastructure self-consumption, point-of-coupling power
 and fallback limit, and the pilot accuracy, measurement-type and storage
 current entries, and for the PV active power and EVSE allocated current
 release declarations. The copy includes the two phase-state fields and
-updated operation and effect entries accepted in [QR08](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/296).
-Its SHA-256 is
-`5ca37d5c5431a7ce9c00ef1587e6e86e2a6a385f0c854ccf99ea692b25f38949`; the
-constant `graph.PinnedDigest` holds the same value and `graph.Load` accepts no
-other bytes. Every in-place edit of the source catalog moves the copy, this
+updated operation and effect entries accepted in [QR08](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/296), plus the vehicle coordination entries accepted in
+[QR09](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/297).
+The constant `graph.PinnedDigest` holds the fixture digest and
+`graph.Load` requires those exact bytes. Every in-place edit of the source catalog moves the copy, this
 digest, the constant, the root package's pinned catalog digest and the catalog
 bytes embedded in `semreg/v1/graph` together. The catalog lists six planes,
-seven core relation types, 1943 entries and ten lenses, and marks
+seven core relation types, 2020 entries and ten lenses, and marks
 `resource.site` as the installation root. It lists the identification schemes
 `scheme.ieee.eui48` and `scheme.ieee.eui64`, both with issuer `none`. It has
 no entry of disposition `unknown`; a test that needs an unknown entry sets one
@@ -393,17 +393,16 @@ authority.
 
 [`v1/graph-acceptance-vectors.json`](v1/graph-acceptance-vectors.json) is the
 `helianthus.semantic.graph.acceptance/v1` document exercised by this module.
-Its SHA-256 is
-`825170a550a19280e1261cf474e2b44782bf6af0c40ada227122b2795b1c0206`;
-`TestGraphAcceptanceVectorsPin` in `semreg/v1/graph` holds the same digest as
-bytes. The document records the catalog digest of the pinned catalog copy.
+`TestGraphAcceptanceVectorsPin` in `semreg/v1/graph` checks the fixture
+digest. The document records the catalog digest of the pinned catalog copy.
 The element catalog copy and `graph.PinnedDigest` are that pin. The document holds
-90 vectors over 25 prior states, the coverage areas it lists and the operations
+92 vectors over 25 prior states, the coverage areas it lists and the operations
 `construct_registry`,
 `register_catalog`, `apply`, `assemble_cut`, `admit`, `list_resources`,
-`traverse`, `retrieve_lens`, `sum_members` and `project`. Four `admit` vectors
-whose input is `subject_check` are pinned with the document and are not
-executed. Three prior states
+`traverse`, `retrieve_lens`, `sum_members` and `project`. Six `admit` vectors
+whose input is `subject_check` are pinned by the shared harness.
+`TestVehicleCoordinationSubjectVectors` executes the two coordination cases
+through the graph fact validator. Three prior states
 register the catalog with stated `set_disposition` mutations, each setting
 one member entry to `unknown` with no plane, a reason and a tracking issue;
 the harness applies them to a copy of the pinned catalog.

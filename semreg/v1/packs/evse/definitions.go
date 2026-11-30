@@ -147,6 +147,9 @@ func Metadata() semreg.PackMetadata {
 	}
 	for id, spec := range operations {
 		item := semreg.OperationMetadata{Ref: definition(id), Capability: definition(spec.capability), Service: definition(capabilities[spec.capability].service), Argument: definition(spec.argument), Effect: definition(spec.effect), Release: releaseMetadata(id)}
+		if coordination, ok := coordinationOperations[id]; ok {
+			item.EffectFact = definition(coordinationPrefix + semreg.DefinitionID(coordination.record))
+		}
 		for _, parameter := range operationParameters[id] {
 			item.Parameters = append(item.Parameters, definition(parameter))
 		}

@@ -127,6 +127,12 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 		return nil
 	}
 	s := capabilities[c.Definition.ID]
+	for id, coordination := range coordinationOperations {
+		op := operations[id]
+		if op.capability == c.Definition.ID {
+			return coordination.validateArguments(v, id, fs)
+		}
+	}
 	if operationID, phase := phaseOperation(c.Definition.ID); phase {
 		op := operations[operationID]
 		if err := argumentsOK(v, operationID, op.argument, fs); err != nil {
@@ -200,6 +206,17 @@ func (v validator) ValidateIntent(i operation.Intent) error {
 	}
 	if i.RequiredCapability.Pack != pack || i.RequiredCapability.DefinitionID != spec.capability || i.RequiredCapability.Versions.Minimum != packVersion || i.RequiredCapability.Versions.MaximumExclusive != "2.0.0" {
 		return fail(semreg.InvalidValue, "evse required capability")
+	}
+	if _, ok := coordinationOperations[i.Kind.ID]; ok {
+		for _, d := range i.ExpectedEffect.Fact.Dimensions {
+			if d.ID == vehicleDimension && d.Value.Text != nil {
+				_, effect, err := CoordinationEffects(i.Kind, semreg.ResourceID(*d.Value.Text), i.Arguments)
+				if err == nil && reflect.DeepEqual(effect, i.ExpectedEffect) {
+					return nil
+				}
+			}
+		}
+		return fail(semreg.InvalidValue, "evse vehicle expected effect")
 	}
 	if i.ExpectedEffect.Unconfirmed() {
 		release := releaseMetadata(i.Kind.ID)
@@ -305,6 +322,9 @@ func (v validator) EvaluateReadback(i operation.Intent, c semreg.FactCandidate) 
 	if err := v.ValidateFact(c.Key, c.Value); err != nil {
 		return operation.ReadbackInconclusive, nil
 	}
+	if i.ExpectedEffect.Operator == semreg.PredicateContains {
+		return compareRecord(c.Value, i.ExpectedEffect.Expected), nil
+	}
 	if equal(*c.Value, i.ExpectedEffect.Expected) {
 		return operation.ReadbackConfirms, nil
 	}
@@ -339,6 +359,9 @@ func dimensionShapeOK(d semreg.Dimension) bool {
 			return d.Value.Kind == semreg.ValueSymbol && symbolListed(d.ID, qualifierSymbols[d.ID], d.Value.Symbol)
 		}
 		if kind == semreg.ValueQuantity {
+			if strings.HasPrefix(string(d.ID), coordinationDimensionPrefix) && !nonnegativeInteger(d.Value) {
+				return false
+			}
 			return d.Value.Kind == semreg.ValueQuantity && d.Value.Quantity != nil && d.Value.Quantity.Unit == "unit.one"
 		}
 		return d.Value.Kind == semreg.ValueText && d.Value.Text != nil
@@ -370,6 +393,12 @@ func valueOK(s fieldSpec, v semreg.Value) error {
 		if v.Quantity == nil || v.Quantity.Unit != s.unit {
 			return fail(semreg.InvalidValue, "evse quantity unit")
 		}
+		if strings.HasPrefix(string(s.id), coordinationPrefix+"key.") && !nonnegativeInteger(v) {
+			return fail(semreg.InvalidValue, "evse coordination identifier")
+		}
+		if s.id == coordinationPrefix+"curve.duration" && compare(v.Quantity.Number, semreg.Decimal{Coefficient: "0"}) <= 0 {
+			return fail(semreg.BoundsExceeded, "evse curve duration")
+		}
 		if s.minimum != nil && compare(v.Quantity.Number, s.minimum.decimal()) < 0 {
 			return fail(semreg.BoundsExceeded, "evse quantity bounds")
 		}
@@ -387,6 +416,12 @@ func valueOK(s fieldSpec, v semreg.Value) error {
 	if s.kind == semreg.ValueText {
 		if v.Text == nil {
 			return fail(semreg.InvalidValue, "evse text")
+		}
+		for _, spec := range coordinationOperations {
+			if s.id == coordinationPrefix+semreg.DefinitionID(spec.record) {
+				_, err := spec.decodeRecord(v)
+				return err
+			}
 		}
 		return nil
 	}

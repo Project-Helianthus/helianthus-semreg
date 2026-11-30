@@ -87,8 +87,8 @@ func TestCommittedCatalogIsAccepted(t *testing.T) {
 		counts[element.ElementKind]++
 	}
 	want := map[graph.ElementKind]int{
-		graph.KindResourceKind: 47, graph.KindRelation: 47, graph.KindDimension: 89, graph.KindService: 52,
-		graph.KindFact: 1184, graph.KindCapability: 163, graph.KindOperation: 125, graph.KindEffectRule: 125,
+		graph.KindResourceKind: 47, graph.KindRelation: 47, graph.KindDimension: 98, graph.KindService: 52,
+		graph.KindFact: 1238, graph.KindCapability: 171, graph.KindOperation: 128, graph.KindEffectRule: 128,
 		graph.KindEvidenceState: 12, graph.KindLifecycleState: 13, graph.KindPresentation: 58, graph.KindEvent: 28,
 	}
 	for kind, n := range want {
@@ -96,8 +96,8 @@ func TestCommittedCatalogIsAccepted(t *testing.T) {
 			t.Errorf("%s entries = %d, want %d", kind, counts[kind], n)
 		}
 	}
-	if n := len(catalog.Elements()); n != 1943 {
-		t.Errorf("entries = %d, want 1943", n)
+	if n := len(catalog.Elements()); n != 2020 {
+		t.Errorf("entries = %d, want 2020", n)
 	}
 	if n := len(catalog.Planes()); n != 6 {
 		t.Errorf("planes = %d, want 6", n)
@@ -236,8 +236,8 @@ func TestLookups(t *testing.T) {
 			t.Fatalf("dimension %s role %s", entry.Ref.ID, entry.Dimension.Role)
 		}
 	}
-	if qualifiers != 36 {
-		t.Errorf("qualifier dimensions = %d, want 36", qualifiers)
+	if qualifiers != 45 {
+		t.Errorf("qualifier dimensions = %d, want 45", qualifiers)
 	}
 	if kind, ok := catalog.ServiceSubjectKind(evseRef("evse.service.connector")); !ok || kind != "resource.connector" {
 		t.Fatalf("ServiceSubjectKind(connector) = %q %v", kind, ok)
@@ -1414,5 +1414,24 @@ func readJSON(t *testing.T, path string, out any) {
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		t.Fatalf("%s: %v", path, err)
+	}
+}
+
+func TestVehicleCoordinationEffectAgreement(t *testing.T) {
+	committedCatalog(t)
+	for _, tc := range []struct{ effect, presence, other string }{
+		{"change_vehicle_power_curve", "curve.slots_present", "tariff.description_record"},
+		{"change_vehicle_tariff_description", "tariff.description_present", "tariff.values_record"},
+		{"change_vehicle_incentives", "tariff.values_present", "curve.slot_record"},
+	} {
+		for _, fact := range []string{tc.presence, tc.other} {
+			t.Run(tc.effect+"/"+fact, func(t *testing.T) {
+				doc := decodeDocument(t)
+				id := "evse.effect." + tc.effect
+				entry := element(t, doc, id)["attributes"].(document)
+				entry["fact"] = elementRef(packOwner(evsePack), "evse.coordination."+fact)
+				requireFinding(t, findingsOf(t, doc), "CAT-2", "", semreg.InvalidValue, id)
+			})
+		}
 	}
 }
