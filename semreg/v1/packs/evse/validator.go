@@ -127,6 +127,18 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 		return nil
 	}
 	s := capabilities[c.Definition.ID]
+	if operationID, phase := phaseOperation(c.Definition.ID); phase {
+		op := operations[operationID]
+		if err := argumentsOK(v, operationID, op.argument, fs); err != nil {
+			return err
+		}
+		state, _ := argumentField(op.argument, fs)
+		if !*state.Value.Boolean {
+			return nil
+		}
+		current, _ := argumentField(operationParameters[operationID][0], fs)
+		fs = []semreg.TypedField{current}
+	}
 	if len(fs) != len(s.constraints) {
 		return fail(semreg.InvalidValue, "evse capability constraints")
 	}
@@ -242,7 +254,28 @@ func argumentsOK(v validator, operationID, argument semreg.DefinitionID, argumen
 	if !found {
 		return fail(semreg.InvalidValue, "evse missing argument")
 	}
+	if phaseID, phase := phaseOperation(operations[operationID].capability); phase {
+		state, _ := argumentField(argument, arguments)
+		current, present := argumentField(operationParameters[phaseID][0], arguments)
+		if *state.Value.Boolean && !present {
+			return fail(semreg.InvalidValue, "evse active phase current required")
+		}
+		if present && compare(current.Value.Quantity.Number, semreg.Decimal{Coefficient: "0"}) < 0 {
+			return fail(semreg.BoundsExceeded, "evse phase current")
+		}
+	}
 	return nil
+}
+
+func phaseOperation(capability semreg.DefinitionID) (semreg.DefinitionID, bool) {
+	switch capability {
+	case "evse.capability.set_allocated_current_phase":
+		return "evse.operation.set_allocated_current_phase", true
+	case "evse.capability.set_recommended_current_phase":
+		return "evse.operation.set_recommended_current_phase", true
+	default:
+		return "", false
+	}
 }
 
 func argumentField(argument semreg.DefinitionID, arguments []semreg.TypedField) (semreg.TypedField, bool) {

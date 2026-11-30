@@ -45,6 +45,8 @@ func mergeUnion() {
 }
 
 var unionFields = []fieldSpec{
+	{"evse.limit.recommended_current_phase_active", semreg.ValueBoolean, "", "evse.dimension.phase", nil, nil, nil},
+	{"evse.limit.allocated_current_phase_active", semreg.ValueBoolean, "", "evse.dimension.phase", nil, nil, nil},
 	{"evse.ac.connected_phases", semreg.ValueQuantity, "unit.one", "evse.dimension.connector", nil, nil, nil},
 	{"evse.ac.total_active_power", semreg.ValueQuantity, "unit.watt", "evse.dimension.evse", nil, nil, nil},
 	{"evse.cevc.actor", semreg.ValueText, "", "evse.dimension.connector", nil, nil, nil},
@@ -359,12 +361,12 @@ var unionCapabilities = map[semreg.DefinitionID]capabilitySpec{
 	"evse.capability.read.session":                      {"evse.service.session", nil},
 	"evse.capability.read.vehicle":                      {"evse.service.vehicle", nil},
 	"evse.capability.set_allocated_current":             {"evse.service.connector", nil},
-	"evse.capability.set_allocated_current_phase":       {"evse.service.phase", nil},
+	"evse.capability.set_allocated_current_phase":       {"evse.service.phase", []semreg.DefinitionID{"evse.limit.allocated_current_phase"}},
 	"evse.capability.set_allocated_current_with_expiry": {"evse.service.connector", nil},
 	"evse.capability.set_evse_mode":                     {"evse.service.evse", nil},
 	"evse.capability.set_failsafe_current":              {"evse.service.evse", nil},
 	"evse.capability.set_randomization_delay_window":    {"evse.service.evse", nil},
-	"evse.capability.set_recommended_current_phase":     {"evse.service.phase", nil},
+	"evse.capability.set_recommended_current_phase":     {"evse.service.phase", []semreg.DefinitionID{"evse.limit.recommended_current_phase"}},
 	"evse.capability.set_supply":                        {"evse.service.evse", nil},
 	"evse.capability.set_target":                        {"evse.service.evse", nil},
 	"evse.capability.set_user_maximum_charge_current":   {"evse.service.evse", nil},
@@ -374,12 +376,12 @@ var unionCapabilities = map[semreg.DefinitionID]capabilitySpec{
 var unionOperations = map[semreg.DefinitionID]operationSpec{
 	"evse.operation.clear_targets":                     {"evse.capability.clear_targets", "evse.target.schedule_count", "evse.effect.clear_targets"},
 	"evse.operation.set_allocated_current":             {"evse.capability.set_allocated_current", "evse.limit.allocated_current", "evse.effect.set_allocated_current"},
-	"evse.operation.set_allocated_current_phase":       {"evse.capability.set_allocated_current_phase", "evse.limit.allocated_current_phase", "evse.effect.set_allocated_current_phase"},
+	"evse.operation.set_allocated_current_phase":       {"evse.capability.set_allocated_current_phase", "evse.limit.allocated_current_phase_active", "evse.effect.set_allocated_current_phase"},
 	"evse.operation.set_allocated_current_with_expiry": {"evse.capability.set_allocated_current_with_expiry", "evse.limit.allocated_current", "evse.effect.set_allocated_current_with_expiry"},
 	"evse.operation.set_evse_mode":                     {"evse.capability.set_evse_mode", "evse.mode", "evse.effect.set_evse_mode"},
 	"evse.operation.set_failsafe_current":              {"evse.capability.set_failsafe_current", "evse.limit.failsafe_current", "evse.effect.set_failsafe_current"},
 	"evse.operation.set_randomization_delay_window":    {"evse.capability.set_randomization_delay_window", "evse.configuration.randomization_delay_window", "evse.effect.set_randomization_delay_window"},
-	"evse.operation.set_recommended_current_phase":     {"evse.capability.set_recommended_current_phase", "evse.limit.recommended_current_phase", "evse.effect.set_recommended_current_phase"},
+	"evse.operation.set_recommended_current_phase":     {"evse.capability.set_recommended_current_phase", "evse.limit.recommended_current_phase_active", "evse.effect.set_recommended_current_phase"},
 	"evse.operation.set_supply":                        {"evse.capability.set_supply", "evse.status.supply", "evse.effect.set_supply"},
 	"evse.operation.set_target":                        {"evse.capability.set_target", "evse.target.time_of_day", "evse.effect.set_target"},
 	"evse.operation.set_user_maximum_charge_current":   {"evse.capability.set_user_maximum_charge_current", "evse.limit.user_maximum_charge_current", "evse.effect.set_user_maximum_charge_current"},
@@ -401,6 +403,8 @@ var unionQualifierKinds = map[semreg.DefinitionID]semreg.ValueKind{
 }
 
 var operationParameters = map[semreg.DefinitionID][]semreg.DefinitionID{
+	"evse.operation.set_recommended_current_phase":     {"evse.limit.recommended_current_phase"},
+	"evse.operation.set_allocated_current_phase":       {"evse.limit.allocated_current_phase"},
 	"evse.operation.set_allocated_current_with_expiry": []semreg.DefinitionID{"evse.limit.allocated_current_expiry"},
 	"evse.operation.set_supply":                        []semreg.DefinitionID{"evse.limit.allocated_current", "evse.limit.charging_enabled_until", "evse.limit.discharging_enabled_until", "evse.limit.maximum_discharge_current", "evse.limit.minimum_charge_current"},
 	"evse.operation.set_target":                        []semreg.DefinitionID{"evse.target.added_energy", "evse.target.days", "evse.target.state_of_charge"},

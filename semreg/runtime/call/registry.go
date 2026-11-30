@@ -16,10 +16,11 @@ type Scope struct {
 }
 
 type registryKey struct {
-	binding semreg.NativeBindingID
-	pack    string
-	version string
-	op      string
+	binding         semreg.NativeBindingID
+	pack            string
+	version         string
+	op              string
+	phaseCapability semreg.CapabilityInstanceID
 }
 
 type registration struct {
@@ -42,12 +43,17 @@ func newExecutorRegistry() *executorRegistry {
 }
 
 func routeKey(route driver.SettingRoute) registryKey {
-	return registryKey{
+	key := registryKey{
 		binding: route.Route.BindingID,
 		pack:    string(route.Operation.Pack.ID) + " " + string(route.Operation.Pack.Version),
 		version: string(route.Operation.Version),
 		op:      string(route.Operation.ID),
 	}
+	if isEVSEPhaseCurrentOperation(route.Operation) {
+		// Several phase capability instances can share a binding and operation.
+		key.phaseCapability = route.Route.CapabilityInstance
+	}
+	return key
 }
 
 func (r *executorRegistry) Register(scope Scope, route driver.SettingRoute, exec driver.Executor) (func(), error) {

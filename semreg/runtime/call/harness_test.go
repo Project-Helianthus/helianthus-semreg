@@ -63,6 +63,7 @@ type plant struct {
 	sequence     int
 	argumentFact semreg.FactKey
 	resources    []semreg.Resource
+	relations    []semreg.RelationInstance
 	linkResource *semreg.ResourceID
 	freshFor     string
 }
@@ -79,6 +80,8 @@ type publishSpec struct {
 	omitResource bool
 	freshFor     string
 	skipRegister bool
+	serviceID    semreg.ServiceInstanceID
+	capabilityID semreg.CapabilityInstanceID
 }
 
 func publishPlant(t *testing.T, spec publishSpec) *plant {
@@ -95,6 +98,12 @@ func publishPlant(t *testing.T, spec publishSpec) *plant {
 		t: t, validator: spec.validator, operation: op, asset: spec.asset, binding: "binding:1", source: "source:1", epoch: "epoch:1",
 		generation: "1", service: "service:1", capability: "cap:1", resource: resource, base: base, argumentFact: key,
 		freshFor: spec.freshFor,
+	}
+	if spec.serviceID != "" {
+		plant.service = spec.serviceID
+	}
+	if spec.capabilityID != "" {
+		plant.capability = spec.capabilityID
 	}
 	var publication *semreg.PublicationKernel
 	var err error
@@ -134,6 +143,24 @@ func publishPlant(t *testing.T, spec publishSpec) *plant {
 		}}
 		resourcePtr = &plant.resource
 		plant.linkResource = resourcePtr
+		if isEVSEPhaseCurrentOperation(op.Ref) {
+			connector := semreg.ResourceID("resource:connector:phase-owner")
+			connectorResource := plant.resources[0]
+			connectorResource.ResourceID = connector
+			connectorResource.Kind = "resource.connector"
+			connectorSlot := string(connector)
+			connectorResource.Anchor.Slot = &connectorSlot
+			plant.resources[0].Anchor.Parent = &connector
+			plant.resources = append([]semreg.Resource{connectorResource}, plant.resources...)
+			plant.linkResource = &connector
+			relation := op.Ref
+			relation.ID = "evse.relation.connector_phase"
+			plant.relations = []semreg.RelationInstance{{
+				Definition: relation, From: connector, To: resource, State: semreg.LinkQualified,
+				BasisClass: semreg.RelationGateRule, Basis: []semreg.EvidenceRef{pubEvidence("phase-relation")},
+				Origin: plant.candidate(key, spec.value, base, "1000", "candidate:phase", "1").Origin, Revision: "1",
+			}}
+		}
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -192,6 +219,7 @@ func (p *plant) batch(id, sequence, expected string, observed time.Time, ticks s
 			NativeResource: pubEvidence("native:" + string(p.asset)), State: semreg.BindingCurrent, Revision: "1",
 		}}
 		batch.ResourceUpserts = p.resources
+		batch.RelationUpserts = p.relations
 		batch.IdentityLinkUpserts = []semreg.IdentityLink{{
 			AssetID: p.asset, BindingID: p.binding, State: semreg.LinkQualified, Basis: []semreg.EvidenceRef{pubEvidence("link:" + string(p.asset))}, Revision: "1", Resource: p.linkResource,
 		}}
@@ -238,6 +266,9 @@ func (p *plant) laterFactReplacing(key semreg.FactKey, value semreg.Value, wall 
 
 func (p *plant) settingRoute(limits *driver.ValueLimits) driver.SettingRoute {
 	element := driver.Element{Subject: p.node(), Key: p.argumentFact}
+	if isEVSEPhaseCurrentOperation(p.operation.Ref) {
+		element.Key.FactID = p.operation.Parameters[0].ID
+	}
 	return driver.SettingRoute{
 		For: element, Operation: p.operation.Ref, Owner: driver.SourceRef{For: element, Producer: p.node(), PathKey: "configuration"},
 		Route: operation.Route{
