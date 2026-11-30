@@ -28407,7 +28407,7 @@
               "version": "1.0.0"
             }
           },
-          "id": "evse.limit.allocated_current_phase",
+          "id": "evse.limit.allocated_current_phase_active",
           "version": "1.0.0"
         }
       }
@@ -28656,7 +28656,7 @@
               "version": "1.0.0"
             }
           },
-          "id": "evse.limit.recommended_current_phase",
+          "id": "evse.limit.recommended_current_phase_active",
           "version": "1.0.0"
         }
       }
@@ -34822,6 +34822,51 @@
             "version": "1.0.0"
           }
         },
+        "id": "evse.limit.allocated_current_phase_active",
+        "version": "1.0.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "energy"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/evse-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/294"
+        ]
+      },
+      "attributes": {
+        "value_kind": "boolean",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.dimension.phase",
+            "version": "1.0.0"
+          },
+          "kind": "resource.phase"
+        },
+        "aggregation": "not_applicable",
+        "direction": "not_applicable"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.evse",
+            "version": "1.0.0"
+          }
+        },
         "id": "evse.limit.charging_enabled_until",
         "version": "1.0.0"
       },
@@ -35131,6 +35176,51 @@
         },
         "aggregation": "not_applicable",
         "direction": "non_negative"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.evse",
+            "version": "1.0.0"
+          }
+        },
+        "id": "evse.limit.recommended_current_phase_active",
+        "version": "1.0.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "energy"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/evse-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/294"
+        ]
+      },
+      "attributes": {
+        "value_kind": "boolean",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.dimension.phase",
+            "version": "1.0.0"
+          },
+          "kind": "resource.phase"
+        },
+        "aggregation": "not_applicable",
+        "direction": "not_applicable"
       }
     },
     {
@@ -35530,7 +35620,7 @@
               "version": "1.0.0"
             }
           },
-          "id": "evse.limit.allocated_current_phase",
+          "id": "evse.limit.allocated_current_phase_active",
           "version": "1.0.0"
         },
         "effect_rule": {
@@ -35543,7 +35633,20 @@
           },
           "id": "evse.effect.set_allocated_current_phase",
           "version": "1.0.0"
-        }
+        },
+        "parameters": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.limit.allocated_current_phase",
+            "version": "1.0.0"
+          }
+        ]
       }
     },
     {
@@ -35847,7 +35950,7 @@
               "version": "1.0.0"
             }
           },
-          "id": "evse.limit.recommended_current_phase",
+          "id": "evse.limit.recommended_current_phase_active",
           "version": "1.0.0"
         },
         "effect_rule": {
@@ -35860,7 +35963,20 @@
           },
           "id": "evse.effect.set_recommended_current_phase",
           "version": "1.0.0"
-        }
+        },
+        "parameters": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.limit.recommended_current_phase",
+            "version": "1.0.0"
+          }
+        ]
       }
     },
     {

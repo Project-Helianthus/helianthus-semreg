@@ -148,7 +148,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		return refused(StatusUnavailable, operation.OutcomeRejected, operation.DeliveryNotSent, ReasonUnavailable).result(), nil
 	}
 	snap := cut.Snapshots[0]
-	resource, refusal := resourceOf(snap, request)
+	resource, refusal := resourceOf(snap, request, selection)
 	if refusal != nil {
 		return refusal.result(), nil
 	}
@@ -188,7 +188,12 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if !sameKernelRoute(admittedRoute, chosen) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}
-	if refusal := outsideLimit(selection, chosen.Limits); refusal != nil {
+	limitSelection := selection
+	phase := isEVSEPhaseCurrentOperation(selection.Operation.Ref)
+	if phase && selection.Value.Boolean != nil && *selection.Value.Boolean {
+		limitSelection.Value = indexArgs(request.Arguments)[selection.Operation.Parameters[0].ID].Value
+	}
+	if refusal := outsideLimit(limitSelection, chosen.Limits); refusal != nil {
 		return refusal.result(), nil
 	}
 	recheck, err := r.capture.Capture(ctx, driver.Filter{Assets: []semreg.AssetID{request.AssetID}})
@@ -198,6 +203,9 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	guard, _ := admission.GuardClaims()
 	if refusal := guardRecheck(guard, admittedRoute, recheck.Snapshots[0]); refusal != nil {
 		return refusal.result(), nil
+	}
+	if phase && !phaseRouteStillCurrent(chosen, recheck, request, selection, resource) {
+		return failed(ReasonGuardChanged).result(), nil
 	}
 	exec, found, exact := r.registry.Lookup(chosen)
 	if !found {
@@ -228,6 +236,9 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		completion.ReadbackSnapshot = nil
 	}
 	relation, qualified := r.correlate(intent, admittedRoute, admittedRevision, completion)
+	if phase && completion.Readback != nil && !completion.Readback.NoCandidate() && !qualified {
+		relation = operation.ReadbackInconclusive
+	}
 	result = project(completion, relation, qualified)
 	if !callBound {
 		recorded := completion
@@ -472,7 +483,7 @@ func callBoundShape(ctx context.Context, request driver.OperationRequest) *route
 	return nil
 }
 
-func resourceOf(snap semreg.Snapshot, request driver.OperationRequest) (semreg.ResourceID, *routeRefusal) {
+func resourceOf(snap semreg.Snapshot, request driver.OperationRequest, selection Selection) (semreg.ResourceID, *routeRefusal) {
 	var serviceID semreg.ServiceInstanceID
 	found := false
 	for _, capability := range snap.Capabilities {
@@ -488,6 +499,10 @@ func resourceOf(snap semreg.Snapshot, request driver.OperationRequest) (semreg.R
 		if service.InstanceID == serviceID && service.AssetID == request.AssetID {
 			if service.Resource == nil || *service.Resource == "" {
 				return "", unavailable(ReasonResourceMissing)
+			}
+			if isEVSEPhaseCurrentOperation(selection.Operation.Ref) &&
+				(service.Definition != selection.Operation.Service || !admittedEVSEPhase(snap, selection.Operation.Ref, *service.Resource)) {
+				return "", failed(ReasonRouteMismatch)
 			}
 			return *service.Resource, nil
 		}

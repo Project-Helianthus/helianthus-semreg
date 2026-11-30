@@ -63,6 +63,12 @@ func fieldDimension(pack semreg.PackRef, id semreg.DefinitionID) semreg.Definiti
 	return ""
 }
 
+func isEVSEPhaseCurrentOperation(ref semreg.DefinitionRef) bool {
+	return ref.Pack.ID == "helianthus.pack.evse" &&
+		(ref.ID == "evse.operation.set_allocated_current_phase" ||
+			ref.ID == "evse.operation.set_recommended_current_phase")
+}
+
 func selectCase(req driver.OperationRequest) (Selection, *routeRefusal) {
 	if refusal := argumentShape(req.Arguments); refusal != nil {
 		return Selection{}, refusal

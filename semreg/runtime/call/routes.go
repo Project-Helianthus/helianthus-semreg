@@ -1,6 +1,8 @@
 package call
 
 import (
+	"reflect"
+
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
@@ -17,17 +19,60 @@ const (
 )
 
 func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Selection, resource semreg.ResourceID) []driver.SettingRoute {
+	setting := sel.Operation.Argument
+	phase := isEVSEPhaseCurrentOperation(sel.Operation.Ref)
+	if phase {
+		setting = sel.Operation.Parameters[0]
+	}
 	var matched []driver.SettingRoute
 	for _, route := range cut.SettingRoutes {
 		if route.Operation != req.Operation || route.Route.CapabilityInstance != req.CapabilityInstanceID || route.Route.BindingID != req.BindingID {
 			continue
 		}
-		if route.For.Key.FactID != sel.Operation.Argument.ID || !dimensionText(route.For.Key, sel.Dimension, string(resource)) {
+		if route.For.Key.FactID != setting.ID || !dimensionText(route.For.Key, sel.Dimension, string(resource)) {
+			continue
+		}
+		if phase && (route.For.Subject.ID != resource || route.For.Key.PackID != setting.Pack.ID ||
+			route.For.Key.PackVersion != setting.Pack.Version || len(route.For.Key.Dimensions) != 1 ||
+			route.Validate() != nil) {
 			continue
 		}
 		matched = append(matched, route)
 	}
 	return matched
+}
+
+func phaseRouteStillCurrent(chosen driver.SettingRoute, cut driver.SemanticCut, req driver.OperationRequest, sel Selection, resource semreg.ResourceID) bool {
+	snap := cut.Snapshots[0]
+	currentResource, refusal := resourceOf(snap, req, sel)
+	if refusal != nil || currentResource != resource {
+		return false
+	}
+	currentRoute, refusal := chooseRoute(matchingRoutes(cut, req, sel, resource), snap)
+	return refusal == nil && reflect.DeepEqual(chosen, currentRoute)
+}
+
+func admittedEVSEPhase(snap semreg.Snapshot, operation semreg.DefinitionRef, phase semreg.ResourceID) bool {
+	definition := operation
+	definition.ID = "evse.relation.connector_phase"
+	var connector semreg.ResourceID
+	for _, relation := range snap.Relations {
+		if relation.Definition == definition && relation.To == phase && relation.State == semreg.LinkQualified {
+			if connector != "" {
+				return false
+			}
+			connector = relation.From
+		}
+	}
+	var currentConnector, currentPhase bool
+	for _, resource := range snap.Resources {
+		if resource.State != semreg.ResourceCurrent {
+			continue
+		}
+		currentConnector = currentConnector || (resource.ResourceID == connector && resource.Kind == "resource.connector")
+		currentPhase = currentPhase || (resource.ResourceID == phase && resource.Kind == "resource.phase")
+	}
+	return currentConnector && currentPhase
 }
 
 func dimensionText(key semreg.FactKey, id semreg.DefinitionID, resource string) bool {
