@@ -117,6 +117,13 @@ func (v validator) MatchConstraints(capability semreg.CapabilityInstance, fields
 		return fail(semreg.MissingMember, "constraints")
 	}
 	spec := capabilities[capability.Definition.ID]
+	if len(spec.constraints) == 0 && len(fields) != 0 {
+		for operationID, op := range operations {
+			if op.capability == capability.Definition.ID && argumentsOK(v, operationID, op.argument, fields) == nil {
+				return nil
+			}
+		}
+	}
 	if len(fields) != len(spec.constraints) {
 		return fail(semreg.InvalidValue, "energymanagement capability constraints")
 	}

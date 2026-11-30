@@ -7,11 +7,6 @@ import (
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
-	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
-	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/infrastructure"
-	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/pv"
-	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/storage"
-	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/thermal"
 )
 
 // Selection is the one pack case matched to a request's arguments.
@@ -30,7 +25,7 @@ var (
 
 func packMetadata() []semreg.PackMetadata {
 	metaOnce.Do(func() {
-		for _, validator := range []semreg.PackValidator{thermal.New(), pv.New(), storage.New(), evse.New(), infrastructure.New()} {
+		for _, validator := range builtinValidators() {
 			provider, ok := validator.(semreg.PackMetadataProvider)
 			if ok {
 				metas = append(metas, provider.Metadata())
