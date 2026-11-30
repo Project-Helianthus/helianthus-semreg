@@ -66,7 +66,18 @@ func validateFact(k semreg.FactKey, value *semreg.Value, dimensionsCheck func([]
 	if err := dimensionsCheck(k.Dimensions, s.dimension); err != nil {
 		return err
 	}
-	return valueOK(s, *value)
+	if err := valueOK(s, *value); err != nil {
+		return err
+	}
+	if s.id == coordinationPrefix+"peer.timeout" {
+		for _, d := range k.Dimensions {
+			if d.ID == coordinationDimension("peer_role") && d.Value.Symbol.Token == "cem" &&
+				compare(value.Quantity.Number, semreg.Decimal{Coefficient: "4"}) > 0 {
+				return fail(semreg.BoundsExceeded, "evse quantity bounds")
+			}
+		}
+	}
+	return nil
 }
 func (v validator) ValidateService(s semreg.ServiceInstance) error {
 	if err := s.Validate(); err != nil {
@@ -395,6 +406,9 @@ func valueOK(s fieldSpec, v semreg.Value) error {
 		}
 		if strings.HasPrefix(string(s.id), coordinationPrefix+"key.") && !nonnegativeInteger(v) {
 			return fail(semreg.InvalidValue, "evse coordination identifier")
+		}
+		if s.id == coordinationPrefix+"peer.counter" && !nonnegativeInteger(v) {
+			return fail(semreg.InvalidValue, "evse coordination heartbeat counter")
 		}
 		if s.id == coordinationPrefix+"curve.duration" && compare(v.Quantity.Number, semreg.Decimal{Coefficient: "0"}) <= 0 {
 			return fail(semreg.BoundsExceeded, "evse curve duration")

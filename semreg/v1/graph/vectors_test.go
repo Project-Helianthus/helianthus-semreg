@@ -3,8 +3,10 @@ package graph_test
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"os"
 	"reflect"
 	"sort"
+	"strconv"
 	"testing"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -18,10 +20,10 @@ const graphVectorsPath = "../../../fixtures/v1/graph-acceptance-vectors.json"
 // graphVectorsDigest is the SHA-256 of that document, kept as bytes so that a
 // changed file fails here before any vector runs.
 var graphVectorsDigest = [sha256.Size]byte{
-	0x1e, 0xc5, 0xea, 0x70, 0xcf, 0x79, 0x39, 0xe5,
-	0x6a, 0xc2, 0xbf, 0xdf, 0x87, 0xb8, 0xe4, 0x37,
-	0x73, 0x22, 0x09, 0xe5, 0x3b, 0x7f, 0xc3, 0x16,
-	0x34, 0xc6, 0x92, 0x9b, 0xfc, 0x2a, 0x56, 0x12,
+	0xb1, 0x49, 0xaf, 0x42, 0x97, 0xa1, 0x65, 0xb3,
+	0x13, 0x92, 0x2d, 0x92, 0x3c, 0xe4, 0x5d, 0x47,
+	0xcb, 0x92, 0x7e, 0xa3, 0x15, 0x1d, 0x92, 0x91,
+	0x89, 0x76, 0xeb, 0x6f, 0xb6, 0x8e, 0x03, 0x8c,
 }
 
 // TestGraphAcceptanceVectorsPin checks the copied bytes and the document
@@ -243,4 +245,234 @@ func TestVehicleCoordinationSubjectVectors(t *testing.T) {
 	if count != 2 {
 		t.Fatalf("executed %d coordination subject vectors, want 2", count)
 	}
+}
+
+const peerFactPrefix = "evse.coordination."
+const peerRoleDimension = "evse.dimension.coordination_peer_role"
+
+type peerSelector struct {
+	Resource graph.CutResourceRef `json:"resource"`
+	Role     string               `json:"role"`
+}
+
+func (s peerSelector) key(id semreg.DefinitionID) semreg.FactKey {
+	key := factKey(string(id), "evse.dimension.vehicle", string(s.Resource.ResourceID))
+	key.PackID, key.PackVersion = evsePack.ID, evsePack.Version
+	role := semreg.Symbol{Namespace: peerRoleDimension, Token: s.Role, Known: true}
+	key.Dimensions = append([]semreg.Dimension{{ID: peerRoleDimension, Value: semreg.Value{Kind: semreg.ValueSymbol, Symbol: &role}}}, key.Dimensions...)
+	return key
+}
+
+type peerObservation struct {
+	Selector peerSelector        `json:"selector"`
+	Fields   []semreg.TypedField `json:"fields"`
+}
+
+func TestVehiclePeerDiagnosisCut(t *testing.T) {
+	raw, err := os.ReadFile("../../../fixtures/v1/evse-pack-vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Vectors []struct {
+			ID          string                  `json:"id"`
+			Selector    peerSelector            `json:"selector"`
+			Observation peerObservation         `json:"observation"`
+			Expect      map[string]semreg.Value `json:"expect"`
+			Error       string                  `json:"error"`
+		} `json:"coordination_peer_read_vectors"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixture.Vectors) != 13 {
+		t.Fatalf("peer-read vectors = %d, want 13", len(fixture.Vectors))
+	}
+
+	observations := map[string]peerObservation{}
+	for _, vector := range fixture.Vectors {
+		observations[vector.ID] = vector.Observation
+		t.Run(vector.ID, func(t *testing.T) {
+			subject := vector.Observation.Selector.Resource
+			p := newPeerPublisher(t, subject)
+			snapshot, err := publishPeer(p, vector.Observation, subject.ResourceID, "0")
+			if vector.Error != "" {
+				expected := map[string]semreg.ErrorID{
+					"coordination quantity outside declared bounds": semreg.BoundsExceeded,
+					"undeclared or repeated coordination argument":  semreg.InvalidValue,
+				}
+				want, ok := expected[vector.Error]
+				if !ok || semreg.ErrorIdentifier(err) != want {
+					t.Fatalf("publish = %v, want %q (%s)", err, vector.Error, want)
+				}
+				if _, _, ok := p.current(); ok {
+					t.Fatal("rejected observation committed a snapshot")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := peerValuesInCut(t, snapshot, vector.Selector)
+			if !reflect.DeepEqual(got, vector.Expect) {
+				t.Fatalf("cut values = %s, want %s", gvMarshal(t, got), gvMarshal(t, vector.Expect))
+			}
+		})
+	}
+
+	t.Run("three peers and partial updates", func(t *testing.T) {
+		cem := observations["cem-code-supplied"]
+		guard := observations["guard-code-supplied"]
+		broker := observations["broker-code-supplied"]
+		subject := cem.Selector.Resource
+		p := newPeerPublisher(t, subject)
+		var snapshot semreg.Snapshot
+		for _, observation := range []peerObservation{cem, guard, broker,
+			observations["guard-state-without-code"], observations["broker-state-without-code"]} {
+			var err error
+			revision := snapshot.Revisions.Semantic
+			if revision == "" {
+				revision = "0"
+			}
+			snapshot, err = publishPeer(p, observation, subject.ResourceID, revision)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		expected := map[string]string{"cem": "fixture:CEM-C", "energy_guard": "fixture:Guard-A", "energy_broker": "fixture:Broker-B"}
+		for _, observation := range []peerObservation{cem, guard, broker} {
+			got := peerValuesInCut(t, snapshot, observation.Selector)
+			code := got["peer.last_error_code"].Text
+			if code == nil || *code != expected[observation.Selector.Role] {
+				t.Fatalf("%s code after partial updates = %s", observation.Selector.Role, gvMarshal(t, got))
+			}
+			if observation.Selector.Role == "energy_broker" {
+				state := got["peer.operating_state"].Symbol
+				if state == nil || state.Token != "normal_operation" {
+					t.Fatalf("Broker state after recovery = %s", gvMarshal(t, got))
+				}
+			}
+		}
+	})
+
+	t.Run("binding cannot publish on another vehicle", func(t *testing.T) {
+		guard := observations["guard-code-supplied"]
+		subject := guard.Selector.Resource
+		p := newPeerPublisher(t, subject)
+		guard.Selector.Resource.ResourceID = "vehicle-2"
+		_, err := publishPeer(p, guard, subject.ResourceID, "0")
+		if semreg.ErrorIdentifier(err) != semreg.IdentityNotQualified {
+			t.Fatalf("wrong binding subject = %v", err)
+		}
+	})
+}
+
+func newPeerPublisher(t *testing.T, subject graph.CutResourceRef) *gvPublisher {
+	t.Helper()
+	kernel, err := semreg.NewGraphPublicationKernel(subject.AssetID, gvEmbedded(t), evse.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &gvPublisher{c: &vectorCase{t: t}, kernel: kernel}
+}
+
+func publishPeer(p *gvPublisher, observation peerObservation, boundVehicle semreg.ResourceID, revision semreg.Uint64) (semreg.Snapshot, error) {
+	t := p.c.t
+	t.Helper()
+	subject := observation.Selector.Resource
+	role := observation.Selector.Role
+	source, epoch, binding := "source:"+role, "epoch:"+role, "binding:"+role
+	generation := semreg.Uint64("1")
+	sequence := "1"
+	if prior, _, ok := p.current(); ok {
+		for _, cursor := range prior.Cursors {
+			if string(cursor.SourceID) == source {
+				previous, err := strconv.ParseUint(string(cursor.LastSequence), 10, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sequence = strconv.FormatUint(previous+1, 10)
+			}
+		}
+	}
+	batch := map[string]any{
+		"batch_id": "batch:" + role + ":" + sequence, "asset_id": subject.AssetID,
+		"source_id": source, "source_epoch_id": epoch, "driver_generation": generation,
+		"sequence": sequence, "expected_semantic_revision": revision,
+	}
+	if revision == "0" {
+		var resources []semreg.Resource
+		for _, vehicle := range []string{"vehicle-1", "vehicle-2"} {
+			resources = append(resources, slotResource(vehicle, "resource.vehicle", semreg.AnchorEquipment, "", vehicle))
+		}
+		batch["resource_upserts"] = resources
+	}
+	if sequence == "1" {
+		batch["binding_upserts"] = []any{map[string]any{
+			"binding_id": binding, "asset_id": subject.AssetID, "source_id": source, "source_epoch_id": epoch,
+			"driver_generation": generation, "native_resource": cutEvidence(binding), "state": "current", "revision": "1",
+		}}
+		batch["identity_link_upserts"] = []any{map[string]any{
+			"asset_id": subject.AssetID, "binding_id": binding, "resource": boundVehicle, "state": "qualified",
+			"basis": []semreg.EvidenceRef{cutEvidence(binding)}, "revision": "1",
+		}}
+		batch["service_upserts"] = []semreg.ServiceInstance{{
+			InstanceID: semreg.ServiceInstanceID("service:" + role), AssetID: subject.AssetID, Definition: evseRef("evse.service.vehicle"),
+			BindingID: semreg.NativeBindingID(binding), SourceEpochID: semreg.SourceEpochID(epoch), DriverGeneration: generation,
+			Qualification: semreg.QualificationQualified, Availability: semreg.AvailabilityAvailable, Revision: "1", Resource: &boundVehicle,
+		}}
+	}
+	facts := make([]any, 0, len(observation.Fields))
+	fields := append([]semreg.TypedField(nil), observation.Fields...)
+	sort.Slice(fields, func(i, j int) bool { return fields[i].ID < fields[j].ID })
+	for _, field := range fields {
+		id := "candidate:" + role + ":" + string(field.ID)
+		facts = append(facts, map[string]any{
+			"candidate_id": id, "key": observation.Selector.key(field.ID), "value": field.Value,
+			"binding_id": binding, "source_epoch_id": epoch, "driver_generation": generation, "revision": sequence,
+			"quality": map[string]any{"assertion": "observed", "qualification": "qualified", "promotion": "promoted", "validity": "good"},
+			"origin": map[string]any{
+				"origin_id": "origin:" + id, "kind": "native_observation", "source_id": source,
+				"source_epoch_id": epoch, "binding_id": binding, "evidence": []semreg.EvidenceRef{cutEvidence(source)},
+			},
+			"evidence": []semreg.EvidenceRef{cutEvidence(id)},
+		})
+	}
+	batch["fact_upserts"] = facts
+	return p.apply(gvMarshal(t, batch), nil)
+}
+
+func peerValuesInCut(t *testing.T, snapshot semreg.Snapshot, selector peerSelector) map[string]semreg.Value {
+	t.Helper()
+	cut, err := graph.AssembleCut([]semreg.Snapshot{snapshot}, gvEmbedded(t), graph.CutComplete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := cut.Result(); len(result.Findings) != 0 || len(result.Excluded) != 0 {
+		t.Fatalf("cut findings or exclusions: %+v", result)
+	}
+	got := map[string]semreg.Value{}
+	for _, name := range []string{"peer.counter", "peer.last_error_code", "peer.operating_state", "peer.timeout", "peer.timestamp"} {
+		key := selector.key(semreg.DefinitionID(peerFactPrefix + name))
+		planes := cut.PlanesOfFact(selector.Resource.AssetID, key)
+		if len(planes) == 0 {
+			continue
+		}
+		var candidates []semreg.FactCandidate
+		for _, envelope := range snapshot.Facts {
+			if reflect.DeepEqual(envelope.Key, key) {
+				candidates = envelope.Candidates
+				break
+			}
+		}
+		if selector.Resource.AssetID != snapshot.AssetID || !reflect.DeepEqual(planes, []graph.PlaneID{graph.PlaneDiagnostic}) || len(candidates) != 1 {
+			t.Fatalf("unexpected cut membership for %s: planes %v, candidates %v", name, planes, candidates)
+		}
+		candidate := candidates[0]
+		if candidate.Value == nil || candidate.BindingID == nil || *candidate.BindingID != semreg.NativeBindingID("binding:"+selector.Role) {
+			t.Fatalf("unexpected peer candidate %+v", candidate)
+		}
+		got[name] = *candidate.Value
+	}
+	return got
 }

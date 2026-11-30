@@ -55,7 +55,7 @@ mapping, a route, authority, or live operation.
 
 [`v1/evse-pack-vectors.json`](v1/evse-pack-vectors.json) is a byte-for-byte
 copy of `api/v1/packs/evse-acceptance-vectors.json` from the merged
-[QR09 semantic contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/297).
+[QR10 semantic contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/302).
 The pack tests verify the fixture digest.
 The session and lifetime energy are in `unit.joule` with a maximum of
 3.6 × 10^18. `evse.limit.allocated_current_phase` is in ampere on the phase
@@ -67,6 +67,9 @@ recommended settings, including explicit state, optional inactive magnitude
 and phase-scoped readback. Vehicle coordination vectors exercise scoped
 curve and tariff patches, keyed deletion and separately observed demand and
 plan readings.
+The vehicle diagnosis vectors cover CEM, Energy Guard and Energy Broker,
+including role-specific heartbeat timeouts, separate vehicle and role selectors,
+and omitted, explicitly empty and supplied error text.
 The EVSE pack tests execute all twelve static catalog vectors, including the
 five-domain catalog, relation and Portal metadata, operation safety, Tesla,
 eeBUS, Matter, and counter-policy boundaries. The fixture does not create a
@@ -374,13 +377,17 @@ limit ratio, the infrastructure self-consumption, point-of-coupling power
 and fallback limit, and the pilot accuracy, measurement-type and storage
 current entries, and for the PV active power and EVSE allocated current
 release declarations. The copy includes the two phase-state fields and
-updated operation and effect entries accepted in [QR08](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/296), plus the vehicle coordination entries accepted in
-[QR09](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/297).
+updated operation and effect entries accepted in [QR08](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/296), the vehicle coordination entries accepted in
+[QR09](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/297),
+and the vehicle peer diagnosis entries accepted in
+[QR10](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/302).
+The six QR10 admission records cite the companion issue in place of a
+mutable evidence URL. This preserves strict catalog admission.
 The constant `graph.PinnedDigest` holds the fixture digest and
 `graph.Load` requires those exact bytes. Every in-place edit of the source catalog moves the copy, this
 digest, the constant, the root package's pinned catalog digest and the catalog
 bytes embedded in `semreg/v1/graph` together. The catalog lists six planes,
-seven core relation types, 2020 entries and ten lenses, and marks
+seven core relation types, 2021 entries and ten lenses, and marks
 `resource.site` as the installation root. It lists the identification schemes
 `scheme.ieee.eui48` and `scheme.ieee.eui64`, both with issuer `none`. It has
 no entry of disposition `unknown`; a test that needs an unknown entry sets one
@@ -395,6 +402,8 @@ authority.
 `helianthus.semantic.graph.acceptance/v1` document exercised by this module.
 `TestGraphAcceptanceVectorsPin` in `semreg/v1/graph` checks the fixture
 digest. The document records the catalog digest of the pinned catalog copy.
+The QR10 graph vectors use the synchronized digest in the header and lens
+expectations.
 The element catalog copy and `graph.PinnedDigest` are that pin. The document holds
 92 vectors over 25 prior states, the coverage areas it lists and the operations
 `construct_registry`,
@@ -402,7 +411,8 @@ The element catalog copy and `graph.PinnedDigest` are that pin. The document hol
 `traverse`, `retrieve_lens`, `sum_members` and `project`. Six `admit` vectors
 whose input is `subject_check` are pinned by the shared harness.
 `TestVehicleCoordinationSubjectVectors` executes the two coordination cases
-through the graph fact validator. Three prior states
+through the graph fact validator. `TestVehiclePeerDiagnosisCut` runs the
+EVSE peer read vectors through publication and graph cut assembly. Three prior states
 register the catalog with stated `set_disposition` mutations, each setting
 one member entry to `unknown` with no plane, a reason and a tracking issue;
 the harness applies them to a copy of the pinned catalog.

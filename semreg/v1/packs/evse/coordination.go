@@ -28,7 +28,7 @@ func mergeCoordination() {
 	}
 	role := coordinationDimension("peer_role")
 	qualifierKinds[role] = semreg.ValueSymbol
-	qualifierSymbols[role] = []string{"energy_broker", "energy_guard"}
+	qualifierSymbols[role] = []string{"cem", "energy_broker", "energy_guard"}
 	for _, cap := range coordinationReadCapabilities {
 		capabilities[cap] = capabilitySpec{service: "evse.service.vehicle"}
 	}

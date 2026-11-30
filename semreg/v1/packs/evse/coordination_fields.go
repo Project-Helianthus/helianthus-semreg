@@ -31,6 +31,7 @@ var coordinationFields = []struct {
 	{fieldSpec{coordinationPrefix + "key.time_slot", semreg.ValueQuantity, "unit.one", vehicleDimension, nil, nil, nil}, []string{"tariff", "time_slot", "time_table"}},
 	{fieldSpec{coordinationPrefix + "key.time_table", semreg.ValueQuantity, "unit.one", vehicleDimension, nil, nil, nil}, []string{"tariff", "time_table"}},
 	{fieldSpec{coordinationPrefix + "peer.counter", semreg.ValueQuantity, "unit.one", vehicleDimension, nil, nil, nil}, []string{"peer_role"}},
+	{fieldSpec{coordinationPrefix + "peer.last_error_code", semreg.ValueText, "", vehicleDimension, nil, nil, nil}, []string{"peer_role"}},
 	{fieldSpec{coordinationPrefix + "peer.operating_state", semreg.ValueSymbol, "", vehicleDimension, nil, nil, []string{"evse.coordination.peer.operating_state.failure", "evse.coordination.peer.operating_state.normal_operation"}}, []string{"peer_role"}},
 	{fieldSpec{coordinationPrefix + "peer.timeout", semreg.ValueQuantity, "unit.second", vehicleDimension, nil, bound("6", 1), nil}, []string{"peer_role"}},
 	{fieldSpec{coordinationPrefix + "peer.timestamp", semreg.ValueTime, "", vehicleDimension, nil, nil, nil}, []string{"peer_role"}},

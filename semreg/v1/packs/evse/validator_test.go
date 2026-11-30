@@ -21,7 +21,7 @@ func TestEVSEDefinitionAndFields(t *testing.T) {
 	if err := index.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if len(index.Fields) != 364 || len(index.Services) != 6 || len(index.Capabilities) != 26 || len(index.Operations) != 15 || len(index.EffectRules) != 15 {
+	if len(index.Fields) != 365 || len(index.Services) != 6 || len(index.Capabilities) != 26 || len(index.Operations) != 15 || len(index.EffectRules) != 15 {
 		t.Fatalf("definition index: %+v", index)
 	}
 	for _, spec := range fields {
@@ -116,7 +116,11 @@ func testKey(spec fieldSpec) semreg.FactKey {
 	name := "id"
 	dims := []semreg.Dimension{{ID: spec.dimension, Value: semreg.Value{Kind: semreg.ValueText, Text: &name}}}
 	for _, id := range fieldQualifiers[spec.id] {
-		dims = append(dims, evseQualifier(id))
+		qualifier := evseQualifier(id)
+		if spec.id == coordinationPrefix+"peer.timeout" && id == coordinationDimension("peer_role") {
+			qualifier.Value.Symbol.Token = "energy_guard"
+		}
+		dims = append(dims, qualifier)
 	}
 	sort.Slice(dims, func(i, j int) bool { return dims[i].ID < dims[j].ID })
 	return semreg.FactKey{PackID: pack.ID, PackVersion: pack.Version, FactID: spec.id, Dimensions: dims}
@@ -369,4 +373,53 @@ func TestAllocatedCurrentPhaseStaysOffConnector(t *testing.T) {
 		t.Fatalf("connector argument: %v", err)
 	}
 	require(t, v.MatchConstraints(capability, []semreg.TypedField{{ID: phase.id, Value: testValue(phase)}}), semreg.InvalidValue)
+}
+
+func TestPeerDiagnosisFactShapes(t *testing.T) {
+	v := New()
+	quantity := func(number semreg.Decimal, unit semreg.DefinitionID) *semreg.Value {
+		return &semreg.Value{Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{Number: number, Unit: unit}}
+	}
+	code := must(coordinationPrefix + "peer.last_error_code")
+	connector := must("evse.opev.last_error_code")
+	codeKey := testKey(code)
+	connectorKey := testKey(connector)
+	for _, supplied := range []string{"", strings.Repeat("opaque", 30)} {
+		value := semreg.Value{Kind: semreg.ValueText, Text: &supplied}
+		for _, key := range []semreg.FactKey{codeKey, connectorKey} {
+			if err := v.ValidateFact(key, &value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		crossed := codeKey
+		crossed.FactID = connector.id
+		require(t, v.ValidateFact(crossed, &value), semreg.InvalidValue)
+		crossed = connectorKey
+		crossed.FactID = code.id
+		require(t, v.ValidateFact(crossed, &value), semreg.InvalidValue)
+	}
+	require(t, v.ValidateFact(codeKey, nil), semreg.MissingMember)
+
+	timeout := testKey(must(coordinationPrefix + "peer.timeout"))
+	for _, role := range []string{"cem", "energy_guard", "energy_broker"} {
+		t.Run(role, func(t *testing.T) {
+			key := timeout
+			key.Dimensions = append([]semreg.Dimension(nil), timeout.Dimensions...)
+			symbol := *key.Dimensions[0].Value.Symbol
+			symbol.Token = role
+			key.Dimensions[0].Value.Symbol = &symbol
+			maximum, over := semreg.Decimal{Coefficient: "6", Exponent10: 1}, semreg.Decimal{Coefficient: "61"}
+			if role == "cem" {
+				maximum, over = semreg.Decimal{Coefficient: "4"}, semreg.Decimal{Coefficient: "5"}
+			}
+			if err := v.ValidateFact(key, quantity(maximum, "unit.second")); err != nil {
+				t.Fatal(err)
+			}
+			require(t, v.ValidateFact(key, quantity(over, "unit.second")), semreg.BoundsExceeded)
+		})
+	}
+	counter := testKey(must(coordinationPrefix + "peer.counter"))
+	for _, number := range []semreg.Decimal{{Coefficient: "-1"}, {Coefficient: "1", Exponent10: -1}} {
+		require(t, v.ValidateFact(counter, quantity(number, "unit.one")), semreg.InvalidValue)
+	}
 }
