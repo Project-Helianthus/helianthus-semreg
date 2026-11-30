@@ -671,8 +671,12 @@ func (v *validator) operationAgreement(operation semreg.OperationMetadata) {
 		if entry.EffectRule.Operation != PackElement(operation.Ref) {
 			v.disagree(entry.Ref, "operation differs from the pack operation %s", operation.Ref.ID)
 		}
-		if entry.EffectRule.Fact != PackElement(operation.Argument) {
-			v.disagree(entry.Ref, "fact differs from the pack operation argument %s", operation.Argument.ID)
+		fact := operation.EffectFact
+		if fact == (semreg.DefinitionRef{}) {
+			fact = operation.Argument
+		}
+		if entry.EffectRule.Fact != PackElement(fact) {
+			v.disagree(entry.Ref, "fact differs from the pack operation effect fact %s", fact.ID)
 		}
 	}
 }

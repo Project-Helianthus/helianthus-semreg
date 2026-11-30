@@ -1,7 +1,7 @@
 {
   "contract": "helianthus.semantic.graph.acceptance/v1",
   "kernel_contract": "helianthus.semantic.kernel/v1",
-  "element_catalog": {"path": "api/v1/element-catalog-v1.json", "contract": "helianthus.semantic.element-catalog/v1", "sha256": "sha256:5ca37d5c5431a7ce9c00ef1587e6e86e2a6a385f0c854ccf99ea692b25f38949"},
+  "element_catalog": {"path": "api/v1/element-catalog-v1.json", "contract": "helianthus.semantic.element-catalog/v1", "sha256": "sha256:cac6dc7988ff1296619e88639fab6148d05dbd1e008169a11382bd6be8ef597a"},
   "synthetic_identification_schemes": ["synthetic.serial"],
   "error_ids": [
     "ambiguous_route",
@@ -14962,7 +14962,7 @@
         "read": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.equipment_composition",
-          "catalog": "sha256:5ca37d5c5431a7ce9c00ef1587e6e86e2a6a385f0c854ccf99ea692b25f38949",
+          "catalog": "sha256:cac6dc7988ff1296619e88639fab6148d05dbd1e008169a11382bd6be8ef597a",
           "cut": {
             "completeness": "complete",
             "cut_id": "sha256:81ba7cde051b3bb37ddfccdd5bfcd8fd243725c1ef4374858fcb7eb7c7272189",
@@ -15021,7 +15021,7 @@
             {
               "contract": "helianthus.semantic.lens-result/v1",
               "lens": "lens.equipment_composition",
-              "catalog": "sha256:5ca37d5c5431a7ce9c00ef1587e6e86e2a6a385f0c854ccf99ea692b25f38949",
+              "catalog": "sha256:cac6dc7988ff1296619e88639fab6148d05dbd1e008169a11382bd6be8ef597a",
               "cut": {
                 "completeness": "complete",
                 "cut_id": "sha256:81ba7cde051b3bb37ddfccdd5bfcd8fd243725c1ef4374858fcb7eb7c7272189",
@@ -15072,7 +15072,7 @@
             {
               "contract": "helianthus.semantic.lens-result/v1",
               "lens": "lens.equipment_composition",
-              "catalog": "sha256:5ca37d5c5431a7ce9c00ef1587e6e86e2a6a385f0c854ccf99ea692b25f38949",
+              "catalog": "sha256:cac6dc7988ff1296619e88639fab6148d05dbd1e008169a11382bd6be8ef597a",
               "cut": {
                 "completeness": "complete",
                 "cut_id": "sha256:81ba7cde051b3bb37ddfccdd5bfcd8fd243725c1ef4374858fcb7eb7c7272189",
@@ -15221,7 +15221,7 @@
         "read": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.energy_flow",
-          "catalog": "sha256:5ca37d5c5431a7ce9c00ef1587e6e86e2a6a385f0c854ccf99ea692b25f38949",
+          "catalog": "sha256:cac6dc7988ff1296619e88639fab6148d05dbd1e008169a11382bd6be8ef597a",
           "cut": {
             "completeness": "partial",
             "cut_id": "sha256:ab58e4e3b210de8c104d2b037b1a40a7be92f6dd5ae5ad28ebb9254f08497966",
@@ -90699,7 +90699,7 @@
         "read": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.equipment_composition",
-          "catalog": "sha256:5ca37d5c5431a7ce9c00ef1587e6e86e2a6a385f0c854ccf99ea692b25f38949",
+          "catalog": "sha256:cac6dc7988ff1296619e88639fab6148d05dbd1e008169a11382bd6be8ef597a",
           "cut": {
             "completeness": "complete",
             "cut_id": "sha256:f9d648bb3d1596e1096063f72fe2efa02f8c8ddc6fae9a3d13bb2690cc2c4be8",
@@ -91080,7 +91080,7 @@
         "read": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.equipment_composition",
-          "catalog": "sha256:5ca37d5c5431a7ce9c00ef1587e6e86e2a6a385f0c854ccf99ea692b25f38949",
+          "catalog": "sha256:cac6dc7988ff1296619e88639fab6148d05dbd1e008169a11382bd6be8ef597a",
           "cut": {
             "completeness": "complete",
             "cut_id": "sha256:09e3d6d9758c1cecfedf36a1ff542a1a39dabce087b187a0c5ba7a27afb672a8",
@@ -91304,7 +91304,7 @@
         "read": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.equipment_composition",
-          "catalog": "sha256:5ca37d5c5431a7ce9c00ef1587e6e86e2a6a385f0c854ccf99ea692b25f38949",
+          "catalog": "sha256:cac6dc7988ff1296619e88639fab6148d05dbd1e008169a11382bd6be8ef597a",
           "cut": {
             "completeness": "complete",
             "cut_id": "sha256:c8c1b3d6a01d8b133b3de559e0915b353361857d495c0acf4aa499963ea4f647",
@@ -94433,6 +94433,64 @@
         }
       ],
       "criterion": "A source room keeps its air temperature and mode on thermal.dimension.room. Both containment chains are qualified: circuit to zone to room, and circuit to room. The room is in physical, energy and control. The circuit and the zone stay in physical. thermal.relation.fluid_supply is not a parent in either chain."
+    },
+    {
+      "id": "G-POS-COORDINATION-1",
+      "polarity": "positive",
+      "record_type": "Intent",
+      "operation": "admit",
+      "coverage": [
+        "element_catalog"
+      ],
+      "prior_state": "no-registry",
+      "input": {
+        "subject_check": {
+          "declared_qualifiers": [
+            "evse.dimension.coordination_series",
+            "evse.dimension.coordination_series_slot"
+          ],
+          "key_qualifiers": [
+            "evse.dimension.coordination_series",
+            "evse.dimension.coordination_series_slot"
+          ]
+        }
+      },
+      "expect": {
+        "result": "accept",
+        "assertions": [
+          "declared_qualifiers_admitted"
+        ]
+      },
+      "definitions": [],
+      "criterion": "The vehicle curve slot key carries both its series and slot qualifiers."
+    },
+    {
+      "id": "G-NEG-COORDINATION-1",
+      "polarity": "negative",
+      "record_type": "Intent",
+      "operation": "admit",
+      "coverage": [
+        "element_catalog"
+      ],
+      "prior_state": "no-registry",
+      "input": {
+        "subject_check": {
+          "declared_qualifiers": [
+            "evse.dimension.coordination_series",
+            "evse.dimension.coordination_series_slot"
+          ],
+          "key_qualifiers": [
+            "evse.dimension.coordination_series_slot"
+          ]
+        }
+      },
+      "expect": {
+        "result": "reject",
+        "error_id": "unknown_member",
+        "state_unchanged": true
+      },
+      "definitions": [],
+      "criterion": "A slot identifier alone does not key the vehicle curve slot."
     }
   ]
 }

@@ -9,6 +9,7 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
 )
 
 var idSeq atomic.Uint64
@@ -46,12 +47,19 @@ func (o intentOwner) Complete(ctx context.Context, draft Draft) (operation.Inten
 	caller, hasCaller := CallerFrom(ctx)
 	op := draft.Selection.Operation
 	instance := draft.Request.CapabilityInstanceID
-	text := string(draft.Resource)
+	effect := expectedEffect(op, draft.Selection, string(draft.Resource))
+	if op.EffectFact != (semreg.DefinitionRef{}) {
+		_, vehicleEffect, err := evse.CoordinationEffects(op.Ref, draft.Resource, draft.Request.Arguments)
+		if err != nil {
+			return operation.Intent{}, err
+		}
+		effect = vehicleEffect
+	}
 	intent := operation.Intent{
 		Contract:       operation.ContractOperationV1,
 		IntentID:       semreg.IntentID(freshID("intent")),
 		Kind:           op.Ref,
-		ExpectedEffect: expectedEffect(op, draft.Selection, text),
+		ExpectedEffect: effect,
 		AssetID:        draft.Request.AssetID,
 		Arguments:      copyFields(draft.Request.Arguments),
 		RequiredCapability: operation.CapabilityRequirement{

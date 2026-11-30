@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -68,7 +69,14 @@ type plant struct {
 	freshFor     string
 }
 
+type initialFact struct {
+	key   semreg.FactKey
+	value semreg.Value
+}
+
 type publishSpec struct {
+	settingKey   *semreg.FactKey
+	initialFacts []initialFact
 	name         string
 	validator    semreg.PackValidator
 	operation    semreg.DefinitionID
@@ -93,6 +101,9 @@ func publishPlant(t *testing.T, spec publishSpec) *plant {
 	dimension := fieldDimension(op.Ref.Pack, op.Argument.ID)
 	resource := spec.resource
 	key := semreg.FactKey{PackID: op.Ref.Pack.ID, PackVersion: op.Ref.Pack.Version, FactID: op.Argument.ID, Dimensions: []semreg.Dimension{textDim(dimension, string(resource))}}
+	if spec.settingKey != nil {
+		key = *spec.settingKey
+	}
 	base := time.Unix(1_700_000_000, 0).UTC()
 	plant := &plant{
 		t: t, validator: spec.validator, operation: op, asset: spec.asset, binding: "binding:1", source: "source:1", epoch: "epoch:1",
@@ -161,10 +172,43 @@ func publishPlant(t *testing.T, spec publishSpec) *plant {
 				Origin: plant.candidate(key, spec.value, base, "1000", "candidate:phase", "1").Origin, Revision: "1",
 			}}
 		}
+		if op.EffectFact != (semreg.DefinitionRef{}) {
+			connector := semreg.ResourceID("connector-1")
+			station := semreg.ResourceID("evse-1")
+			equipment := semreg.ResourceID("equipment-1")
+			for _, extra := range []struct {
+				id     semreg.ResourceID
+				kind   semreg.DefinitionID
+				parent *semreg.ResourceID
+			}{{connector, "resource.connector", &station}, {station, "resource.evse", &equipment}, {equipment, "resource.equipment", nil}} {
+				record := plant.resources[0]
+				record.ResourceID, record.Kind = extra.id, extra.kind
+				slot := string(extra.id)
+				class, _ := catalog.ResourceKindClass(extra.kind)
+				record.Anchor.Class, record.Anchor.Slot, record.Anchor.Parent = class, &slot, extra.parent
+				plant.resources = append(plant.resources, record)
+			}
+			for _, edge := range []struct {
+				id       semreg.DefinitionID
+				from, to semreg.ResourceID
+			}{{"evse.relation.evse_connector", station, connector}, {"evse.relation.connector_vehicle", connector, resource}} {
+				definition := op.Ref
+				definition.ID = edge.id
+				plant.relations = append(plant.relations, semreg.RelationInstance{
+					Definition: definition, From: edge.from, To: edge.to, State: semreg.LinkQualified,
+					BasisClass: semreg.RelationConfiguration, Basis: []semreg.EvidenceRef{pubEvidence(string(edge.id))},
+					Origin: plant.resources[0].Origin, Revision: "1",
+				})
+			}
+			plant.linkResource = &plant.resource
+			sort.Slice(plant.resources, func(i, j int) bool { return plant.resources[i].ResourceID < plant.resources[j].ResourceID })
+			sort.Slice(plant.relations, func(i, j int) bool { return plant.relations[i].Definition.ID < plant.relations[j].Definition.ID })
+		}
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	plant.publication = publication
 	service := semreg.ServiceInstance{
 		InstanceID: plant.service, AssetID: plant.asset, Definition: op.Service, BindingID: plant.binding, SourceEpochID: plant.epoch,
@@ -180,7 +224,12 @@ func publishPlant(t *testing.T, spec publishSpec) *plant {
 		Constraints: constraints, ActivationEvidence: []semreg.EvidenceRef{pubEvidence("activation:" + spec.name)}, Revision: "1",
 	}
 	fact := plant.candidate(key, spec.value, base, "1000", "candidate:primary", "1")
-	batch := plant.batch("batch:"+spec.name+":1", "1", "0", base, "1000", []semreg.FactCandidate{fact}, service, capability, true)
+	facts := []semreg.FactCandidate{fact}
+	for index, initial := range spec.initialFacts {
+		facts = append(facts, plant.candidate(initial.key, initial.value, base, "1000", "candidate:initial:"+itoa(index), "1"))
+	}
+	sort.Slice(facts, func(i, j int) bool { return facts[i].CandidateID < facts[j].CandidateID })
+	batch := plant.batch("batch:"+spec.name+":1", "1", "0", base, "1000", facts, service, capability, true)
 	plant.snapshot = plant.apply(batch, "1000")
 	plant.sequence = 1
 	return plant

@@ -10,6 +10,7 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
 )
 
 // SnapshotCapture is the SS07 cut port. This package does not import the runtime.
@@ -152,11 +153,20 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if refusal != nil {
 		return refusal.result(), nil
 	}
+	vehicle := selection.Operation.EffectFact != (semreg.DefinitionRef{})
+	var vehicleEffect operation.ExpectedEffect
+	if vehicle {
+		_, effect, err := evse.CoordinationEffects(request.Operation, resource, request.Arguments)
+		if err != nil {
+			return failed(ReasonInvalidArgument).result(), nil
+		}
+		vehicleEffect = effect
+	}
 	intent, err := r.owner.Complete(ctx, Draft{Request: request, Selection: selection, Resource: resource, CallBound: callBound, Now: r.now()})
 	if err != nil {
 		return failed("semantic.operation.reason.owner:" + string(semreg.ErrorIdentifier(err))).result(), nil
 	}
-	if altered(request, intent) {
+	if altered(request, intent) || (vehicle && !reflect.DeepEqual(intent.ExpectedEffect, vehicleEffect)) {
 		return failed(ReasonOwnerAltered).result(), nil
 	}
 	qualification := ""
@@ -188,8 +198,14 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if !sameKernelRoute(admittedRoute, chosen) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}
+	if vehicle && !vehicleSettingCurrent(snap, chosen, vehicleEffect, current) {
+		return failed(ReasonRouteMismatch).result(), nil
+	}
 	limitSelection := selection
 	phase := isEVSEPhaseCurrentOperation(selection.Operation.Ref)
+	if vehicleEffect.Fact.FactID == "evse.coordination.curve.slot_record" {
+		limitSelection.Value = indexArgs(request.Arguments)["evse.coordination.curve.maximum_power"].Value
+	}
 	if phase && selection.Value.Boolean != nil && *selection.Value.Boolean {
 		limitSelection.Value = indexArgs(request.Arguments)[selection.Operation.Parameters[0].ID].Value
 	}
@@ -204,8 +220,17 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if refusal := guardRecheck(guard, admittedRoute, recheck.Snapshots[0]); refusal != nil {
 		return refusal.result(), nil
 	}
-	if phase && !phaseRouteStillCurrent(chosen, recheck, request, selection, resource) {
+	if (phase || vehicle) && !scopedRouteStillCurrent(chosen, recheck, request, selection, resource) {
 		return failed(ReasonGuardChanged).result(), nil
+	}
+	if vehicle {
+		current.EvaluatedAt = timePoint(r.now())
+		later := recheck.Snapshots[0]
+		if vehicleTopology(snap, request.Operation, resource) != vehicleTopology(later, request.Operation, resource) ||
+			!vehicleGrantCurrent(later, admittedRoute, selection, resource) ||
+			!vehicleSettingCurrent(later, chosen, vehicleEffect, current) {
+			return failed(ReasonGuardChanged).result(), nil
+		}
 	}
 	exec, found, exact := r.registry.Lookup(chosen)
 	if !found {
@@ -236,7 +261,13 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		completion.ReadbackSnapshot = nil
 	}
 	relation, qualified := r.correlate(intent, admittedRoute, admittedRevision, completion)
-	if phase && completion.Readback != nil && !completion.Readback.NoCandidate() && !qualified {
+	if vehicle && (completion.ReadbackSnapshot == nil ||
+		vehicleTopology(*completion.ReadbackSnapshot, request.Operation, resource) != vehicleTopology(snap, request.Operation, resource) ||
+		!vehicleGrantCurrent(*completion.ReadbackSnapshot, admittedRoute, selection, resource) ||
+		vehicleCurvePopulated(*completion.ReadbackSnapshot, admittedRoute, vehicleEffect)) {
+		qualified = false
+	}
+	if !qualified && (vehicle || phase && completion.Readback != nil && !completion.Readback.NoCandidate()) {
 		relation = operation.ReadbackInconclusive
 	}
 	result = project(completion, relation, qualified)
@@ -502,6 +533,11 @@ func resourceOf(snap semreg.Snapshot, request driver.OperationRequest, selection
 			}
 			if isEVSEPhaseCurrentOperation(selection.Operation.Ref) &&
 				(service.Definition != selection.Operation.Service || !admittedEVSEPhase(snap, selection.Operation.Ref, *service.Resource)) {
+				return "", failed(ReasonRouteMismatch)
+			}
+			if selection.Operation.EffectFact != (semreg.DefinitionRef{}) &&
+				(snap.AssetID != request.AssetID || service.Definition != selection.Operation.Service ||
+					vehicleTopology(snap, request.Operation, *service.Resource) == (vehiclePath{})) {
 				return "", failed(ReasonRouteMismatch)
 			}
 			return *service.Resource, nil

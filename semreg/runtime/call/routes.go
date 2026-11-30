@@ -6,6 +6,7 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
 )
 
 type routeKind int
@@ -24,6 +25,15 @@ func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Sel
 	if phase {
 		setting = sel.Operation.Parameters[0]
 	}
+	var vehicleKey semreg.FactKey
+	vehicle := sel.Operation.EffectFact != (semreg.DefinitionRef{})
+	if vehicle {
+		var err error
+		vehicleKey, _, err = evse.CoordinationEffects(req.Operation, resource, req.Arguments)
+		if err != nil {
+			return nil
+		}
+	}
 	var matched []driver.SettingRoute
 	for _, route := range cut.SettingRoutes {
 		if route.Operation != req.Operation || route.Route.CapabilityInstance != req.CapabilityInstanceID || route.Route.BindingID != req.BindingID {
@@ -37,12 +47,15 @@ func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Sel
 			route.Validate() != nil) {
 			continue
 		}
+		if vehicle && (route.For.Subject.ID != resource || !reflect.DeepEqual(route.For.Key, vehicleKey) || route.Validate() != nil) {
+			continue
+		}
 		matched = append(matched, route)
 	}
 	return matched
 }
 
-func phaseRouteStillCurrent(chosen driver.SettingRoute, cut driver.SemanticCut, req driver.OperationRequest, sel Selection, resource semreg.ResourceID) bool {
+func scopedRouteStillCurrent(chosen driver.SettingRoute, cut driver.SemanticCut, req driver.OperationRequest, sel Selection, resource semreg.ResourceID) bool {
 	snap := cut.Snapshots[0]
 	currentResource, refusal := resourceOf(snap, req, sel)
 	if refusal != nil || currentResource != resource {

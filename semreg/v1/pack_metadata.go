@@ -36,6 +36,8 @@ type OperationMetadata struct {
 	Service    DefinitionRef
 	Argument   DefinitionRef
 	Effect     DefinitionRef
+	// EffectFact declares a distinct checked fact for the primary effect rule.
+	EffectFact DefinitionRef `json:"-"`
 	Parameters []DefinitionRef
 	Release    *ReleaseMetadata `json:",omitempty"`
 }
@@ -332,6 +334,14 @@ func registerOperations(r *PackMetadataRegistry, pack PackRef, operations []Oper
 		}
 		if index[operation.Ref] != DefinitionOperation || index[operation.Argument] != DefinitionField || index[operation.Effect] != DefinitionEffectRule {
 			return errID(DefinitionOwnerMissing, "metadata operation definition")
+		}
+		if operation.EffectFact != (DefinitionRef{}) {
+			if err := metadataRefOwns(pack, operation.EffectFact); err != nil {
+				return err
+			}
+			if index[operation.EffectFact] != DefinitionField {
+				return errID(DefinitionOwnerMissing, "metadata operation effect fact")
+			}
 		}
 		if operation.Release != nil {
 			if err := operation.Release.Argument.Validate(); err != nil {
