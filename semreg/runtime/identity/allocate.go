@@ -50,13 +50,10 @@ func (a *Allocator) Allocate(key driver.NodeKey) (semreg.ResourceID, error) {
 }
 
 func (a *Allocator) allocateLegacy(key driver.NodeKey, class semreg.AnchorClass) (semreg.ResourceID, error) {
-	anchorKey := AnchorKey{Kind: key.Kind}
+	anchorKey := legacyAnchorKey(key)
 	basis := semreg.AnchorOperatorSlot
-	if key.Anchor.Key != "" {
-		anchorKey.Key = key.Anchor.Key
+	if anchorKey.Key != "" {
 		basis = semreg.AnchorNativeIdentity
-	} else {
-		anchorKey.Parent, anchorKey.Slot = key.Anchor.Parent, key.Anchor.Slot
 	}
 	storeMu.Lock()
 	defer storeMu.Unlock()
@@ -83,6 +80,13 @@ func (a *Allocator) allocateLegacy(key driver.NodeKey, class semreg.AnchorClass)
 	a.held[anchorKey] = heldAnchor{resource: id, class: class, basis: basis}
 	a.kinds[id] = key.Kind
 	return id, nil
+}
+
+func legacyAnchorKey(key driver.NodeKey) AnchorKey {
+	if key.Anchor.Key != "" {
+		return AnchorKey{Kind: key.Kind, Key: key.Anchor.Key}
+	}
+	return AnchorKey{Kind: key.Kind, Parent: key.Anchor.Parent, Slot: key.Anchor.Slot}
 }
 
 // anchorShape refuses a key that carries less than its class needs, so that no

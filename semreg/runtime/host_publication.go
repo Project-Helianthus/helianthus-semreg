@@ -111,6 +111,10 @@ func (p *hostPublication) OpenSession(_ context.Context, corr life.LifecycleCorr
 	p.mu.Unlock()
 	return &hostSession{
 		native: native, spec: spec, scoped: attempt.scoped, calendar: p.rt.calendar,
+		identity: hostResourceIdentity{rt: p.rt, scope: driver.ResourceScope{
+			Installation: p.rt.plan.Installation, Bridge: p.rt.plan.Bridge,
+			Driver: planned.Ref.Driver, Instance: planned.Ref.Instance,
+		}},
 		input:     &hostInput{scoped: p.rt.tree.SemanticInput(driver.Filter{}), session: session},
 		publisher: &hostPublisher{session: session, rt: p.rt},
 		prepare:   session.Prepare,
@@ -348,19 +352,21 @@ type hostSession struct {
 	scoped    *call.Scoped
 	calendar  driver.Calendar
 	publisher driver.Publisher
+	identity  driver.ResourceIdentity
 	spec      SessionSpec
 	prepare   func(func(*v1.PublicationBatch)) (v1.PublicationBatch, error)
 }
 
-var _ driver.Session = (*hostSession)(nil)
+var _ driver.ResourceIdentitySession = (*hostSession)(nil)
 
 func (s *hostSession) Native() driver.NativeRegistry       { return s.native }
 func (s *hostSession) SemanticInput() driver.SemanticInput { return s.input }
 func (s *hostSession) ScopedOperations() driver.ScopedOperations {
 	return hostScopedOps{inner: s.scoped}
 }
-func (s *hostSession) Calendar() driver.Calendar   { return s.calendar }
-func (s *hostSession) Publisher() driver.Publisher { return s.publisher }
+func (s *hostSession) Calendar() driver.Calendar                 { return s.calendar }
+func (s *hostSession) Publisher() driver.Publisher               { return s.publisher }
+func (s *hostSession) ResourceIdentity() driver.ResourceIdentity { return s.identity }
 
 func (s *hostSession) Prepare(mutate func(*v1.PublicationBatch)) (v1.PublicationBatch, error) {
 	return s.prepare(mutate)

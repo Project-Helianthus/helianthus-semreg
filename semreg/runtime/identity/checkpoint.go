@@ -101,6 +101,10 @@ func (l *Ledger) Export() ([]byte, error) {
 	// export never pairs the anchors of one state with the nodes of another.
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.exportLocked()
+}
+
+func (l *Ledger) exportLocked() ([]byte, error) {
 	table, err := l.allocator.store.Table()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrStore, err)

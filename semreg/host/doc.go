@@ -49,4 +49,15 @@
 // Main takes the positional inputs `<program> [installation.json
 // [selection.json|-]]`. A host that parses its own flags calls DispatchEarly
 // first and then Open.
+//
+// The session passed to a managed driver's Start implements
+// driver.ResourceIdentitySession. Use its scope to fill the
+// installation, driver and instance of each NodeKey and the bridge of each
+// NodeRef. The identity port satisfies an allocator that accepts a
+// NodeKey and returns a resource ID. An exact key for a planned transport link
+// resolves to the installation's existing link. New keys are recorded in the
+// installation identity checkpoint and survive reopening the same state
+// directory. Configured parent anchors must name a resource already allocated
+// in the same scope. The driver publishes resources separately through the
+// session publisher and propagates allocation errors to its caller.
 package host
