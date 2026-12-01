@@ -71,3 +71,12 @@ type Session interface {
 	// generation cannot remove its successor.
 	RegisterExecutor(SettingRoute, Executor) (unregister func(), err error)
 }
+
+// ResourceIdentitySession is the optional resource identity port on a Session.
+// The ordinary SemReg host supplies it to Instance.Start. A driver that needs
+// durable resource identities must report an unavailable port as a start
+// failure. The port stops accepting allocations when its session is fenced.
+type ResourceIdentitySession interface {
+	Session
+	ResourceIdentity() ResourceIdentity
+}

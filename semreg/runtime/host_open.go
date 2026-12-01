@@ -75,6 +75,7 @@ type Runtime struct {
 	exclusive bool
 	checkMu   sync.Mutex
 	checkErr  error
+	closing   bool // protected by checkMu
 	captureMu chan struct{}
 }
 
@@ -308,6 +309,10 @@ func (rt *Runtime) writeCheckpointLocked() error {
 	if err != nil {
 		return err
 	}
+	return rt.writeCheckpoint(data)
+}
+
+func (rt *Runtime) writeCheckpoint(data []byte) error {
 	tmp := rt.statePath + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
@@ -342,6 +347,9 @@ func (rt *Runtime) WaitInitial(ctx context.Context) error {
 // Close stops the instances, closes the lifecycle store and keeps the identity
 // checkpoint.
 func (rt *Runtime) Close(ctx context.Context) error {
+	rt.checkMu.Lock()
+	rt.closing = true
+	rt.checkMu.Unlock()
 	before := rt.saveCheckpoint()
 	err := rt.sup.Close(ctx)
 	rt.tree.Registry.Close()

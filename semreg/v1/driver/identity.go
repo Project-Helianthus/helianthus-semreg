@@ -92,6 +92,24 @@ func (r NodeRef) Validate() error {
 	return first(within("bridge", r.Bridge.Validate()), within("id", r.ID.Validate()))
 }
 
+// ResourceScope names the installation and configured instance of a managed
+// driver and the bridge that homes its resources.
+type ResourceScope struct {
+	Installation string
+	Driver       DriverKind
+	Instance     InstanceKey
+	Bridge       BridgeID
+}
+
+// ResourceIdentity allocates identities for the resources of a managed driver.
+// Allocate requires the installation, driver and instance of Scope and a
+// durable kind and anchor. A successful allocation survives host restart.
+// Allocation alone does not publish a resource. On failure it returns no ID.
+type ResourceIdentity interface {
+	Scope() ResourceScope
+	Allocate(NodeKey) (v1.ResourceID, error)
+}
+
 // LinkKey identifies a directed link by its ordered tuple of type, From and To.
 type LinkKey struct {
 	Type v1.DefinitionRef `json:"type"`

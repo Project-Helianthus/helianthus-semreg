@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
@@ -104,6 +105,30 @@ type trackedSession struct {
 
 func (s trackedSession) Publisher() driver.Publisher {
 	return trackedPublisher{inner: s.Session.Publisher(), track: s.track}
+}
+
+type trackedIdentitySession struct {
+	trackedSession
+	identity driver.ResourceIdentity
+}
+
+func (s trackedIdentitySession) ResourceIdentity() driver.ResourceIdentity {
+	return trackedResourceIdentity{ResourceIdentity: s.identity, track: s.track}
+}
+
+type trackedResourceIdentity struct {
+	driver.ResourceIdentity
+	track *tracker
+}
+
+func (p trackedResourceIdentity) Allocate(key driver.NodeKey) (v1.ResourceID, error) {
+	p.track.mu.Lock()
+	fenced := p.track.fenced
+	p.track.mu.Unlock()
+	if fenced {
+		return "", errFencedGeneration
+	}
+	return p.ResourceIdentity.Allocate(key)
 }
 
 type trackedPublisher struct {
@@ -250,7 +275,12 @@ func (r *instanceRuntime) Start(ctx context.Context) (uint64, error) {
 	r.mu.Lock()
 	r.inst, r.track = inst, track
 	r.mu.Unlock()
-	if err := inst.Start(ctx, trackedSession{Session: session, track: track}); err != nil {
+	tracked := trackedSession{Session: session, track: track}
+	var startSession driver.Session = tracked
+	if scoped, ok := session.(driver.ResourceIdentitySession); ok {
+		startSession = trackedIdentitySession{trackedSession: tracked, identity: scoped.ResourceIdentity()}
+	}
+	if err := inst.Start(ctx, startSession); err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), defaultLateRetireTimeout)
 		defer cancel()
 		_ = r.Stop(cleanupCtx)
