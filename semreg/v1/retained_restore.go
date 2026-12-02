@@ -8,6 +8,15 @@ type AcceptedPublication struct {
 	PublicationMonotonic MonotonicPoint
 }
 
+// ReplayAccepted reconstructs one entry of a trusted accepted publication
+// journal. It validates ownership, sequence, digest, structure and pack rules
+// while preserving historically accepted debt under the current reservation.
+// The persistence owner must establish acceptance and journal continuity
+// before invoking it. Normal live publication uses Apply.
+func (k *PublicationKernel) ReplayAccepted(entry AcceptedPublication) (Snapshot, []byte, error) {
+	return k.applyEntry(entry.Batch, entry.PublicationMonotonic, false)
+}
+
 // RestoreAccepted atomically replaces an empty kernel from its complete accepted
 // batch log. It performs ordinary structural, ownership, digest, lifecycle,
 // sequence and pack validation at every intermediate state, but does not apply
@@ -27,7 +36,7 @@ func (k *PublicationKernel) RestoreAccepted(log []AcceptedPublication) error {
 	if len(log) == 0 {
 		return errID(MissingMember, "accepted publication log")
 	}
-	working := &PublicationKernel{asset: k.asset, registry: k.registry, replays: make(map[cursorKey]publicationResult)}
+	working := newPublicationKernel(k.asset, k.registry, k.retainedLimit)
 	for _, entry := range log {
 		if _, _, err := working.applyLocked(entry.Batch, entry.PublicationMonotonic, false); err != nil {
 			return err

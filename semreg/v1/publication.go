@@ -17,7 +17,8 @@ const (
 	maxSnapshotBindings     = 128
 	maxSnapshotIdentity     = 128
 	maxSnapshotEnvelopes    = 4096
-	maxSnapshotRetained     = 40
+	maxSnapshotRetained     = maxSnapshotEnvelopes
+	defaultRetainedCapacity = 40
 	maxSnapshotServices     = 1024
 	maxSnapshotCapabilities = 2048
 	maxSnapshotFences       = 128
@@ -238,12 +239,13 @@ type sourceKey struct {
 // asset. Apply serializes all mutations under one lock and commits only after
 // complete post-state validation and canonical serialization succeed.
 type PublicationKernel struct {
-	mu        sync.RWMutex
-	asset     AssetID
-	registry  *Registry
-	current   *Snapshot
-	canonical []byte
-	replays   map[cursorKey]publicationResult
+	mu            sync.RWMutex
+	asset         AssetID
+	registry      *Registry
+	retainedLimit int
+	current       *Snapshot
+	canonical     []byte
+	replays       map[cursorKey]publicationResult
 }
 
 type publicationResult struct {
@@ -251,19 +253,56 @@ type publicationResult struct {
 	canonical []byte
 }
 
+// PublicationOptions defines the catalog and reservation policy for an asset.
+type PublicationOptions struct {
+	// Catalog enables graph validation when supplied.
+	Catalog GraphCatalog
+	// RetainedObservationCapacity reserves space for retained and fence-eligible
+	// current observations together. Zero uses the default of 40.
+	RetainedObservationCapacity int
+}
+
+// Validate checks the caller's reservation against the v1 structural bound.
+func (o PublicationOptions) Validate() error {
+	if o.RetainedObservationCapacity < 0 || o.RetainedObservationCapacity > maxSnapshotRetained {
+		return errID(BoundsExceeded, "retained observation capacity")
+	}
+	return nil
+}
+
 func NewPublicationKernel(asset AssetID, validators ...PackValidator) (*PublicationKernel, error) {
+	return NewPublicationKernelWithOptions(asset, PublicationOptions{}, validators...)
+}
+
+// NewPublicationKernelWithOptions opens a kernel with the caller's immutable
+// reservation policy. The limit applies to new publications; approved history
+// can be restored at any capacity within the snapshot structural bound.
+func NewPublicationKernelWithOptions(asset AssetID, options PublicationOptions, validators ...PackValidator) (*PublicationKernel, error) {
 	if err := asset.Validate(); err != nil {
 		return nil, err
 	}
-	registry, err := NewRegistry(validators...)
+	if err := options.Validate(); err != nil {
+		return nil, err
+	}
+	var registry *Registry
+	var err error
+	if options.Catalog != nil {
+		registry, err = NewGraphRegistry(options.Catalog, validators...)
+	} else {
+		registry, err = NewRegistry(validators...)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return newPublicationKernel(asset, registry), nil
+	limit := options.RetainedObservationCapacity
+	if limit == 0 {
+		limit = defaultRetainedCapacity
+	}
+	return newPublicationKernel(asset, registry, limit), nil
 }
 
-func newPublicationKernel(asset AssetID, registry *Registry) *PublicationKernel {
-	return &PublicationKernel{asset: asset, registry: registry, replays: make(map[cursorKey]publicationResult)}
+func newPublicationKernel(asset AssetID, registry *Registry, retainedLimit int) *PublicationKernel {
+	return &PublicationKernel{asset: asset, registry: registry, retainedLimit: retainedLimit, replays: make(map[cursorKey]publicationResult)}
 }
 
 // Current returns a deep copy and a copy of its canonical bytes.
@@ -312,9 +351,10 @@ func (k *PublicationKernel) Fork() (*PublicationKernel, error) {
 	defer k.mu.RUnlock()
 
 	fork := &PublicationKernel{
-		asset:    k.asset,
-		registry: k.registry,
-		replays:  make(map[cursorKey]publicationResult, len(k.replays)),
+		asset:         k.asset,
+		registry:      k.registry,
+		retainedLimit: k.retainedLimit,
+		replays:       make(map[cursorKey]publicationResult, len(k.replays)),
 	}
 	if k.current != nil {
 		current := cloneSnapshot(*k.current)
@@ -355,12 +395,16 @@ func (k *PublicationKernel) replayResult(key cursorKey) (Snapshot, []byte, error
 // Apply validates and applies one complete patch. publicationMonotonic is an
 // explicit caller-supplied point; the kernel never reads an implicit clock.
 func (k *PublicationKernel) Apply(batch PublicationBatch, publicationMonotonic MonotonicPoint) (Snapshot, []byte, error) {
+	return k.applyEntry(batch, publicationMonotonic, true)
+}
+
+func (k *PublicationKernel) applyEntry(batch PublicationBatch, publicationMonotonic MonotonicPoint, admission bool) (Snapshot, []byte, error) {
 	if k == nil {
 		return Snapshot{}, nil, errID(InvalidValue, "publication kernel")
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.applyLocked(batch, publicationMonotonic, true)
+	return k.applyLocked(batch, publicationMonotonic, admission)
 }
 
 func (k *PublicationKernel) applyLocked(batch PublicationBatch, publicationMonotonic MonotonicPoint, admission bool) (Snapshot, []byte, error) {
@@ -450,7 +494,7 @@ func (k *PublicationKernel) applyLocked(batch PublicationBatch, publicationMonot
 	changed, err := k.applyTo(&working, batch, publicationMonotonic)
 	check(err)
 	if admission {
-		check(retainedAdmissionError(working))
+		check(retainedAdmissionError(working, k.retainedLimit))
 	}
 	working.Contract = ContractKernelV1
 	working.AssetID = k.asset

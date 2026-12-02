@@ -266,7 +266,7 @@ func (r *Recovery) replay(ctx context.Context, record journalRecord) error {
 		batch: record.Batch, sources: record.Sources, routes: record.Routes, serials: record.Serials,
 		samples: record.Samples, links: record.Links, drop: record.Drop, ops: record.Ops,
 	}
-	return r.svc.apply(ctx, session, staged, true)
+	return r.svc.apply(ctx, session, staged, trustedJournal)
 }
 
 // appliedAhead reports that this batch's cursor already passed its sequence.
@@ -499,7 +499,7 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 	}
 	r.svc.receipt.force(receipt)
 	r.svc.receipt.pinPublication(mono)
-	err = r.svc.apply(ctx, session, staged, true)
+	err = r.svc.apply(ctx, session, staged, livePublication)
 	r.svc.receipt.clear()
 	if err != nil {
 		return err

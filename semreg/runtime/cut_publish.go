@@ -102,13 +102,11 @@ func (s *Service) kernel(spec SessionSpec) (*v1.PublicationKernel, error) {
 	if kernel, ok := s.kernels[spec.Asset]; ok {
 		return kernel, nil
 	}
-	var kernel *v1.PublicationKernel
-	var err error
+	options := s.publication
 	if spec.Graph {
-		kernel, err = v1.NewGraphPublicationKernel(spec.Asset, s.catalog, spec.Validators...)
-	} else {
-		kernel, err = v1.NewPublicationKernel(spec.Asset, spec.Validators...)
+		options.Catalog = s.catalog
 	}
+	kernel, err := v1.NewPublicationKernelWithOptions(spec.Asset, options, spec.Validators...)
 	if err != nil {
 		return nil, err
 	}
@@ -451,7 +449,7 @@ func (t *transaction) Commit(ctx context.Context) error {
 	if session.svc.recovery != nil {
 		return session.svc.recovery.commit(ctx, session, staged)
 	}
-	return session.svc.apply(ctx, session, staged, true)
+	return session.svc.apply(ctx, session, staged, livePublication)
 }
 
 type stagedCommit struct {
@@ -634,7 +632,14 @@ func factCandidate(snap v1.Snapshot, id v1.CandidateID, revision v1.Uint64) *v1.
 	return nil
 }
 
-func (s *Service) apply(ctx context.Context, session *Session, staged stagedCommit, live bool) error {
+type publicationPath bool
+
+const (
+	livePublication publicationPath = false
+	trustedJournal  publicationPath = true
+)
+
+func (s *Service) apply(ctx context.Context, session *Session, staged stagedCommit, path publicationPath) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -651,19 +656,25 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	if kernel == nil {
 		return errors.New("runtime: the asset has no publication kernel")
 	}
+	apply := func(target *v1.PublicationKernel) (v1.Snapshot, []byte, error) {
+		if path == trustedJournal {
+			return target.ReplayAccepted(v1.AcceptedPublication{Batch: staged.batch, PublicationMonotonic: mono})
+		}
+		return target.Apply(staged.batch, mono)
+	}
 	before, _, _ := kernel.Current()
 	// An equal sequence is this source's accepted batch. Apply returns the
 	// historical snapshot and leaves the kernel's current member unchanged,
 	// so admission and the runtime cursor must not follow that snapshot.
 	if acceptedSequence(before, staged.batch) {
-		_, _, err := kernel.Apply(staged.batch, mono)
+		_, _, err := apply(kernel)
 		return err
 	}
 	fork, err := kernel.Fork()
 	if err != nil {
 		return err
 	}
-	probed, _, err := fork.Apply(staged.batch, mono)
+	probed, _, err := apply(fork)
 	if err != nil {
 		return err
 	}
@@ -673,7 +684,7 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 			return err
 		}
 	}
-	after, _, err := kernel.Apply(staged.batch, mono)
+	after, _, err := apply(kernel)
 	if err != nil {
 		return err
 	}
@@ -687,9 +698,7 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	if err := s.admitLocked(session, staged, before, current); err != nil {
 		return err
 	}
-	if live {
-		s.advance(staged.batch.AssetID, s.currentLocked(), s.routesForLocked(staged.batch.AssetID))
-	}
+	s.advance(staged.batch.AssetID, s.currentLocked(), s.routesForLocked(staged.batch.AssetID))
 	delete(s.known, staged.batch.AssetID)
 	s.ownerOf[staged.batch.AssetID] = session.id
 	return nil

@@ -26,6 +26,9 @@ type HostOptions struct {
 	// Statements are the trusted identity declarations of the embedding
 	// application.
 	Statements []OperatorIdentityStatement
+	// RetainedObservationCapacity is the per-asset publication reservation.
+	// Zero uses the kernel default of 40.
+	RetainedObservationCapacity int
 }
 
 // HostCut is one captured cut of the installation tree with the scoped cut
@@ -135,7 +138,7 @@ func OpenHost(ctx context.Context, inst life.Installation, options HostOptions, 
 		return nil, fmt.Errorf("runtime: clock: %w", err)
 	}
 	svc, err := NewCutService(Options{
-		Incarnation: incarnation, Clock: inst.Clock,
+		Incarnation: incarnation, Clock: inst.Clock, RetainedObservationCapacity: options.RetainedObservationCapacity,
 		EvaluateMonotonic: v1.MonotonicPoint{ClockEpochID: v1.ClockEpochID("clock.epoch." + incarnation), Nanoseconds: v1.Uint64(strconv.FormatUint(sample, 10))},
 	})
 	if err != nil {
