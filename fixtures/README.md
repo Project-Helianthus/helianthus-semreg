@@ -85,10 +85,10 @@ or live authority.
 [`v1/thermal-hvac-pack-vectors.json`](v1/thermal-hvac-pack-vectors.json) is a
 byte-for-byte copy of `api/v1/packs/thermal-hvac-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the
-accepted thermal placement. Its SHA-256 is
-`b47df6845422eb565a5f253efb629d5c1bb7daf0896301d85806da7e3b1d573a`;
+accepted thermal placement and [room supported modes](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/343). Its SHA-256 is
+`715789d6bd6dd44ce608a1b7e09cbe2c5e6b6a6dbbabbed5d94cd1f36a00d62a`;
 `TestThermalMachineFixtureVectors` compares the digest of the copy with the
-digest of the approved preimage it holds. The fixture declares 269 fields, twenty-one
+digest of the approved preimage it holds. The fixture declares 271 fields, twenty-one
 resource dimensions, twenty-one services, eighty-seven capabilities and fifteen relation
 definitions. The ten overrun statuses `thermal.overrun.<type>` are symbols on
 `thermal.dimension.system` with the statuses `active`, `finished`, `inactive`
@@ -100,7 +100,7 @@ in `unit.kelvin` on `thermal.dimension.zone` with the setpoint bounds, and
 position is a 0 to 1 `unit.ratio` on `thermal.dimension.terminal_unit`. No
 capability reads the pump service, and the set-temperature and set-mode
 operations keep their single arguments.
-The thermal pack tests execute all seventeen static catalog vectors and compare
+The thermal pack tests execute all nineteen static catalog vectors and compare
 every field, dimension, service, relation and capability with the validator
 tables. The fixture does not create a native mapping, topology instance,
 relation instance, Portal implementation, route, consumer API, or live
@@ -387,13 +387,14 @@ updated operation and effect entries accepted in [QR08](https://github.com/Proje
 [QR09](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/297),
 and the vehicle peer diagnosis entries accepted in
 [QR10](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/302).
+The two supported room mode facts follow the approved thermal pack.
 The six QR10 admission records cite the companion issue in place of a
 mutable evidence URL. This preserves strict catalog admission.
 The constant `graph.PinnedDigest` holds the fixture digest and
 `graph.Load` requires those exact bytes. Every in-place edit of the source catalog moves the copy, this
 digest, the constant, the root package's pinned catalog digest and the catalog
 bytes embedded in `semreg/v1/graph` together. The catalog lists six planes,
-seven core relation types, 2021 entries and ten lenses, and marks
+seven core relation types, 2036 entries and ten lenses, and marks
 `resource.site` as the installation root. It lists the identification schemes
 `scheme.ieee.eui48` and `scheme.ieee.eui64`, both with issuer `none`. It has
 no entry of disposition `unknown`; a test that needs an unknown entry sets one

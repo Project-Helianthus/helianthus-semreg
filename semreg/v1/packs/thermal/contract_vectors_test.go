@@ -14,10 +14,10 @@ import (
 
 // thermalFixtureSHA256 is the SHA-256 of fixtures/v1/thermal-hvac-pack-vectors.json.
 var thermalFixtureSHA256 = [sha256.Size]byte{
-	0xb4, 0x7d, 0xf6, 0x84, 0x54, 0x22, 0xeb, 0x56,
-	0x5a, 0x5f, 0x25, 0x3e, 0xfb, 0x62, 0x9d, 0x5c,
-	0x1b, 0xb7, 0xda, 0xf0, 0x89, 0x63, 0x01, 0xd8,
-	0x58, 0x06, 0xda, 0x7e, 0x3b, 0x1d, 0x57, 0x3a,
+	0x71, 0x57, 0x89, 0xd6, 0xbd, 0x6d, 0xd4, 0x4c,
+	0xe6, 0x08, 0xa1, 0xb7, 0xe0, 0x9c, 0xbe, 0x2c,
+	0x5e, 0x6b, 0x6a, 0x6d, 0xbb, 0xab, 0xbe, 0xd5,
+	0xd9, 0x4c, 0xd1, 0xf3, 0x6a, 0x00, 0xd6, 0x2a,
 }
 
 type machineVector struct {
@@ -57,7 +57,7 @@ func TestThermalMachineFixtureVectors(t *testing.T) {
 	if err := json.Unmarshal(bytes, &header); err != nil {
 		t.Fatal(err)
 	}
-	if header.Contract != "helianthus.semantic.pack.thermal.acceptance/v1" || header.PackContract != "helianthus.pack.thermal/v1" || len(header.Vectors) != 17 {
+	if header.Contract != "helianthus.semantic.pack.thermal.acceptance/v1" || header.PackContract != "helianthus.pack.thermal/v1" || len(header.Vectors) != 19 {
 		t.Fatalf("fixture header: %+v", header)
 	}
 	for _, vector := range header.Vectors {
@@ -132,7 +132,7 @@ func validateBaseline(t *testing.T, document map[string]any) {
 	for _, count := range []struct {
 		value any
 		want  int
-	}{{definitions["fields"], 269}, {definitions["fact_dimensions"], 21}, {definitions["services"], 21}, {definitions["relations"], 15}, {definitions["capabilities"], 87}, {definitions["operations"], 74}, {definitions["effect_rules"], 74}, {definitions["portal_contributions"], 23}, {definitions["events"], 15}} {
+	}{{definitions["fields"], 271}, {definitions["fact_dimensions"], 21}, {definitions["services"], 21}, {definitions["relations"], 15}, {definitions["capabilities"], 87}, {definitions["operations"], 74}, {definitions["effect_rules"], 74}, {definitions["portal_contributions"], 23}, {definitions["events"], 15}} {
 		if len(array(t, count.value)) != count.want {
 			t.Fatalf("catalog count %d", count.want)
 		}
@@ -336,7 +336,7 @@ func vectorFailure(t *testing.T, id string, document map[string]any) string {
 			return "Portal dangling reference"
 		}
 	case "TH-NEG-008":
-		if len(fields) == 270 {
+		if len(fields) == 272 {
 			return "duplicate definition ID"
 		}
 	case "TH-NEG-009":
@@ -350,6 +350,17 @@ func vectorFailure(t *testing.T, id string, document map[string]any) string {
 	case "TH-NEG-011":
 		if array(t, object(t, array(t, definitions["operations"])[0])["terminal_outcomes"])[1] != "failed_no_contact" {
 			return "operation stages/outcomes are incomplete"
+		}
+	case "TH-NEG-017", "TH-NEG-018":
+		for _, raw := range fields {
+			field := object(t, raw)
+			id := field["id"]
+			if id == "thermal.room.mode_zone_supported" && field["kind"] != string(semreg.ValueSymbols) {
+				return "supported room modes require a symbol list"
+			}
+			if id == "thermal.room.mode_zone_cooling_supported" && field["dimension"] != "thermal.dimension.room" {
+				return "field subject differs from the placement"
+			}
 		}
 	case "TH-NEG-012", "TH-NEG-013", "TH-NEG-014", "TH-NEG-015", "TH-NEG-016":
 		if failure := baselineFailure(t, definitions); failure != "" {

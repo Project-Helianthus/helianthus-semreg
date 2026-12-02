@@ -10,7 +10,7 @@ import (
 // the copy of the accepted element catalog. A graph-enforced registry
 // accepts no catalog with another digest. It moves together with every
 // in-place edit of the catalog copy.
-const pinnedCatalogDigest Digest = "sha256:57ca8e4727baa890b2afd8855c7521be42ac8a93c5acbceac0f4a5bd70776642"
+const pinnedCatalogDigest Digest = "sha256:3f69a05c9d3d675eb90d9792d50a051869ce055cfe8d5528633d2acc27c68cd8"
 
 // GraphDisposition is the catalog disposition of an element.
 type GraphDisposition string
