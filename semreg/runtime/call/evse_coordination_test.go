@@ -40,6 +40,10 @@ type vehicleVector struct {
 			Qualified, Writable bool
 			Target              struct{ Role string }
 			Selector, Slot      semreg.Value
+			CurveRecords        semreg.Value            `json:"curve_records"`
+			CurveSlotCount      semreg.Value            `json:"slot_count_max"`
+			TariffRecords       semreg.Value            `json:"tariff_records"`
+			TariffConstraints   map[string]semreg.Value `json:"tariff_constraints"`
 			Description         struct {
 				Tier, Boundary, Incentive semreg.Value
 				BoundaryKind              string `json:"boundary_kind"`
@@ -71,7 +75,7 @@ func loadVehicleFixture(t *testing.T) vehicleFixture {
 	if err := json.Unmarshal(raw, &fixture); err != nil {
 		t.Fatal(err)
 	}
-	if len(fixture.Vectors) != 40 || len(fixture.Reads) != 6 {
+	if len(fixture.Vectors) != 52 || len(fixture.Reads) != 6 {
 		t.Fatalf("unexpected vehicle coverage: %d operations and %d reads", len(fixture.Vectors), len(fixture.Reads))
 	}
 	return fixture
@@ -100,14 +104,14 @@ func vehicleSpec(t *testing.T, v vehicleVector, fixture vehicleFixture) publishS
 		t.Fatal("missing operation", ref)
 	}
 	root := "tariff"
-	if in.Route.Slot.Kind != "" {
+	if in.Route.Slot.Kind != "" || in.Route.CurveRecords.Kind != "" {
 		root = "series"
 	}
 	vehicle := in.Target.Resource.ResourceID
 	setting := vehicleFact(vehicle, meta.Argument.ID, selector(root, in.Route.Selector))
 	spec := publishSpec{name: v.ID, validator: evse.New(), operation: v.Operation, resource: vehicle,
 		asset: in.Target.Resource.AssetID, value: booleanValue(true), constraints: []semreg.TypedField{}, settingKey: &setting}
-	if root == "series" {
+	if in.Route.Slot.Kind != "" {
 		slot := vehicleFact(vehicle, coord+"curve.maximum_power", selector(root, in.Route.Selector), selector("series_slot", in.Route.Slot))
 		spec.initialFacts = append(spec.initialFacts, initialFact{slot, vehicleQuantity("3", 3, "unit.watt")})
 	}
@@ -174,7 +178,27 @@ func vehicleSpec(t *testing.T, v vehicleVector, fixture vehicleFixture) publishS
 			}
 		}
 	}
+	vehicleInitialAggregate(&spec, v)
 	return spec
+}
+
+func vehicleInitialAggregate(spec *publishSpec, vector vehicleVector) {
+	route := vector.Input.Route
+	if route.CurveRecords.Kind != "" {
+		key := vehicleFact(spec.resource, vehicleCurveRecords, selector("series", route.Selector))
+		spec.initialFacts = append(spec.initialFacts, initialFact{key, route.CurveRecords})
+		if route.CurveSlotCount.Kind != "" {
+			spec.constraints = append(spec.constraints, semreg.TypedField{ID: coord + "curve.slot_count_max", Value: route.CurveSlotCount})
+		}
+	}
+	if route.TariffRecords.Kind != "" {
+		key := vehicleFact(spec.resource, vehicleTariffIntervals, selector("tariff", route.Selector))
+		spec.initialFacts = append(spec.initialFacts, initialFact{key, route.TariffRecords})
+		for name, value := range route.TariffConstraints {
+			spec.constraints = append(spec.constraints, semreg.TypedField{ID: semreg.DefinitionID(coord + name), Value: value})
+		}
+		sort.Slice(spec.constraints, func(i, j int) bool { return spec.constraints[i].ID < spec.constraints[j].ID })
+	}
 }
 
 func vehicleQuantity(coefficient string, exponent int32, unit semreg.DefinitionID) semreg.Value {
@@ -218,13 +242,17 @@ func TestVehicleCoordinationVectorsThroughScopedOwner(t *testing.T) {
 			if !vector.Input.Route.Writable {
 				routes = routes[:1]
 			}
-			if read := vector.Input.Readback; read != nil && read.Candidate.Key.FactID != "" {
+			wantOutcome := map[string]operation.Outcome{"confirms": operation.OutcomeApplied, "contradicts": operation.OutcomeConflict, "unknown": operation.OutcomeAcknowledgedUnverified}[vector.Expect]
+			if read := vector.Input.Readback; wantOutcome != "" && read != nil && read.Candidate.Key.FactID != "" {
 				var withdraw []semreg.CandidateID
 				if read.Candidate.Key.FactID == route.For.Key.FactID {
 					withdraw = append(withdraw, "candidate:primary")
 					if read.Candidate.Key.FactID == coord+"curve.slots_present" && len(read.Fields) == 0 {
 						withdraw = append(withdraw, "candidate:initial:0")
 					}
+				}
+				if read.Candidate.Key.FactID == vehicleCurveRecords || read.Candidate.Key.FactID == vehicleTariffIntervals {
+					withdraw = append(withdraw, "candidate:initial:0")
 				}
 				if read.Candidate.Key.FactID == vehicleCurveSlotPresence {
 					withdraw = append(withdraw, "candidate:initial:0")
@@ -249,9 +277,8 @@ func TestVehicleCoordinationVectorsThroughScopedOwner(t *testing.T) {
 					!reflect.DeepEqual(dispatch.Request.Arguments, args) || !reflect.DeepEqual(dispatch.ExpectedEffect, vector.Input.Expected) {
 					t.Fatalf("calls=%d sends=%d result=%+v effect=%+v", calls, sends, result, dispatch.ExpectedEffect)
 				}
-				want := map[string]operation.Outcome{"confirms": operation.OutcomeApplied, "contradicts": operation.OutcomeConflict, "unknown": operation.OutcomeAcknowledgedUnverified}
-				if result.KernelOutcome != want[vector.Expect] {
-					t.Fatalf("outcome %+v, want %s", result, want[vector.Expect])
+				if result.KernelOutcome != wantOutcome {
+					t.Fatalf("outcome %+v, want %s", result, wantOutcome)
 				}
 			default:
 				assertIdle(t, rig.exec)

@@ -37,8 +37,12 @@ and `api/v1/packs/storage-bms-contract-tables.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units, for `helianthus.pack.storage@1.1.0`; their SHA-256 values are
 respectively
-`7421d02f6c50f3c6fb7fbdaa35adf25a50ea732127a1c73586ef6d9669264896` and
+`cdea0fe6653cc9e71a2cefdea7716854e25d652faf9e088f973fc1fd97822409` and
 `764fa0f757f3aea45751e02fc6b6e24ed8a6663f9f8db8de914a39fec7cb9c0e`.
+[The storage owner bounds](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/320)
+add six routing vectors. The runtime executes them with owner-advertised limits
+for both charge and discharge, and confirms that a fixed constraint keeps
+its exact-value semantics.
 State of charge and state of health are in `unit.ratio` from 0 to 1. The two
 energy counters and the three energy capacities (`storage.energy.remaining`,
 `storage.energy.usable_capacity` and `storage.energy.nominal_capacity`) are in
@@ -55,7 +59,9 @@ mapping, a route, authority, or live operation.
 
 [`v1/evse-pack-vectors.json`](v1/evse-pack-vectors.json) is a byte-for-byte
 copy of `api/v1/packs/evse-acceptance-vectors.json` from the merged
-[QR10 semantic contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/302).
+[QR10 semantic contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/302),
+including the later [grouped settings](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/330)
+and [compound curve settings](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/334).
 The pack tests verify the fixture digest.
 The session and lifetime energy are in `unit.joule` with a maximum of
 3.6 × 10^18. `evse.limit.allocated_current_phase` is in ampere on the phase
@@ -65,8 +71,8 @@ compare every field of the copy with the validator table.
 The runtime executes the phase-current vectors for the allocated and
 recommended settings, including explicit state, optional inactive magnitude
 and phase-scoped readback. Vehicle coordination vectors exercise scoped
-curve and tariff patches, keyed deletion and separately observed demand and
-plan readings.
+curve and tariff patches, keyed deletion, grouped and compound readback, and
+separately observed demand and plan readings.
 The vehicle diagnosis vectors cover CEM, Energy Guard and Energy Broker,
 including role-specific heartbeat timeouts, separate vehicle and role selectors,
 and omitted, explicitly empty and supplied error text.
