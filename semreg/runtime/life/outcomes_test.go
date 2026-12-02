@@ -172,27 +172,37 @@ func TestFailureAfterStartIsReplacedByTheNativeOwner(t *testing.T) {
 	}
 }
 
-// A stop that arrives while a start is still in flight supersedes it: the late
-// admission is retired, never published, and the instance ends stopped with its
-// instance closed.
+// A stop supersedes a start still in flight. Its late admission must retire
+// before the service can report that it stopped.
 func TestStopSupersedesAStartInFlight(t *testing.T) {
 	entered, block := make(chan struct{}), make(chan struct{})
 	r := single(t, contract.RetryPolicy{}, &startScript{entered: entered, block: block}, "bus.one")
 	defer r.close()
 	r.build("inc1", false)
-	if err := r.sup.Start(context.Background()); err != nil {
-		t.Fatal(err)
+	func() {
+		defer close(block)
+		if err := r.sup.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		<-entered
+		r.decide("bus.one", MethodStop)
+		waitFor(t, "native manager stopped while construction is still in flight", func() bool {
+			snapshot, _ := r.sup.manager.Snapshot(string(ref("bus.one").ID()))
+			return snapshot.ObservedState == ObservedStopped
+		})
+		waitFor(t, "semantic withdrawal while construction is still in flight", func() bool {
+			return len(r.pub.withdrawals()) == 1
+		})
+		status := r.status("bus.one")
+		if status.ObservedState == ObservedStopped || status.SafetyQuarantined {
+			t.Fatalf("the service settled before construction retired: %+v", status)
+		}
+	}()
+	if status := r.waitState("bus.one", ObservedStopped); status.SafetyQuarantined {
+		t.Fatalf("proven retirement left the service quarantined: %+v", status)
 	}
-	<-entered
-	r.decide("bus.one", MethodStop)
-	waitFor(t, "stopping", func() bool { return r.status("bus.one").DesiredState == DesiredStopped })
-	close(block)
-	r.waitState("bus.one", ObservedStopped)
-	waitFor(t, "the late instance retired", func() bool {
-		inst := r.instancesOf("bus.one")
-		return len(inst) == 1 && inst[0].stopCount() >= 1
-	})
-	if got := r.status("bus.one").ObservedState; got == ObservedRunning {
-		t.Fatalf("the superseded admission was published: %s", got)
+	inst := r.instancesOf("bus.one")
+	if len(inst) != 1 || inst[0].stopCount() != 1 {
+		t.Fatalf("the late instance did not retire exactly once: %d instances", len(inst))
 	}
 }
