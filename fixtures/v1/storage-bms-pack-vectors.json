@@ -1053,5 +1053,157 @@
       "setpoint_effect": "deactivate_setpoint",
       "starts_at_receipt": true
     }
+  ],
+  "setting_owner_vectors": [
+    {
+      "case": "native_range",
+      "operation": "storage.operation.set_charge_limit",
+      "constraints": [],
+      "argument": {
+        "id": "storage.limit.charge_power",
+        "unit": "unit.watt",
+        "number": {
+          "coefficient": "4",
+          "exponent10": 3
+        }
+      },
+      "route_maximum": {
+        "id": "storage.limit.charge_power",
+        "unit": "unit.watt",
+        "number": {
+          "coefficient": "6",
+          "exponent10": 3
+        }
+      },
+      "expected": "admitted_for_dispatch"
+    },
+    {
+      "case": "route_maximum",
+      "operation": "storage.operation.set_charge_limit",
+      "constraints": [],
+      "argument": {
+        "id": "storage.limit.charge_power",
+        "unit": "unit.watt",
+        "number": {
+          "coefficient": "7",
+          "exponent10": 3
+        }
+      },
+      "route_maximum": {
+        "id": "storage.limit.charge_power",
+        "unit": "unit.watt",
+        "number": {
+          "coefficient": "6",
+          "exponent10": 3
+        }
+      },
+      "expected": "rejected"
+    },
+    {
+      "case": "fixed_value",
+      "operation": "storage.operation.set_charge_limit",
+      "constraints": [
+        {
+          "id": "storage.limit.charge_power",
+          "unit": "unit.watt",
+          "number": {
+            "coefficient": "3",
+            "exponent10": 3
+          }
+        }
+      ],
+      "argument": {
+        "id": "storage.limit.charge_power",
+        "unit": "unit.watt",
+        "number": {
+          "coefficient": "4",
+          "exponent10": 3
+        }
+      },
+      "route_maximum": {
+        "id": "storage.limit.charge_power",
+        "unit": "unit.watt",
+        "number": {
+          "coefficient": "6",
+          "exponent10": 3
+        }
+      },
+      "expected": "rejected"
+    },
+    {
+      "case": "native_range",
+      "operation": "storage.operation.set_discharge_limit",
+      "constraints": [],
+      "argument": {
+        "id": "storage.limit.discharge_power",
+        "unit": "unit.watt",
+        "number": {
+          "coefficient": "4",
+          "exponent10": 3
+        }
+      },
+      "route_maximum": {
+        "id": "storage.limit.discharge_power",
+        "unit": "unit.watt",
+        "number": {
+          "coefficient": "6",
+          "exponent10": 3
+        }
+      },
+      "expected": "admitted_for_dispatch"
+    },
+    {
+      "case": "route_maximum",
+      "operation": "storage.operation.set_discharge_limit",
+      "constraints": [],
+      "argument": {
+        "id": "storage.limit.discharge_power",
+        "unit": "unit.watt",
+        "number": {
+          "coefficient": "7",
+          "exponent10": 3
+        }
+      },
+      "route_maximum": {
+        "id": "storage.limit.discharge_power",
+        "unit": "unit.watt",
+        "number": {
+          "coefficient": "6",
+          "exponent10": 3
+        }
+      },
+      "expected": "rejected"
+    },
+    {
+      "case": "fixed_value",
+      "operation": "storage.operation.set_discharge_limit",
+      "constraints": [
+        {
+          "id": "storage.limit.discharge_power",
+          "unit": "unit.watt",
+          "number": {
+            "coefficient": "3",
+            "exponent10": 3
+          }
+        }
+      ],
+      "argument": {
+        "id": "storage.limit.discharge_power",
+        "unit": "unit.watt",
+        "number": {
+          "coefficient": "4",
+          "exponent10": 3
+        }
+      },
+      "route_maximum": {
+        "id": "storage.limit.discharge_power",
+        "unit": "unit.watt",
+        "number": {
+          "coefficient": "6",
+          "exponent10": 3
+        }
+      },
+      "expected": "rejected"
+    }
   ]
 }
