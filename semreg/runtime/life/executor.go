@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -50,7 +51,7 @@ type epochState struct {
 	withdrawMu sync.Mutex
 
 	stopMu     sync.Mutex
-	closed     bool
+	closed     atomic.Bool
 	closeClass CloseClass
 }
 
@@ -107,10 +108,7 @@ func (e *instanceExecutor) bind(corr LifecycleCorrelation) (*epochState, error) 
 		return st, nil
 	}
 	if pred := e.current; pred != nil {
-		pred.stopMu.Lock()
-		closed := pred.closed
-		pred.stopMu.Unlock()
-		if !pred.fenced || !closed {
+		if !pred.fenced || !pred.closed.Load() {
 			return nil, executorFailure(ReasonInternalError, errExecutorPredecessor)
 		}
 	}
@@ -332,7 +330,8 @@ func (e *instanceExecutor) Stop(ctx context.Context, corr LifecycleCorrelation) 
 	if st == nil && e.ownsEpoch(corr.Epoch) {
 		// The correlation never bound an epoch: it opened nothing natively and
 		// published nothing. A late Start for it is refused.
-		tomb := &epochState{corr: corr, fenceCh: make(chan struct{}), closed: true, closeClass: CloseNotRequired}
+		tomb := &epochState{corr: corr, fenceCh: make(chan struct{}), closeClass: CloseNotRequired}
+		tomb.closed.Store(true)
 		e.fenceLocked(tomb)
 		e.epochs[corr.Epoch] = tomb
 		e.mu.Unlock()
@@ -353,9 +352,15 @@ func (e *instanceExecutor) Stop(ctx context.Context, corr LifecycleCorrelation) 
 	isCurrent := e.current == st
 	e.mu.Unlock()
 
-	native := e.ensureNativeStop(ctx, st, isCurrent)
-	semantic := e.withdrawEpoch(ctx, st, corr) == nil
-	return StopOutcome{NativeClosed: native, SemanticCleaned: semantic}
+	var semanticDone chan bool
+	native := e.ensureNativeStop(ctx, st, isCurrent, func() {
+		semanticDone = make(chan bool, 1)
+		go func() { semanticDone <- e.withdrawEpoch(ctx, st, corr) == nil }()
+	})
+	if semanticDone != nil {
+		return StopOutcome{NativeClosed: native, SemanticCleaned: <-semanticDone}
+	}
+	return StopOutcome{NativeClosed: native, SemanticCleaned: e.withdrawEpoch(ctx, st, corr) == nil}
 }
 
 // withdrawEpoch serializes terminal failure, explicit stop and shutdown
@@ -407,27 +412,38 @@ func (e *instanceExecutor) withdrawRemaining(ctx context.Context) error {
 
 // ensureNativeStop closes the epoch's native generation through the manager. A
 // proven close is never repeated; an unproven one is reported again.
-func (e *instanceExecutor) ensureNativeStop(ctx context.Context, st *epochState, isCurrent bool) bool {
+func (e *instanceExecutor) ensureNativeStop(ctx context.Context, st *epochState, isCurrent bool, startWithdrawal func()) bool {
 	st.stopMu.Lock()
 	defer st.stopMu.Unlock()
-	if st.closed {
+	if st.closed.Load() {
 		return true
 	}
 	if !isCurrent {
 		return false
 	}
-	report, err := e.manager.StopWithReport(ctx, string(e.id))
+	report, pending, err := e.manager.stopWithPendingAttempt(ctx, string(e.id))
 	if err != nil {
 		return false
 	}
-	st.closeClass = report.Class
-	st.closed = report.Class.Proven()
-	if !st.closed {
-		e.mu.Lock()
-		e.unproven = true
-		e.mu.Unlock()
+	class := report.Class
+	if pending == nil {
+		e.observeClose(report)
+	} else {
+		// Native STOPPED alone cannot prove closure of a construction
+		// that may still admit. Withdraw independently while it retires.
+		startWithdrawal()
+		select {
+		case <-pending.done:
+		case <-ctx.Done():
+		}
+		class = pending.closeClass(class)
+		if class != CloseInternalError {
+			e.observeClose(CloseReport{Class: class})
+		}
 	}
-	return st.closed
+	st.closeClass = class
+	st.closed.Store(class.Proven())
+	return class.Proven()
 }
 
 // observeClose records the classified close of every manager withdrawal, the
