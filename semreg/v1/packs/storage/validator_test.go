@@ -405,3 +405,27 @@ func TestChargeDirectionIsSeparateFromOperating(t *testing.T) {
 		require(t, v.ValidateFact(testKey(direction), &value), semreg.InvalidValue)
 	}
 }
+
+func TestStorageSettingAcceptsAValueCheckedByItsOwner(t *testing.T) {
+	v := New().(validator)
+	for _, id := range []semreg.DefinitionID{"storage.capability.set_charge_limit", "storage.capability.set_discharge_limit"} {
+		t.Run(string(id), func(t *testing.T) {
+			fixed := testCapability(id)
+			field := fixed.Constraints[0].ID
+			arg := semreg.TypedField{ID: field, Value: semreg.Value{Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{
+				Number: semreg.Decimal{Coefficient: "4", Exponent10: 3}, Unit: "unit.watt",
+			}}}
+			if err := v.MatchConstraints(fixed, []semreg.TypedField{arg}); semreg.ErrorIdentifier(err) != semreg.InvalidValue {
+				t.Fatalf("fixed capability result: %v", err)
+			}
+			owned := fixed
+			owned.Constraints = []semreg.TypedField{}
+			if err := v.MatchConstraints(owned, []semreg.TypedField{arg}); err != nil {
+				t.Fatalf("owner-validated capability result: %v", err)
+			}
+			arg.Value.Quantity.Unit = "unit.kilowatt"
+			require(t, v.MatchConstraints(owned, []semreg.TypedField{arg}), semreg.InvalidValue)
+			require(t, v.MatchConstraints(owned, []semreg.TypedField{}), semreg.InvalidValue)
+		})
+	}
+}

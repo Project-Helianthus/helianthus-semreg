@@ -209,6 +209,11 @@ func TestStorageLimitOperationsCallerPreconditionStillGoverned(t *testing.T) {
 
 func newStorageAdmissionFixture(t *testing.T, operationID semreg.DefinitionID, mutate func(*semreg.FactCandidate)) storageAdmissionFixture {
 	t.Helper()
+	return makeStorageAdmissionFixture(t, operationID, mutate, false)
+}
+
+func makeStorageAdmissionFixture(t *testing.T, operationID semreg.DefinitionID, mutate func(*semreg.FactCandidate), ownerValidates bool) storageAdmissionFixture {
+	t.Helper()
 	hook := New()
 	publication, err := semreg.NewPublicationKernel("asset:1", hook)
 	if err != nil {
@@ -222,6 +227,9 @@ func newStorageAdmissionFixture(t *testing.T, operationID semreg.DefinitionID, m
 	requested.Causal.FirstSeenAt, requested.Causal.ExpiresAt, requested.Deadline = storageTime("100"), storageTime("400"), storageTime("300")
 	service := semreg.ServiceInstance{InstanceID: "service:1", AssetID: "asset:1", Definition: definition("storage.service.interface"), BindingID: "binding:1", SourceEpochID: "epoch:1", DriverGeneration: "1", Qualification: semreg.QualificationQualified, Availability: semreg.AvailabilityAvailable, Revision: "1"}
 	capability := testCapability(requested.RequiredCapability.DefinitionID)
+	if ownerValidates {
+		capability.Constraints = []semreg.TypedField{}
+	}
 	requested.Preconditions = []operation.Precondition{storageCallerPrecondition()}
 	caller := storageFact(requested.Preconditions[0].Fact, storageCallerValue(), "candidate:caller", "1")
 	if mutate != nil {
@@ -337,4 +345,29 @@ func alternateStorage(value semreg.Value) semreg.Value {
 		result.Quantity.Number = semreg.Decimal{Coefficient: "2"}
 	}
 	return result
+}
+
+func TestStorageNativeOwnerSettingReachesCurrentAuthority(t *testing.T) {
+	for _, id := range []semreg.DefinitionID{"storage.operation.set_charge_limit", "storage.operation.set_discharge_limit"} {
+		t.Run(string(id), func(t *testing.T) {
+			fixture := makeStorageAdmissionFixture(t, id, nil, true)
+			value := semreg.Value{Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{
+				Number: semreg.Decimal{Coefficient: "4", Exponent10: 3}, Unit: "unit.watt",
+			}}
+			fixture.intent.Arguments[0].Value = value
+			fixture.intent.ExpectedEffect.Expected = value
+			calls := 0
+			owner := operation.AuthorityResolverFunc(func(operation.Intent, operation.Route, semreg.EvaluationContext) error {
+				calls++
+				return nil
+			})
+			if _, err := fixture.kernel.Admit(fixture.snapshot, fixture.current, fixture.intent, owner); err != nil || calls != 1 {
+				t.Fatalf("admission %v, authority reached %d times", err, calls)
+			}
+			fixture.intent.ExpectedSourceEpochID = "epoch:stale"
+			if _, err := fixture.kernel.Admit(fixture.snapshot, fixture.current, fixture.intent, owner); err == nil || calls != 1 {
+				t.Fatalf("stale admission %v, authority reached %d times", err, calls)
+			}
+		})
+	}
 }

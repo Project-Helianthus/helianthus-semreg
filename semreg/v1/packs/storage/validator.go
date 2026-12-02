@@ -93,6 +93,9 @@ func (v validator) ValidateCapability(c semreg.CapabilityInstance) error {
 	if c.Availability != semreg.AvailabilityAvailable {
 		return fail(semreg.CapabilityUnavailable, "current binding")
 	}
+	if ownerValidatesStorageLimit(c) {
+		return nil
+	}
 	return v.constraintsOK(c.Constraints, s.constraints)
 }
 func (v validator) ValidateField(r semreg.DefinitionRef, f semreg.TypedField) error {
@@ -111,6 +114,13 @@ func (v validator) ValidateField(r semreg.DefinitionRef, f semreg.TypedField) er
 	}
 	return valueOK(s, f.Value)
 }
+
+// Empty constraints on a qualified setting leave the writable range to its native owner.
+func ownerValidatesStorageLimit(c semreg.CapabilityInstance) bool {
+	return c.Constraints != nil && len(c.Constraints) == 0 &&
+		(c.Definition.ID == "storage.capability.set_charge_limit" || c.Definition.ID == "storage.capability.set_discharge_limit")
+}
+
 func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.TypedField) error {
 	if err := v.ValidateCapability(c); err != nil {
 		return err
@@ -119,6 +129,7 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 		return fail(semreg.MissingMember, "constraints")
 	}
 	s := capabilities[c.Definition.ID]
+	ownerValidates := ownerValidatesStorageLimit(c)
 	if len(fs) == len(s.constraints) {
 		for i, f := range fs {
 			if f.ID != s.constraints[i] {
@@ -127,7 +138,7 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 			if err := v.ValidateField(definition(f.ID), f); err != nil {
 				return err
 			}
-			if !equal(f.Value, c.Constraints[i].Value) {
+			if !ownerValidates && !equal(f.Value, c.Constraints[i].Value) {
 				return fail(semreg.InvalidValue, "storage capability constraint value")
 			}
 		}
@@ -148,7 +159,7 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 	}
 	for i, id := range s.constraints {
 		f, ok := seen[id]
-		if !ok || !equal(f.Value, c.Constraints[i].Value) {
+		if !ok || (!ownerValidates && !equal(f.Value, c.Constraints[i].Value)) {
 			return fail(semreg.InvalidValue, "storage capability constraint value")
 		}
 	}
