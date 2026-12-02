@@ -2,6 +2,7 @@ package evse
 
 import (
 	"math/big"
+	"sort"
 	"strings"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -9,11 +10,12 @@ import (
 )
 
 const (
-	curveOperation    semreg.DefinitionID = "evse.operation.change_vehicle_power_curve"
-	curveRecordsField semreg.DefinitionID = coordinationPrefix + "curve.records"
-	curveSlotField    semreg.DefinitionID = coordinationPrefix + "key.series_slot"
-	curveSlotCountMax semreg.DefinitionID = coordinationPrefix + "curve.slot_count_max"
-	curveCapability   semreg.DefinitionID = "evse.capability.change_vehicle_power_curve"
+	curveOperation         semreg.DefinitionID = "evse.operation.change_vehicle_power_curve"
+	curveRecordsField      semreg.DefinitionID = coordinationPrefix + "curve.records"
+	curveRemovedSlotsField semreg.DefinitionID = coordinationPrefix + "curve.removed_slots"
+	curveSlotField         semreg.DefinitionID = coordinationPrefix + "key.series_slot"
+	curveSlotCountMax      semreg.DefinitionID = coordinationPrefix + "curve.slot_count_max"
+	curveCapability        semreg.DefinitionID = "evse.capability.change_vehicle_power_curve"
 )
 
 func validateCurveRecords(records []semreg.FieldRecord) error {
@@ -29,6 +31,13 @@ func validateCurveRecords(records []semreg.FieldRecord) error {
 		}
 		if slot == nil || (prior != nil && compare(prior.Number, slot.Number) >= 0) {
 			return fail(semreg.InvalidValue, "evse curve slots must be uniquely ordered")
+		}
+		if present, marked := fields["curve.slot_present"]; marked {
+			if len(record) != 2 || present.Boolean == nil || *present.Boolean || !nonnegativeInteger(fields["key.series_slot"]) {
+				return fail(semreg.InvalidValue, "evse grouped curve absence record")
+			}
+			prior = slot
+			continue
 		}
 		for _, field := range record {
 			name := strings.TrimPrefix(string(field.ID), coordinationPrefix)
@@ -79,7 +88,7 @@ func validateCurvePatch(records []semreg.FieldRecord) error {
 	for _, record := range records {
 		fields := coordinationValues(record)
 		if fields["curve.duration"].Quantity == nil || fields["curve.maximum_power"].Quantity == nil ||
-			fields["curve.nominal_power"].Quantity != nil {
+			fields["curve.nominal_power"].Quantity != nil || curveSlotAbsent(record) {
 			return fail(semreg.InvalidValue, "evse grouped curve patch fields")
 		}
 	}
@@ -96,6 +105,9 @@ func compareCurveRecords(observed, expected []semreg.FieldRecord) operation.Read
 		match, found := actual[curveRecordKey(record)]
 		if !found {
 			return operation.ReadbackInconclusive
+		}
+		if curveSlotAbsent(match) != curveSlotAbsent(record) {
+			return operation.ReadbackContradicts
 		}
 		for _, want := range record {
 			got, found := argumentField(want.ID, match)
@@ -155,8 +167,81 @@ func CurvePatchFits(observed, requested semreg.Value, constraints []semreg.Typed
 			if !found || !nonnegativeInteger(key.Value) {
 				return false
 			}
+			if curveSlotAbsent(record) {
+				delete(slots, key.Value.Quantity.Number)
+				continue
+			}
 			slots[key.Value.Quantity.Number] = struct{}{}
 		}
 	}
 	return fitsAdvertisedCount(len(slots), limit.Value.Quantity)
+}
+
+func curveSlotAbsent(record semreg.FieldRecord) bool {
+	field, _ := argumentField(coordinationField("curve.slot_present"), record)
+	return field.Value.Boolean != nil && !*field.Value.Boolean
+}
+
+func validateCurveRemovals(records []semreg.FieldRecord) error {
+	if len(records) == 0 {
+		return fail(semreg.InvalidValue, "evse curve removal selectors")
+	}
+	var prior *semreg.Quantity
+	for _, record := range records {
+		field, found := argumentField(curveSlotField, record)
+		if len(record) != 1 || !found || !nonnegativeInteger(field.Value) ||
+			(prior != nil && compare(prior.Number, field.Value.Quantity.Number) >= 0) {
+			return fail(semreg.InvalidValue, "evse curve removal slots must be uniquely ordered")
+		}
+		if err := (validator{}).ValidateField(definition(field.ID), field); err != nil {
+			return err
+		}
+		prior = field.Value.Quantity
+	}
+	return nil
+}
+
+func compoundCurveExpected(patch, removals []semreg.FieldRecord) []semreg.FieldRecord {
+	updates := make(map[semreg.Decimal]struct{}, len(patch))
+	for _, record := range curvePatchSlots(patch) {
+		updates[curveRecordKey(record)] = struct{}{}
+	}
+	records := append([]semreg.FieldRecord(nil), patch...)
+	absent := false
+	for _, record := range removals {
+		if _, recreated := updates[curveRecordKey(record)]; !recreated {
+			records = append(records, semreg.FieldRecord{
+				{ID: coordinationField("curve.slot_present"), Value: semreg.Value{Kind: semreg.ValueBoolean, Boolean: &absent}},
+				record[0],
+			})
+		}
+	}
+	slots := curvePatchSlots(records)
+	sort.Slice(slots, func(i, j int) bool {
+		return compare(curveRecordKey(slots[i]), curveRecordKey(slots[j])) < 0
+	})
+	return records
+}
+
+// CurveRemovalScopeObserved requires each requested removal to target an observed slot.
+func CurveRemovalScopeObserved(observed semreg.Value, arguments []semreg.TypedField) bool {
+	removals, required := argumentField(curveRemovedSlotsField, arguments)
+	if !required {
+		return true
+	}
+	if observed.Records == nil || removals.Value.Records == nil {
+		return false
+	}
+	present := make(map[semreg.Decimal]struct{})
+	for _, record := range curvePatchSlots(*observed.Records) {
+		if !curveSlotAbsent(record) {
+			present[curveRecordKey(record)] = struct{}{}
+		}
+	}
+	for _, record := range *removals.Value.Records {
+		if _, found := present[curveRecordKey(record)]; !found {
+			return false
+		}
+	}
+	return true
 }

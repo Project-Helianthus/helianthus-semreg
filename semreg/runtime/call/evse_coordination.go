@@ -99,7 +99,7 @@ func sameVehicleKey(actual, expected semreg.FactKey) bool {
 		reflect.DeepEqual(actual.Dimensions, expected.Dimensions)
 }
 
-func vehicleSettingCurrent(snap semreg.Snapshot, setting driver.SettingRoute, effect operation.ExpectedEffect, current semreg.EvaluationContext) bool {
+func vehicleSettingCurrent(snap semreg.Snapshot, setting driver.SettingRoute, effect operation.ExpectedEffect, arguments []semreg.TypedField, current semreg.EvaluationContext) bool {
 	if !qualifiedVehicleBinding(snap, setting.Route.BindingID, setting.For.Subject.ID) {
 		return false
 	}
@@ -151,7 +151,7 @@ func vehicleSettingCurrent(snap semreg.Snapshot, setting driver.SettingRoute, ef
 			for _, fact := range view.Facts {
 				if fact.CandidateID == candidate.CandidateID && fact.CandidateRevision == candidate.Revision &&
 					fact.Freshness == semreg.FreshnessFresh && fact.EffectiveAvailability == semreg.AvailabilityAvailable &&
-					vehicleSettingValueMatches(snap, setting.Route, key.FactID, *candidate.Value, effect.Expected) {
+					vehicleSettingValueMatches(snap, setting.Route, key.FactID, *candidate.Value, effect.Expected, arguments) {
 					return true
 				}
 			}
@@ -160,14 +160,14 @@ func vehicleSettingCurrent(snap semreg.Snapshot, setting driver.SettingRoute, ef
 	return false
 }
 
-func vehicleSettingValueMatches(snap semreg.Snapshot, route operation.Route, id semreg.DefinitionID, observed, expected semreg.Value) bool {
+func vehicleSettingValueMatches(snap semreg.Snapshot, route operation.Route, id semreg.DefinitionID, observed, expected semreg.Value, arguments []semreg.TypedField) bool {
 	switch id {
 	case "evse.coordination.tariff.description_record":
 		return matchesTariffDescription(observed, expected)
 	case vehicleCurveRecords:
 		for _, capability := range snap.Capabilities {
 			if capability.InstanceID == route.CapabilityInstance {
-				return evse.CurvePatchFits(observed, expected, capability.Constraints)
+				return evse.CurveRemovalScopeObserved(observed, arguments) && evse.CurvePatchFits(observed, expected, capability.Constraints)
 			}
 		}
 		return false
@@ -193,14 +193,38 @@ func matchesTariffDescription(description, effect semreg.Value) bool {
 
 func vehicleCurvePopulated(snap semreg.Snapshot, route operation.Route, effect operation.ExpectedEffect) bool {
 	wholeSeries := effect.Fact.FactID == "evse.coordination.curve.slots_present"
-	if (!wholeSeries && effect.Fact.FactID != vehicleCurveSlotPresence) || effect.Expected.Boolean == nil || *effect.Expected.Boolean {
+	series, selected := vehicleCurveSeries(effect.Fact)
+	removed := make(map[semreg.Quantity]struct{})
+	switch effect.Fact.FactID {
+	case vehicleCurveRecords:
+		for _, record := range *effect.Expected.Records {
+			if slot, absent := curveAbsenceSlot(record); absent {
+				removed[slot] = struct{}{}
+			}
+		}
+		if len(removed) == 0 {
+			return false
+		}
+	case vehicleCurveSlotPresence, "evse.coordination.curve.slots_present":
+		if effect.Expected.Boolean == nil || *effect.Expected.Boolean {
+			return false
+		}
+		if selected != nil {
+			removed[*selected] = struct{}{}
+		}
+	default:
 		return false
 	}
 	for _, envelope := range snap.Facts {
 		switch envelope.Key.FactID {
 		case vehicleCurveRecords:
-			if vehicleCurveAggregatePopulated(envelope, route, effect.Fact) {
-				return true
+			if !sameVehicleKey(envelope.Key, series) {
+				continue
+			}
+			for _, candidate := range envelope.Candidates {
+				if routeCandidate(candidate, route) && curveAggregateContainsRemovedSlot(*candidate.Value, wholeSeries, removed) {
+					return true
+				}
 			}
 			continue
 		case vehicleCurveSlotPresence, "evse.coordination.curve.slot_record", "evse.coordination.curve.duration",
@@ -208,16 +232,12 @@ func vehicleCurvePopulated(snap semreg.Snapshot, route operation.Route, effect o
 		default:
 			continue
 		}
-		root := envelope.Key
-		if wholeSeries {
-			root.Dimensions = nil
-			for _, dim := range envelope.Key.Dimensions {
-				if dim.ID != vehicleCurveSlotDimension {
-					root.Dimensions = append(root.Dimensions, dim)
-				}
-			}
+		root, slot := vehicleCurveSeries(envelope.Key)
+		withinRemoval := wholeSeries
+		if slot != nil && !wholeSeries {
+			_, withinRemoval = removed[*slot]
 		}
-		if sameVehicleKey(root, effect.Fact) {
+		if withinRemoval && sameVehicleKey(root, series) {
 			for _, candidate := range envelope.Candidates {
 				if !routeCandidate(candidate, route) {
 					continue
@@ -232,17 +252,32 @@ func vehicleCurvePopulated(snap semreg.Snapshot, route operation.Route, effect o
 	return false
 }
 
-func vehicleCurveAggregatePopulated(envelope semreg.FactEnvelope, route operation.Route, target semreg.FactKey) bool {
-	series, slot := vehicleCurveSeries(target)
-	if !sameVehicleKey(envelope.Key, series) {
+func curveAggregateContainsRemovedSlot(value semreg.Value, wholeSeries bool, removed map[semreg.Quantity]struct{}) bool {
+	if value.Records == nil {
 		return false
 	}
-	for _, candidate := range envelope.Candidates {
-		if routeCandidate(candidate, route) && curveAggregateHasSlot(*candidate.Value, slot) {
-			return true
+	for _, record := range *value.Records {
+		if _, absent := curveAbsenceSlot(record); absent {
+			continue
+		}
+		for _, field := range record {
+			if field.ID != "evse.coordination.key.series_slot" || field.Value.Quantity == nil {
+				continue
+			}
+			if _, selected := removed[*field.Value.Quantity]; wholeSeries || selected {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func curveAbsenceSlot(record semreg.FieldRecord) (semreg.Quantity, bool) {
+	if len(record) == 2 && record[0].ID == vehicleCurveSlotPresence && record[0].Value.Boolean != nil &&
+		!*record[0].Value.Boolean && record[1].ID == "evse.coordination.key.series_slot" && record[1].Value.Quantity != nil {
+		return *record[1].Value.Quantity, true
+	}
+	return semreg.Quantity{}, false
 }
 
 func vehicleCurveSeries(target semreg.FactKey) (semreg.FactKey, *semreg.Quantity) {
@@ -260,18 +295,11 @@ func vehicleCurveSeries(target semreg.FactKey) (semreg.FactKey, *semreg.Quantity
 }
 
 func curveAggregateHasSlot(value semreg.Value, slot *semreg.Quantity) bool {
-	if value.Records == nil {
-		return false
+	selected := make(map[semreg.Quantity]struct{}, 1)
+	if slot != nil {
+		selected[*slot] = struct{}{}
 	}
-	for _, record := range *value.Records {
-		for _, field := range record {
-			if field.ID == "evse.coordination.key.series_slot" && field.Value.Quantity != nil &&
-				(slot == nil || *slot == *field.Value.Quantity) {
-				return true
-			}
-		}
-	}
-	return false
+	return curveAggregateContainsRemovedSlot(value, slot == nil, selected)
 }
 
 func vehicleTariffPopulated(snap semreg.Snapshot, route operation.Route, effect operation.ExpectedEffect) bool {

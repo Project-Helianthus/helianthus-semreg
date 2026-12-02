@@ -198,7 +198,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if !sameKernelRoute(admittedRoute, chosen) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}
-	if vehicle && !vehicleSettingCurrent(snap, chosen, vehicleEffect, current) {
+	if vehicle && !vehicleSettingCurrent(snap, chosen, vehicleEffect, request.Arguments, current) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}
 	limitSelection := selection
@@ -228,7 +228,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		later := recheck.Snapshots[0]
 		if vehicleTopology(snap, request.Operation, resource) != vehicleTopology(later, request.Operation, resource) ||
 			!vehicleGrantCurrent(later, admittedRoute, selection, resource) ||
-			!vehicleSettingCurrent(later, chosen, vehicleEffect, current) {
+			!vehicleSettingCurrent(later, chosen, vehicleEffect, request.Arguments, current) {
 			return failed(ReasonGuardChanged).result(), nil
 		}
 	}
