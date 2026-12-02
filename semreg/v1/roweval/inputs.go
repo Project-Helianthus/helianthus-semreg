@@ -161,6 +161,7 @@ type InputError struct {
 	Err    error
 }
 
+// Error reports the invalid predicate input.
 func (e *InputError) Error() string {
 	if e.Err != nil {
 		return fmt.Sprintf("roweval: %s: %s: %v", e.Kind, e.Detail, e.Err)

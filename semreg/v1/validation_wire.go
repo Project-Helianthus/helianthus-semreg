@@ -638,17 +638,34 @@ func decodeRecord[T Record](raw []byte) (T, error) {
 	}
 	return result, nil
 }
-func Decode[T Record](raw []byte) (T, error)                  { return decodeRecord[T](raw) }
-func DecodeDecimal(raw []byte) (Decimal, error)               { return Decode[Decimal](raw) }
-func DecodeValue(raw []byte) (Value, error)                   { return Decode[Value](raw) }
-func DecodeFactCandidate(raw []byte) (FactCandidate, error)   { return Decode[FactCandidate](raw) }
-func DecodeFactEnvelope(raw []byte) (FactEnvelope, error)     { return Decode[FactEnvelope](raw) }
+
+// Decode strictly binds and validates one versioned JSON record.
+func Decode[T Record](raw []byte) (T, error) { return decodeRecord[T](raw) }
+
+// DecodeDecimal decodes an exact decimal without a floating-point conversion.
+func DecodeDecimal(raw []byte) (Decimal, error) { return Decode[Decimal](raw) }
+
+// DecodeValue validates the tagged payload of a kernel value.
+func DecodeValue(raw []byte) (Value, error) { return Decode[Value](raw) }
+
+// DecodeFactCandidate decodes a candidate record including its identity and provenance.
+func DecodeFactCandidate(raw []byte) (FactCandidate, error) { return Decode[FactCandidate](raw) }
+
+// DecodeFactEnvelope decodes the candidate collection and any recorded conflicts or selection.
+func DecodeFactEnvelope(raw []byte) (FactEnvelope, error) { return Decode[FactEnvelope](raw) }
+
+// DecodeEvaluationView decodes the digest-bound evaluation and its context.
 func DecodeEvaluationView(raw []byte) (EvaluationView, error) { return Decode[EvaluationView](raw) }
-func DecodeSelection(raw []byte) (Selection, error)           { return Decode[Selection](raw) }
+
+// DecodeSelection decodes the selected candidate and its alternatives.
+func DecodeSelection(raw []byte) (Selection, error) { return Decode[Selection](raw) }
+
+// DecodeCapabilityInstance decodes one declared capability record.
 func DecodeCapabilityInstance(raw []byte) (CapabilityInstance, error) {
 	return Decode[CapabilityInstance](raw)
 }
 
+// CanonicalJSON validates a record and encodes it in the canonical wire representation.
 func CanonicalJSON(record Record) ([]byte, error) {
 	if record == nil {
 		return nil, errID(InvalidValue, "record")
@@ -666,6 +683,8 @@ func CanonicalJSON(record Record) ([]byte, error) {
 	}
 	return canonicalize(raw)
 }
+
+// DigestRecord hashes the canonical JSON of a validated record.
 func DigestRecord(record Record) (Digest, error) {
 	canonical, err := CanonicalJSON(record)
 	if err != nil {

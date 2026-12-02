@@ -20,6 +20,7 @@ type snapshotValidation struct {
 	candidates   map[CandidateID]FactCandidate
 }
 
+// Validate checks snapshot records, references and canonical ordering.
 func (s Snapshot) Validate() error {
 	v := &snapshotValidation{snapshot: s}
 	v.checkHeader()

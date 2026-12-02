@@ -1,6 +1,3 @@
-// Lifecycle vocabulary of the SemReg runtime: identity and ordering types, the
-// durable control-record vocabulary, the control store seam and the injectable
-// lifecycle executor and recovery adapter seams.
 package life
 
 import (
@@ -51,6 +48,7 @@ type LifecycleCorrelation struct {
 // DesiredState is durable driver intent: RUNNING or STOPPED.
 type DesiredState string
 
+// These values are the durable operator intent recorded for a driver.
 const (
 	DesiredRunning DesiredState = "RUNNING"
 	DesiredStopped DesiredState = "STOPPED"
@@ -59,6 +57,7 @@ const (
 // Method selects a lifecycle decision.
 type Method string
 
+// These methods select the requested lifecycle decision.
 const (
 	MethodStart   Method = "START"
 	MethodStop    Method = "STOP"
@@ -69,6 +68,7 @@ const (
 // is the cancellation synthesized for an untyped attempt.
 type TransitionKind string
 
+// These kinds identify persisted transition work, including cancellation.
 const (
 	KindStart   TransitionKind = "START"
 	KindStop    TransitionKind = "STOP"
@@ -80,6 +80,7 @@ const (
 // moves forward: PENDING, ACTIVE, CLEANUP.
 type TransitionPhase string
 
+// These phases describe the forward progress of one transition.
 const (
 	PhasePending TransitionPhase = "PENDING"
 	PhaseActive  TransitionPhase = "ACTIVE"
@@ -159,6 +160,7 @@ type RecoveryMaterial struct {
 // rename a semantic error; see SemanticError.
 type RefusalCode string
 
+// These codes classify refusals before a lifecycle decision commits.
 const (
 	RefusalInvalidArgument    RefusalCode = "INVALID_ARGUMENT"
 	RefusalNotFound           RefusalCode = "NOT_FOUND"
@@ -181,6 +183,7 @@ type Refusal struct {
 	Reason string
 }
 
+// Error reports the refusal code, decision row and reason.
 func (r *Refusal) Error() string {
 	return fmt.Sprintf("life: %s (row %d): %s", r.Code, r.Row, r.Reason)
 }

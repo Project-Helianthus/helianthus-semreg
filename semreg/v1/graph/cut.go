@@ -560,6 +560,7 @@ func cloneFinding(in CutFinding) CutFinding {
 
 // ------------------------------------------------------------- validation
 
+// Validate checks the closed set of completeness states.
 func (c Completeness) Validate() error {
 	if c != CutComplete && c != CutPartial {
 		return cutError(semreg.InvalidEnum, "completeness")
@@ -567,6 +568,7 @@ func (c Completeness) Validate() error {
 	return nil
 }
 
+// Validate checks the closed set of relation coherence states.
 func (c RelationCoherence) Validate() error {
 	switch c {
 	case CoherenceCoherent, CoherenceStale, CoherenceDangling, CoherenceOutsideCut, CoherenceExcluded, CoherenceConflict:
@@ -575,6 +577,7 @@ func (c RelationCoherence) Validate() error {
 	return cutError(semreg.InvalidEnum, "relation coherence")
 }
 
+// Validate checks the closed set of finding categories.
 func (k CutFindingKind) Validate() error {
 	switch k {
 	case CutDuplicateIdentity, CutSameUnit, CutContradictedAbsence, CutAnchorParentUnresolved, CutUngraphed:
@@ -583,6 +586,7 @@ func (k CutFindingKind) Validate() error {
 	return cutError(semreg.InvalidEnum, "cut finding kind")
 }
 
+// Validate checks the asset and snapshot identifiers for a cut member.
 func (m CutMember) Validate() error {
 	if err := m.AssetID.Validate(); err != nil {
 		return err
@@ -590,6 +594,7 @@ func (m CutMember) Validate() error {
 	return m.SnapshotID.Validate()
 }
 
+// Validate checks the asset-qualified resource identifier.
 func (r CutResourceRef) Validate() error {
 	if err := r.AssetID.Validate(); err != nil {
 		return err
@@ -597,6 +602,7 @@ func (r CutResourceRef) Validate() error {
 	return r.ResourceID.Validate()
 }
 
+// Validate checks the asset and the definition and endpoints of the relation.
 func (r CutRelationRef) Validate() error {
 	if err := r.AssetID.Validate(); err != nil {
 		return err
@@ -604,6 +610,7 @@ func (r CutRelationRef) Validate() error {
 	return semreg.RelationKey{Definition: r.Definition, From: r.From, To: r.To}.Validate()
 }
 
+// Validate checks the asset and the definition, resource and side of the absence.
 func (r CutAbsenceRef) Validate() error {
 	if err := r.AssetID.Validate(); err != nil {
 		return err
@@ -611,6 +618,7 @@ func (r CutAbsenceRef) Validate() error {
 	return semreg.RelationAbsenceKey{Definition: r.Definition, Resource: r.Resource, Side: r.Side}.Validate()
 }
 
+// Validate requires at least one subject and checks all supplied references.
 func (f CutFinding) Validate() error {
 	if err := f.Kind.Validate(); err != nil {
 		return err
@@ -639,6 +647,7 @@ func (f CutFinding) Validate() error {
 	return nil
 }
 
+// Validate checks the exact relation identity, resolved state and coherence.
 func (r CutRelation) Validate() error {
 	if err := r.AssetID.Validate(); err != nil {
 		return err
@@ -654,6 +663,7 @@ func (r CutRelation) Validate() error {
 	return r.Coherence.Validate()
 }
 
+// Validate checks the cut contract and its ordered member and exclusion records.
 func (r CutResult) Validate() error {
 	if r.Contract != CutContract {
 		return cutError(semreg.InvalidContract, "cut contract")

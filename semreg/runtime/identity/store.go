@@ -23,10 +23,11 @@ type Store interface {
 	Replace(Table) error
 }
 
-// StoredAnchor and StoredHome are the members of the stored document.
 type (
+	// StoredAnchor records the identity evidence bound to a resource.
 	StoredAnchor = storeAnchor
-	StoredHome   = storeHome
+	// StoredHome records the asset that owns a resource identity.
+	StoredHome = storeHome
 )
 
 // Table is the content of a Store in stored order.

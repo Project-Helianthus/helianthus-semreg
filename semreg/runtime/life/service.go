@@ -127,10 +127,12 @@ type SemanticError struct {
 	Err        error
 }
 
+// Error reports a semantic failure carried by the lifecycle service.
 func (e *SemanticError) Error() string {
 	return fmt.Sprintf("life: semantic recovery %s failed for %q: %v", e.Op, e.InstanceID, e.Err)
 }
 
+// Unwrap returns the underlying semantic error.
 func (e *SemanticError) Unwrap() error { return e.Err }
 
 // LifecycleError wraps a lifecycle executor failure of one typed or untyped
@@ -141,10 +143,12 @@ type LifecycleError struct {
 	Err        error
 }
 
+// Error reports a lifecycle service failure.
 func (e *LifecycleError) Error() string {
 	return fmt.Sprintf("life: lifecycle %s failed for %q: %v", e.Kind, e.InstanceID, e.Err)
 }
 
+// Unwrap returns the underlying lifecycle error.
 func (e *LifecycleError) Unwrap() error { return e.Err }
 
 // Diagnostic is one sanitized terminal summary kept in a bounded in-memory

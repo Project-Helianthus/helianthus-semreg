@@ -66,6 +66,7 @@ func (p ResourcePage) CanonicalJSON() ([]byte, error) {
 	return semreg.CanonicalJSON(p)
 }
 
+// Validate checks the identifiers and required collections on a resource page.
 func (p ResourcePage) Validate() error {
 	if err := p.CutID.Validate(); err != nil {
 		return err
@@ -92,6 +93,7 @@ func (p ResourcePage) Validate() error {
 	return nil
 }
 
+// Validate checks the resource, kind and home asset identifiers.
 func (e ResourceEntry) Validate() error {
 	if err := e.ResourceID.Validate(); err != nil {
 		return err

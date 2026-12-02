@@ -103,6 +103,7 @@ func (p TraversalPage) CanonicalJSON() ([]byte, error) {
 	return semreg.CanonicalJSON(p)
 }
 
+// Validate checks the traversal page and all returned graph entries.
 func (p TraversalPage) Validate() error {
 	if err := p.CutID.Validate(); err != nil {
 		return err
@@ -142,6 +143,7 @@ func (p TraversalPage) Validate() error {
 	return nil
 }
 
+// Validate checks the entry kind and the syntax of optional resource and lens identifiers.
 func (e EntryPoint) Validate() error {
 	switch e.Kind {
 	case EntryResource, EntryLensRoots, EntrySites:
@@ -161,6 +163,7 @@ func (e EntryPoint) Validate() error {
 	return nil
 }
 
+// Validate checks the identified resource and its nonnegative traversal depth.
 func (r ReachedResource) Validate() error {
 	if err := r.ResourceID.Validate(); err != nil {
 		return err
@@ -174,6 +177,7 @@ func (r ReachedResource) Validate() error {
 	return r.AssetID.Validate()
 }
 
+// Validate requires a recognized limit and a positive count of omitted edges.
 func (e FrontierEntry) Validate() error {
 	if err := e.ResourceID.Validate(); err != nil {
 		return err

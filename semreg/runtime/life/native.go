@@ -49,6 +49,7 @@ type RecoveringStart struct {
 	Observation NativeObservation
 }
 
+// Error describes the native start that requires recovery.
 func (r *RecoveringStart) Error() string {
 	return "life: start admitted into native recovery"
 }

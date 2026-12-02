@@ -6,7 +6,10 @@ import (
 	"sync"
 )
 
+// Validate checks the identifier and exact version of a pack.
 func (p PackRef) Validate() error { return bestError(p.ID.Validate(), p.Version.Validate()) }
+
+// Validate checks the definition's identifier, owner and version.
 func (d DefinitionRef) Validate() error {
 	return bestError(d.Pack.Validate(), d.ID.Validate(), d.Version.Validate())
 }
@@ -19,6 +22,8 @@ func compareDefinition(a, b DefinitionRef) int {
 	}
 	return strings.Compare(string(a.Version), string(b.Version))
 }
+
+// Validate checks each definition list for canonical order and unique entries.
 func (d DefinitionIndex) Validate() error {
 	return bestError(d.validationErrors(DuplicateKey)...)
 }
@@ -61,13 +66,19 @@ func (d DefinitionIndex) validationErrors(duplicateClass ErrorID) []error {
 	}
 	return errs
 }
+
+// Validate checks the field identifier and its value independently of a pack.
 func (f TypedField) Validate() error { return bestError(f.ID.Validate(), f.Value.Validate()) }
+
+// Validate requires a supported predicate operator.
 func (p PredicateOp) Validate() error {
 	if p != PredicateEqual && p != PredicateNotEqual && p != PredicateLess && p != PredicateLessEqual && p != PredicateGreater && p != PredicateGreaterEqual && p != PredicateContains {
 		return errID(InvalidEnum, "predicate")
 	}
 	return nil
 }
+
+// Validate checks the service record before resolving its definition and subject.
 func (s ServiceInstance) Validate() error {
 	var enum error
 	if s.Qualification != QualificationCandidate && s.Qualification != QualificationQualified && s.Qualification != QualificationUnsupported && s.Qualification != QualificationUnknown && s.Qualification != QualificationRejected {
@@ -82,6 +93,8 @@ func (s ServiceInstance) Validate() error {
 	}
 	return bestError(s.InstanceID.Validate(), s.AssetID.Validate(), s.Definition.Validate(), s.BindingID.Validate(), s.SourceEpochID.Validate(), numeric, enum)
 }
+
+// Validate checks the capability record before resolving its service and definition.
 func (c CapabilityInstance) Validate() error {
 	var errs []error
 	errs = append(errs, validateConstraintFields(c.Constraints))
@@ -126,8 +139,10 @@ func validateConstraintFields(fields []TypedField) error {
 	return bestError(errs...)
 }
 
+// DefinitionKind selects a category in a pack's definition index.
 type DefinitionKind string
 
+// These categories distinguish registrations that share the same identifier syntax.
 const (
 	DefinitionField      DefinitionKind = "field"
 	DefinitionService    DefinitionKind = "service"
@@ -142,6 +157,8 @@ type definitionKey struct {
 	id      DefinitionID
 	version SemanticVersion
 }
+
+// Registry indexes exact pack owners and their admitted definitions.
 type Registry struct {
 	validators map[PackRef]PackValidator
 	indexes    map[PackRef]DefinitionIndex
@@ -286,6 +303,8 @@ func cloneIndex(i DefinitionIndex) DefinitionIndex {
 	i.Events = cloneRefs(i.Events)
 	return i
 }
+
+// NewRegistry validates pack indices and rejects conflicting definition ownership.
 func NewRegistry(validators ...PackValidator) (*Registry, error) {
 	r := &Registry{validators: map[PackRef]PackValidator{}, indexes: map[PackRef]DefinitionIndex{}, owners: map[definitionKey]PackRef{}}
 	var errs []error
@@ -335,6 +354,8 @@ func NewRegistry(validators ...PackValidator) (*Registry, error) {
 	}
 	return r, nil
 }
+
+// Validator finds the validator for the exact pack and version.
 func (r *Registry) Validator(pack PackRef) (PackValidator, error) {
 	if r == nil {
 		return nil, errID(DefinitionOwnerMissing, "registry")
@@ -345,6 +366,8 @@ func (r *Registry) Validator(pack PackRef) (PackValidator, error) {
 	}
 	return v, nil
 }
+
+// Definition resolves the owning pack validator for a typed definition reference.
 func (r *Registry) Definition(kind DefinitionKind, ref DefinitionRef) (PackValidator, error) {
 	if r == nil {
 		return nil, errID(DefinitionOwnerMissing, "registry")
@@ -358,6 +381,8 @@ func (r *Registry) Definition(kind DefinitionKind, ref DefinitionRef) (PackValid
 	}
 	return r.Validator(ref.Pack)
 }
+
+// ValidateFact resolves the fact definition and runs its owning pack validator.
 func (r *Registry) ValidateFact(key FactKey, value *Value) error {
 	keyErr := key.Validate()
 	var valueErr error
@@ -373,6 +398,8 @@ func (r *Registry) ValidateFact(key FactKey, value *Value) error {
 	}
 	return validator.ValidateFact(key, value)
 }
+
+// ValidateService checks a service against its owning pack.
 func (r *Registry) ValidateService(service ServiceInstance) error {
 	if err := service.Validate(); err != nil {
 		return err
@@ -383,6 +410,8 @@ func (r *Registry) ValidateService(service ServiceInstance) error {
 	}
 	return validator.ValidateService(service)
 }
+
+// ValidateCapability checks a capability against its owning pack.
 func (r *Registry) ValidateCapability(capability CapabilityInstance) error {
 	if err := capability.Validate(); err != nil {
 		return err
@@ -393,12 +422,16 @@ func (r *Registry) ValidateCapability(capability CapabilityInstance) error {
 	}
 	return validator.ValidateCapability(capability)
 }
+
+// ValidateFactCandidate checks the candidate key and value against their owning pack.
 func (r *Registry) ValidateFactCandidate(candidate FactCandidate) error {
 	if err := candidate.Validate(); err != nil {
 		return err
 	}
 	return r.ValidateFact(candidate.Key, candidate.Value)
 }
+
+// ValidateField checks a typed field with its declared definition owner.
 func (r *Registry) ValidateField(ref DefinitionRef, field TypedField) error {
 	if err := bestError(ref.Validate(), field.Validate()); err != nil {
 		return err

@@ -22,6 +22,8 @@ func validateEvidence(e EvidenceRef) error {
 	}
 	return bestError(syntax, access, enum)
 }
+
+// Validate checks the evidence arm and its required identifiers.
 func (e EvidenceRef) Validate() error { return validateEvidence(e) }
 func compareEvidence(a, b EvidenceRef) int {
 	ak := string(a.Owner) + "\x00" + string(a.Kind) + "\x00" + string(a.Contract) + "\x00" + string(a.Digest)
@@ -49,6 +51,7 @@ func validateEvidenceSet(es []EvidenceRef, min, max int) error {
 	return bestError(errs...)
 }
 
+// Validate checks source identity, epochs and source metadata.
 func (s SourceDescriptor) Validate() error {
 	var enum error
 	if s.State != SourceCurrent && s.State != SourceRetired {
@@ -61,6 +64,8 @@ func (s SourceDescriptor) Validate() error {
 		return nil
 	}(), enum)
 }
+
+// Validate checks origin evidence and requires a complete native path for a native observation.
 func (o OriginRef) Validate() error {
 	var errs []error
 	errs = append(errs, o.OriginID.Validate(), validateEvidenceSet(o.Evidence, 1, 32))
@@ -88,6 +93,8 @@ func (o OriginRef) Validate() error {
 	}
 	return bestError(errs...)
 }
+
+// Validate checks the native binding record before resolving the referenced source.
 func (b NativeBinding) Validate() error {
 	var enum error
 	if b.State != BindingCurrent && b.State != BindingFenced && b.State != BindingRetired {
@@ -100,6 +107,8 @@ func (b NativeBinding) Validate() error {
 		return nil
 	}(), b.NativeResource.Validate(), enum)
 }
+
+// Validate checks the linked identifiers, evidence and qualification.
 func (i IdentityLink) Validate() error {
 	var enum error
 	if i.State != LinkCandidate && i.State != LinkQualified && i.State != LinkRejected && i.State != LinkConflict && i.State != LinkWithdrawn {
@@ -120,6 +129,8 @@ func (i IdentityLink) Validate() error {
 		return nil
 	}(), enum, proof)
 }
+
+// Validate checks the source, epoch and binding that locate a native input.
 func (p SourcePathRef) Validate() error {
 	return bestError(p.BindingID.Validate(), p.SourceID.Validate(), p.SourceEpochID.Validate(), func() error {
 		if !positive(p.DriverGeneration) {
@@ -140,6 +151,8 @@ func compareSourcePath(a, b SourcePathRef) int {
 	}
 	return strings.Compare(string(a.BindingID), string(b.BindingID))
 }
+
+// Validate checks the candidate reference carried by a derivation input.
 func (d DerivationInput) Validate() error {
 	dup, ordered := duplicateAndOrder(d.SourcePaths, compareSourcePath)
 	var errs []error
@@ -164,6 +177,8 @@ func (d DerivationInput) Validate() error {
 	}
 	return bestError(errs...)
 }
+
+// Validate checks the algorithm reference and ordered candidate inputs.
 func (d Derivation) Validate() error {
 	dup, ordered := duplicateAndOrder(d.Inputs, func(a, b DerivationInput) int { return strings.Compare(string(a.CandidateID), string(b.CandidateID)) })
 	var errs []error
