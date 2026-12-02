@@ -34,9 +34,9 @@ func compareDecimal(left, right semreg.Decimal) int {
 	}
 	switch {
 	case left.Exponent10 > right.Exponent10:
-		rv.Mul(rv, pow10(left.Exponent10-right.Exponent10))
+		lv.Mul(lv, pow10(left.Exponent10-right.Exponent10))
 	case right.Exponent10 > left.Exponent10:
-		lv.Mul(lv, pow10(right.Exponent10-left.Exponent10))
+		rv.Mul(rv, pow10(right.Exponent10-left.Exponent10))
 	}
 	return lv.Cmp(rv)
 }
