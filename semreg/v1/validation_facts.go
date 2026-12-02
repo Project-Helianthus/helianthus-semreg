@@ -60,6 +60,10 @@ func (v Value) Validate() error {
 		count++
 		errs = append(errs, v.Time.Validate())
 	}
+	if v.Records != nil {
+		count++
+		errs = append(errs, validateRecordList(*v.Records))
+	}
 	if count != 1 {
 		errs = append(errs, errID(InvalidValue, "value payload"))
 	}
@@ -87,6 +91,10 @@ func (v Value) Validate() error {
 	case ValueTime:
 		if v.Time == nil {
 			errs = append(errs, errID(InvalidValue, "time payload"))
+		}
+	case ValueRecords:
+		if v.Records == nil {
+			errs = append(errs, errID(InvalidValue, "records payload"))
 		}
 	default:
 		errs = append(errs, errID(InvalidEnum, "value kind"))

@@ -25,6 +25,13 @@ func copyHookValue(v Value) Value {
 	v.Symbol = copyHookPointer(v.Symbol)
 	v.Symbols = copyHookSlice(v.Symbols)
 	v.Time = copyHookPointer(v.Time)
+	if v.Records != nil {
+		records := copyHookSlice(*v.Records)
+		for index := range records {
+			records[index] = copyHookFields(records[index])
+		}
+		v.Records = &records
+	}
 	return v
 }
 

@@ -21,7 +21,7 @@ func TestEVSEDefinitionAndFields(t *testing.T) {
 	if err := index.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if len(index.Fields) != 366 || len(index.Services) != 6 || len(index.Capabilities) != 26 || len(index.Operations) != 15 || len(index.EffectRules) != 15 {
+	if len(index.Fields) != 368 || len(index.Services) != 6 || len(index.Capabilities) != 26 || len(index.Operations) != 15 || len(index.EffectRules) != 15 {
 		t.Fatalf("definition index: %+v", index)
 	}
 	for _, spec := range fields {

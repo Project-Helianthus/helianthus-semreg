@@ -111,6 +111,9 @@ func (v validator) ValidateCapability(c semreg.CapabilityInstance) error {
 	if validatesAllocatedCurrentAtOwner(c) {
 		return nil
 	}
+	if c.Definition.ID == curveCapability && len(c.Constraints) != 0 {
+		return v.constraintsOK(c.Constraints, []semreg.DefinitionID{curveSlotCountMax})
+	}
 	return v.constraintsOK(c.Constraints, s.constraints)
 }
 func (v validator) ValidateField(r semreg.DefinitionRef, f semreg.TypedField) error {
@@ -148,7 +151,13 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 	for id, coordination := range coordinationOperations {
 		op := operations[id]
 		if op.capability == c.Definition.ID {
-			return coordination.validateArguments(v, id, fs)
+			if err := coordination.validateArguments(v, id, fs); err != nil {
+				return err
+			}
+			if id == curveOperation {
+				return withinCurveSlotCount(c, fs)
+			}
+			return nil
 		}
 	}
 	if operationID, phase := phaseOperation(c.Definition.ID); phase {
@@ -347,6 +356,9 @@ func (v validator) EvaluateReadback(i operation.Intent, c semreg.FactCandidate) 
 	if err := v.ValidateFact(c.Key, c.Value); err != nil {
 		return operation.ReadbackInconclusive, nil
 	}
+	if i.ExpectedEffect.Fact.FactID == curveRecordsField && i.ExpectedEffect.Operator == semreg.PredicateContains {
+		return compareCurveRecords(*c.Value.Records, *i.ExpectedEffect.Expected.Records), nil
+	}
 	if i.ExpectedEffect.Operator == semreg.PredicateContains {
 		return compareRecord(c.Value, i.ExpectedEffect.Expected), nil
 	}
@@ -421,8 +433,8 @@ func valueOK(s fieldSpec, v semreg.Value) error {
 		if strings.HasPrefix(string(s.id), coordinationPrefix+"key.") && !nonnegativeInteger(v) {
 			return fail(semreg.InvalidValue, "evse coordination identifier")
 		}
-		if s.id == coordinationPrefix+"peer.counter" && !nonnegativeInteger(v) {
-			return fail(semreg.InvalidValue, "evse coordination heartbeat counter")
+		if (s.id == coordinationPrefix+"peer.counter" || s.id == curveSlotCountMax) && !nonnegativeInteger(v) {
+			return fail(semreg.InvalidValue, "evse coordination count")
 		}
 		if s.id == coordinationPrefix+"curve.duration" && compare(v.Quantity.Number, semreg.Decimal{Coefficient: "0"}) <= 0 {
 			return fail(semreg.BoundsExceeded, "evse curve duration")
@@ -440,6 +452,9 @@ func valueOK(s fieldSpec, v semreg.Value) error {
 			return fail(semreg.InvalidValue, "evse boolean")
 		}
 		return nil
+	}
+	if s.id == curveRecordsField {
+		return validateCurveRecords(*v.Records)
 	}
 	if s.kind == semreg.ValueText {
 		if v.Text == nil {

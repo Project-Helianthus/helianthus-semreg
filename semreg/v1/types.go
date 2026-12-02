@@ -357,6 +357,7 @@ const (
 	ValueSymbol   ValueKind = "symbol"
 	ValueSymbols  ValueKind = "symbols"
 	ValueTime     ValueKind = "time"
+	ValueRecords  ValueKind = "records"
 )
 
 // Quantity is an exact number with its unit. The unit is a pack-owned
@@ -369,15 +370,18 @@ type Quantity struct {
 // Value is a tagged union: exactly the payload matching Kind is non-nil and
 // every other payload is nil. Text is NFC UTF-8 of at most 4096 bytes;
 // Symbols holds 1 through 64 unique symbols sorted by namespace then token.
+// Records holds an ordered list of field records. Its owning pack validates
+// member identity, ordering, count and the meaning of an empty list.
 // The owning pack defines the allowed kind, unit, range and symbol set.
 type Value struct {
-	Kind     ValueKind  `json:"kind"`
-	Quantity *Quantity  `json:"quantity,omitempty"`
-	Boolean  *bool      `json:"boolean,omitempty"`
-	Text     *string    `json:"text,omitempty"`
-	Symbol   *Symbol    `json:"symbol,omitempty"`
-	Symbols  []Symbol   `json:"symbols,omitempty"`
-	Time     *TimePoint `json:"time,omitempty"`
+	Kind     ValueKind      `json:"kind"`
+	Quantity *Quantity      `json:"quantity,omitempty"`
+	Boolean  *bool          `json:"boolean,omitempty"`
+	Text     *string        `json:"text,omitempty"`
+	Symbol   *Symbol        `json:"symbol,omitempty"`
+	Symbols  []Symbol       `json:"symbols,omitempty"`
+	Time     *TimePoint     `json:"time,omitempty"`
+	Records  *[]FieldRecord `json:"records,omitempty"`
 }
 
 // Dimension qualifies a fact key with a pack-defined member. Its value is
@@ -651,6 +655,10 @@ type TypedField struct {
 	ID    DefinitionID `json:"id"`
 	Value Value        `json:"value"`
 }
+
+// FieldRecord contains 1 through 64 uniquely named scalar fields sorted by ID.
+// Collections of records preserve their sequence, including absent fields.
+type FieldRecord []TypedField
 
 // PredicateOp is a comparison a pack validator evaluates against a fact.
 type PredicateOp string
