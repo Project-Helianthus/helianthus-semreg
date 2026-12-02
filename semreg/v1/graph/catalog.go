@@ -30,7 +30,7 @@ const CatalogOrder = "owner kind, pack id, pack version, element id, element ver
 // copy of the accepted catalog. Load accepts no other bytes, and a
 // graph-enforced registry of the root package accepts no catalog with another
 // digest.
-const PinnedDigest semreg.Digest = "sha256:965ce9d77ce0b1b335743f68cfb5465e91e1f1dc1ce0e987bd7387a53464a15a"
+const PinnedDigest semreg.Digest = "sha256:7ffa02f368548d81e902666b2c40dbbcfca62d4fef8fd63ad192f54806139199"
 
 // Status is the document status.
 type Status string
@@ -916,7 +916,7 @@ var (
 	basisClasses    = set(semreg.RelationNativeObservation, semreg.RelationConfiguration, semreg.RelationGateRule)
 	anchorClasses   = set(semreg.AnchorEquipment, semreg.AnchorComponent, semreg.AnchorFunction, semreg.AnchorEpisode)
 	roles           = set(RoleResource, RoleQualifier)
-	valueKinds      = set(semreg.ValueQuantity, semreg.ValueBoolean, semreg.ValueText, semreg.ValueSymbol, semreg.ValueSymbols, semreg.ValueTime)
+	valueKinds      = set(semreg.ValueQuantity, semreg.ValueBoolean, semreg.ValueText, semreg.ValueSymbol, semreg.ValueSymbols, semreg.ValueTime, semreg.ValueRecords)
 	aggregations    = set(AggregationMember, AggregationAggregate, AggregationNotApplicable)
 	directions      = set(DirectionNotApplicable, DirectionNonNegative, DirectionSigned)
 	targets         = set(TargetPortal, TargetProjectionVocabulary)

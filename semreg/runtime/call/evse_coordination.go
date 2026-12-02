@@ -7,9 +7,15 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
 )
 
-const vehicleCurveSlotPresence semreg.DefinitionID = "evse.coordination.curve.slot_present"
+const (
+	vehicleCurveSlotPresence  semreg.DefinitionID = "evse.coordination.curve.slot_present"
+	vehicleCurveRecords       semreg.DefinitionID = "evse.coordination.curve.records"
+	vehicleTariffIntervals    semreg.DefinitionID = "evse.coordination.tariff.interval_records"
+	vehicleCurveSlotDimension semreg.DefinitionID = "evse.dimension.coordination_series_slot"
+)
 
 type vehiclePath struct {
 	connector, station semreg.ResourceID
@@ -97,7 +103,7 @@ func vehicleSettingCurrent(snap semreg.Snapshot, setting driver.SettingRoute, ef
 	if !qualifiedVehicleBinding(snap, setting.Route.BindingID, setting.For.Subject.ID) {
 		return false
 	}
-	if effect.Fact.FactID != vehicleCurveSlotPresence &&
+	if effect.Fact.FactID != vehicleCurveSlotPresence && effect.Fact.FactID != vehicleTariffIntervals &&
 		(effect.Operator != semreg.PredicateContains || effect.Fact.FactID == "evse.coordination.tariff.description_record") {
 		return true
 	}
@@ -111,6 +117,8 @@ func vehicleSettingCurrent(snap semreg.Snapshot, setting driver.SettingRoute, ef
 				key.Dimensions = append(key.Dimensions, dimension)
 			}
 		}
+	case vehicleCurveRecords, vehicleTariffIntervals:
+		// A grouped write is admitted against the same owner's observed aggregate.
 	case "evse.coordination.curve.slot_record", vehicleCurveSlotPresence:
 		key.FactID = "evse.coordination.curve.maximum_power"
 	default:
@@ -121,28 +129,51 @@ func vehicleSettingCurrent(snap semreg.Snapshot, setting driver.SettingRoute, ef
 		return false
 	}
 	for _, envelope := range snap.Facts {
+		aggregateSlot := effect.Fact.FactID == vehicleCurveSlotPresence && envelope.Key.FactID == vehicleCurveRecords
 		matching := envelope.Key.FactID == key.FactID || (key.FactID == "evse.coordination.curve.maximum_power" &&
 			(envelope.Key.FactID == "evse.coordination.curve.slot_record" || envelope.Key.FactID == "evse.coordination.curve.duration" ||
 				envelope.Key.FactID == "evse.coordination.curve.nominal_power" || envelope.Key.FactID == "evse.coordination.key.series_slot"))
-		if !matching || !sameVehicleKey(envelope.Key, key) {
+		target := key
+		var slot *semreg.Quantity
+		if aggregateSlot {
+			target, slot = vehicleCurveSeries(key)
+		}
+		if (!matching && !aggregateSlot) || !sameVehicleKey(envelope.Key, target) {
 			continue
 		}
 		for _, candidate := range envelope.Candidates {
 			if !routeCandidate(candidate, setting.Route) || candidate.Quality.Qualification != semreg.QualificationQualified ||
 				candidate.Quality.Promotion != semreg.PromotionPromoted || candidate.Quality.Validity != semreg.ValidityGood ||
-				openConflict(envelope, candidate.CandidateID) {
+				openConflict(envelope, candidate.CandidateID) ||
+				(aggregateSlot && !curveAggregateHasSlot(*candidate.Value, slot)) {
 				continue
 			}
 			for _, fact := range view.Facts {
 				if fact.CandidateID == candidate.CandidateID && fact.CandidateRevision == candidate.Revision &&
 					fact.Freshness == semreg.FreshnessFresh && fact.EffectiveAvailability == semreg.AvailabilityAvailable &&
-					(key.FactID != "evse.coordination.tariff.description_record" || matchesTariffDescription(*candidate.Value, effect.Expected)) {
+					vehicleSettingValueMatches(snap, setting.Route, key.FactID, *candidate.Value, effect.Expected) {
 					return true
 				}
 			}
 		}
 	}
 	return false
+}
+
+func vehicleSettingValueMatches(snap semreg.Snapshot, route operation.Route, id semreg.DefinitionID, observed, expected semreg.Value) bool {
+	switch id {
+	case "evse.coordination.tariff.description_record":
+		return matchesTariffDescription(observed, expected)
+	case vehicleCurveRecords:
+		for _, capability := range snap.Capabilities {
+			if capability.InstanceID == route.CapabilityInstance {
+				return evse.CurvePatchFits(observed, expected, capability.Constraints)
+			}
+		}
+		return false
+	default:
+		return true
+	}
 }
 
 func matchesTariffDescription(description, effect semreg.Value) bool {
@@ -167,6 +198,11 @@ func vehicleCurvePopulated(snap semreg.Snapshot, route operation.Route, effect o
 	}
 	for _, envelope := range snap.Facts {
 		switch envelope.Key.FactID {
+		case vehicleCurveRecords:
+			if vehicleCurveAggregatePopulated(envelope, route, effect.Fact) {
+				return true
+			}
+			continue
 		case vehicleCurveSlotPresence, "evse.coordination.curve.slot_record", "evse.coordination.curve.duration",
 			"evse.coordination.curve.maximum_power", "evse.coordination.curve.nominal_power", "evse.coordination.key.series_slot":
 		default:
@@ -176,7 +212,7 @@ func vehicleCurvePopulated(snap semreg.Snapshot, route operation.Route, effect o
 		if wholeSeries {
 			root.Dimensions = nil
 			for _, dim := range envelope.Key.Dimensions {
-				if dim.ID != "evse.dimension.coordination_series_slot" {
+				if dim.ID != vehicleCurveSlotDimension {
 					root.Dimensions = append(root.Dimensions, dim)
 				}
 			}
@@ -190,6 +226,65 @@ func vehicleCurvePopulated(snap semreg.Snapshot, route operation.Route, effect o
 					(candidate.Value.Boolean != nil && *candidate.Value.Boolean) {
 					return true
 				}
+			}
+		}
+	}
+	return false
+}
+
+func vehicleCurveAggregatePopulated(envelope semreg.FactEnvelope, route operation.Route, target semreg.FactKey) bool {
+	series, slot := vehicleCurveSeries(target)
+	if !sameVehicleKey(envelope.Key, series) {
+		return false
+	}
+	for _, candidate := range envelope.Candidates {
+		if routeCandidate(candidate, route) && curveAggregateHasSlot(*candidate.Value, slot) {
+			return true
+		}
+	}
+	return false
+}
+
+func vehicleCurveSeries(target semreg.FactKey) (semreg.FactKey, *semreg.Quantity) {
+	series := target
+	series.Dimensions = nil
+	var slot *semreg.Quantity
+	for _, dimension := range target.Dimensions {
+		if dimension.ID == vehicleCurveSlotDimension {
+			slot = dimension.Value.Quantity
+			continue
+		}
+		series.Dimensions = append(series.Dimensions, dimension)
+	}
+	return series, slot
+}
+
+func curveAggregateHasSlot(value semreg.Value, slot *semreg.Quantity) bool {
+	if value.Records == nil {
+		return false
+	}
+	for _, record := range *value.Records {
+		for _, field := range record {
+			if field.ID == "evse.coordination.key.series_slot" && field.Value.Quantity != nil &&
+				(slot == nil || *slot == *field.Value.Quantity) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func vehicleTariffPopulated(snap semreg.Snapshot, route operation.Route, effect operation.ExpectedEffect) bool {
+	if effect.Fact.FactID != "evse.coordination.tariff.values_present" || effect.Expected.Boolean == nil || *effect.Expected.Boolean {
+		return false
+	}
+	for _, envelope := range snap.Facts {
+		if envelope.Key.FactID != vehicleTariffIntervals || !sameVehicleKey(envelope.Key, effect.Fact) {
+			continue
+		}
+		for _, candidate := range envelope.Candidates {
+			if routeCandidate(candidate, route) && candidate.Value.Records != nil && len(*candidate.Value.Records) != 0 {
+				return true
 			}
 		}
 	}
