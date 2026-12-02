@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -624,6 +625,13 @@ func TestHostRetryOfAWithdrawnCorrelationPublishesUnderAFreshEpoch(t *testing.T)
 	}
 	if n := currentBindings(); n != 0 {
 		t.Fatalf("%d bindings stay current after the withdrawal", n)
+	}
+	// A cancelled attempt arriving after withdrawal cannot reopen its
+	// correlation. A valid retry, below, can register a fresh session.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if session, err := rt.pub.OpenSession(cancelled, corr); session != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled attempt reopened a withdrawn correlation: session %v, error %v", session, err)
 	}
 	session, err := rt.pub.OpenSession(ctx, corr)
 	if err != nil {

@@ -352,12 +352,15 @@ func (e *instanceExecutor) Stop(ctx context.Context, corr LifecycleCorrelation) 
 	isCurrent := e.current == st
 	e.mu.Unlock()
 
-	native := make(chan bool, 1)
-	go func() {
-		native <- e.ensureNativeStop(ctx, st, isCurrent)
-	}()
-	semantic := e.withdrawEpoch(ctx, st, corr) == nil
-	return StopOutcome{NativeClosed: <-native, SemanticCleaned: semantic}
+	var semanticDone chan bool
+	native := e.ensureNativeStop(ctx, st, isCurrent, func() {
+		semanticDone = make(chan bool, 1)
+		go func() { semanticDone <- e.withdrawEpoch(ctx, st, corr) == nil }()
+	})
+	if semanticDone != nil {
+		return StopOutcome{NativeClosed: native, SemanticCleaned: <-semanticDone}
+	}
+	return StopOutcome{NativeClosed: native, SemanticCleaned: e.withdrawEpoch(ctx, st, corr) == nil}
 }
 
 // withdrawEpoch serializes terminal failure, explicit stop and shutdown
@@ -409,7 +412,7 @@ func (e *instanceExecutor) withdrawRemaining(ctx context.Context) error {
 
 // ensureNativeStop closes the epoch's native generation through the manager. A
 // proven close is never repeated; an unproven one is reported again.
-func (e *instanceExecutor) ensureNativeStop(ctx context.Context, st *epochState, isCurrent bool) bool {
+func (e *instanceExecutor) ensureNativeStop(ctx context.Context, st *epochState, isCurrent bool, startWithdrawal func()) bool {
 	st.stopMu.Lock()
 	defer st.stopMu.Unlock()
 	if st.closed.Load() {
@@ -423,23 +426,20 @@ func (e *instanceExecutor) ensureNativeStop(ctx context.Context, st *epochState,
 		return false
 	}
 	class := report.Class
-	if pending != nil {
+	if pending == nil {
+		e.observeClose(report)
+	} else {
 		// Native STOPPED alone cannot prove closure of a construction
-		// that may still admit. Wait within this stop's existing budget.
-		e.observeClose(CloseReport{Class: CloseInternalError})
+		// that may still admit. Withdraw independently while it retires.
+		startWithdrawal()
 		select {
 		case <-pending.done:
 		case <-ctx.Done():
 		}
-		select {
-		case <-pending.done:
-			if !pending.settlement.Proven() || !class.Proven() {
-				class = pending.settlement
-			}
-		default:
-			class = CloseInternalError
+		class = pending.closeClass(class)
+		if class != CloseInternalError {
+			e.observeClose(CloseReport{Class: class})
 		}
-		e.observeClose(CloseReport{Class: class})
 	}
 	st.closeClass = class
 	st.closed.Store(class.Proven())

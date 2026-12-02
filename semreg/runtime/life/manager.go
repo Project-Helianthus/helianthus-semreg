@@ -675,6 +675,11 @@ func (manager *Manager) Stop(ctx context.Context, id string) error {
 // hook receives the same report after every manager lock is released.
 func (manager *Manager) StopWithReport(ctx context.Context, id string) (CloseReport, error) {
 	report, _, err := manager.stopWithPendingAttempt(ctx, id)
+	if err == nil {
+		if closed := manager.drivers[id].currentHooks().Closed; closed != nil {
+			closed(report)
+		}
+	}
 	return report, err
 }
 
@@ -696,10 +701,21 @@ func (manager *Manager) stopWithPendingAttempt(ctx context.Context, id string) (
 	driver.opMu.Lock()
 	report, pending := manager.stopLocked(ctx, driver)
 	driver.opMu.Unlock()
-	if closed := driver.currentHooks().Closed; closed != nil {
-		closed(report)
-	}
 	return report, pending, nil
+}
+
+// closeClass keeps the initial proof when no further native close was needed
+// and otherwise reads the exact retired attempt's outcome.
+func (attempt *attemptControl) closeClass(initial CloseClass) CloseClass {
+	select {
+	case <-attempt.done:
+		if !attempt.settlement.Proven() || !initial.Proven() {
+			return attempt.settlement
+		}
+		return initial
+	default:
+		return CloseInternalError
+	}
 }
 
 func (manager *Manager) stopLocked(ctx context.Context, driver *managedDriver) (CloseReport, *attemptControl) {
@@ -1240,15 +1256,25 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	type deferredClose struct {
+		hook    func(CloseReport)
+		report  CloseReport
+		attempt *attemptControl
+	}
+	var pending []deferredClose
 	for _, id := range ids {
 		driver := manager.drivers[id]
 		manager.cancelRetry(driver)
 		manager.cancelAttempt(driver)
 		driver.opMu.Lock()
-		report, _ := manager.stopLocked(ctx, driver)
+		report, attempt := manager.stopLocked(ctx, driver)
 		driver.opMu.Unlock()
 		if closed := driver.currentHooks().Closed; closed != nil {
-			closed(report)
+			if attempt == nil {
+				closed(report)
+			} else {
+				pending = append(pending, deferredClose{hook: closed, report: report, attempt: attempt})
+			}
 		}
 	}
 	done := make(chan struct{})
@@ -1256,12 +1282,17 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 		manager.wg.Wait()
 		close(done)
 	}()
+	var err error
 	select {
 	case <-done:
-		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		err = ctx.Err()
 	}
+	for _, close := range pending {
+		close.report.Class = close.attempt.closeClass(close.report.Class)
+		close.hook(close.report)
+	}
+	return err
 }
 
 func normalizeRetryPolicy(policy contract.RetryPolicy) contract.RetryPolicy {
