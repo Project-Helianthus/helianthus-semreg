@@ -50,6 +50,7 @@ const (
 // DispatchMode separates a live call from persisted, queued or replayed input.
 type DispatchMode int
 
+// The modes identify live dispatch, persisted work, asynchronous work or replay.
 const (
 	ModeDirect DispatchMode = iota
 	ModePersisted

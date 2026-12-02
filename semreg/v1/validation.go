@@ -11,6 +11,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+// The errors below identify validation and admission failures on the wire.
 const (
 	InvalidJSON                    ErrorID = "invalid_json"
 	DuplicateKey                   ErrorID = "duplicate_key"
@@ -62,11 +63,13 @@ const (
 	RelationNotQualified ErrorID = "relation_not_qualified"
 )
 
+// Error carries a stable validation reason and optional diagnostic detail.
 type Error struct {
 	ID     ErrorID
 	Detail string
 }
 
+// Error returns the reason followed by any diagnostic detail.
 func (e *Error) Error() string {
 	if e.Detail == "" {
 		return string(e.ID)
@@ -74,6 +77,8 @@ func (e *Error) Error() string {
 	return string(e.ID) + ": " + e.Detail
 }
 func errID(id ErrorID, detail string) error { return &Error{ID: id, Detail: detail} }
+
+// ErrorIdentifier returns the ID of a direct *Error, or InvalidValue for other errors.
 func ErrorIdentifier(err error) ErrorID {
 	if e, ok := err.(*Error); ok {
 		return e.ID
@@ -217,6 +222,7 @@ func duplicateAndOrder[T any](items []T, compare func(T, T) int) (bool, bool) {
 	return duplicate, ordered
 }
 
+// Record validates the invariants that can be checked without a publication context.
 type Record interface{ Validate() error }
 
 // ContractDiscriminator identifies the required contract-bearing member for a
@@ -246,30 +252,39 @@ type WireCollectionIdentity interface {
 	ValidateWireCollectionKey() error
 }
 
+// Validate checks the contract identifier and its version suffix.
 func (v ContractVersion) Validate() error {
 	if !validContract(v) {
 		return errID(InvalidContract, "contract")
 	}
 	return nil
 }
+
+// Validate checks the dot-separated definition identifier syntax.
 func (v DefinitionID) Validate() error {
 	if !validDefinition(v) {
 		return errID(InvalidIdentifier, "definition")
 	}
 	return nil
 }
+
+// Validate checks the wire syntax of an opaque identifier.
 func (v OpaqueID) Validate() error {
 	if !validOpaque(string(v)) {
 		return errID(InvalidIdentifier, "opaque id")
 	}
 	return nil
 }
+
+// Validate checks the hash algorithm prefix and hexadecimal digest syntax.
 func (v Digest) Validate() error {
 	if !digestRE.MatchString(string(v)) {
 		return errID(InvalidValue, "digest")
 	}
 	return nil
 }
+
+// Validate requires a registered error identifier.
 func (v ErrorID) Validate() error {
 	if !errorIDRE.MatchString(string(v)) {
 		return errID(InvalidValue, "error id")
@@ -279,30 +294,40 @@ func (v ErrorID) Validate() error {
 	}
 	return nil
 }
+
+// Validate requires a canonical semantic version.
 func (v SemanticVersion) Validate() error {
 	if !validSemver(v) {
 		return errID(InvalidIdentifier, "semantic version")
 	}
 	return nil
 }
+
+// Validate checks the wire syntax of a native version label.
 func (v VersionLabel) Validate() error {
 	if !validVersionLabel(v) {
 		return errID(InvalidValue, "version label")
 	}
 	return nil
 }
+
+// Validate checks the canonical decimal string and unsigned 64-bit bounds.
 func (v Uint64) Validate() error {
 	if _, ok := u64(v); !ok {
 		return errID(InvalidValue, "uint64")
 	}
 	return nil
 }
+
+// Validate checks the canonical decimal string and signed 64-bit bounds.
 func (v Int64) Validate() error {
 	if _, ok := i64(v); !ok {
 		return errID(InvalidValue, "int64")
 	}
 	return nil
 }
+
+// Validate requires ordered canonical endpoints.
 func (r VersionRange) Validate() error {
 	cmp, ok := compareSemver(r.Minimum, r.MaximumExclusive)
 	var syntax error
@@ -315,6 +340,8 @@ func (r VersionRange) Validate() error {
 	}
 	return bestError(syntax, order)
 }
+
+// Matches reports whether v is at least Minimum and below MaximumExclusive.
 func (r VersionRange) Matches(v SemanticVersion) (bool, error) {
 	if err := bestError(r.Validate(), v.Validate()); err != nil {
 		return false, err
@@ -330,25 +357,61 @@ func validateOpaqueValue(v string, detail string) error {
 	}
 	return nil
 }
-func (v AssetID) Validate() error         { return validateOpaqueValue(string(v), "asset id") }
-func (v SourceID) Validate() error        { return validateOpaqueValue(string(v), "source id") }
-func (v SourceEpochID) Validate() error   { return validateOpaqueValue(string(v), "source epoch id") }
-func (v ClockEpochID) Validate() error    { return validateOpaqueValue(string(v), "clock epoch id") }
+
+// Validate checks the wire syntax of the asset identifier.
+func (v AssetID) Validate() error { return validateOpaqueValue(string(v), "asset id") }
+
+// Validate checks the wire syntax of the source identifier.
+func (v SourceID) Validate() error { return validateOpaqueValue(string(v), "source id") }
+
+// Validate checks the wire syntax of the source epoch identifier.
+func (v SourceEpochID) Validate() error { return validateOpaqueValue(string(v), "source epoch id") }
+
+// Validate checks the wire syntax of the clock epoch identifier.
+func (v ClockEpochID) Validate() error { return validateOpaqueValue(string(v), "clock epoch id") }
+
+// Validate checks the wire syntax of the native binding identifier.
 func (v NativeBindingID) Validate() error { return validateOpaqueValue(string(v), "binding id") }
-func (v CandidateID) Validate() error     { return validateOpaqueValue(string(v), "candidate id") }
-func (v ConflictID) Validate() error      { return validateOpaqueValue(string(v), "conflict id") }
+
+// Validate checks the wire syntax of the candidate identifier.
+func (v CandidateID) Validate() error { return validateOpaqueValue(string(v), "candidate id") }
+
+// Validate checks the wire syntax of the conflict identifier.
+func (v ConflictID) Validate() error { return validateOpaqueValue(string(v), "conflict id") }
+
+// Validate checks the wire syntax of the capability instance identifier.
 func (v CapabilityInstanceID) Validate() error {
 	return validateOpaqueValue(string(v), "capability instance id")
 }
+
+// Validate checks the wire syntax of the service instance identifier.
 func (v ServiceInstanceID) Validate() error {
 	return validateOpaqueValue(string(v), "service instance id")
 }
-func (v SnapshotID) Validate() error     { return validateOpaqueValue(string(v), "snapshot id") }
-func (v BatchID) Validate() error        { return validateOpaqueValue(string(v), "batch id") }
-func (v IntentID) Validate() error       { return validateOpaqueValue(string(v), "intent id") }
-func (v AttemptID) Validate() error      { return validateOpaqueValue(string(v), "attempt id") }
-func (v OriginID) Validate() error       { return validateOpaqueValue(string(v), "origin id") }
-func (v CorrelationID) Validate() error  { return validateOpaqueValue(string(v), "correlation id") }
+
+// Validate checks the wire syntax of the snapshot identifier.
+func (v SnapshotID) Validate() error { return validateOpaqueValue(string(v), "snapshot id") }
+
+// Validate checks the wire syntax of the batch identifier.
+func (v BatchID) Validate() error { return validateOpaqueValue(string(v), "batch id") }
+
+// Validate checks the wire syntax of the intent identifier.
+func (v IntentID) Validate() error { return validateOpaqueValue(string(v), "intent id") }
+
+// Validate checks the wire syntax of the attempt identifier.
+func (v AttemptID) Validate() error { return validateOpaqueValue(string(v), "attempt id") }
+
+// Validate checks the wire syntax of the origin identifier.
+func (v OriginID) Validate() error { return validateOpaqueValue(string(v), "origin id") }
+
+// Validate checks the wire syntax of the correlation identifier.
+func (v CorrelationID) Validate() error { return validateOpaqueValue(string(v), "correlation id") }
+
+// Validate checks the wire syntax of the idempotency key.
 func (v IdempotencyKey) Validate() error { return validateOpaqueValue(string(v), "idempotency key") }
-func (v PolicyID) Validate() error       { return validateOpaqueValue(string(v), "policy id") }
-func (v TargetID) Validate() error       { return validateOpaqueValue(string(v), "target id") }
+
+// Validate checks the wire syntax of the policy identifier.
+func (v PolicyID) Validate() error { return validateOpaqueValue(string(v), "policy id") }
+
+// Validate checks the wire syntax of the target identifier.
+func (v TargetID) Validate() error { return validateOpaqueValue(string(v), "target id") }

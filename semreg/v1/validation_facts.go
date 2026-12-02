@@ -11,12 +11,15 @@ import (
 	"strings"
 )
 
+// Validate checks the coefficient, exponent and canonical representation.
 func (d Decimal) Validate() error {
 	if !coefficientRE.MatchString(d.Coefficient) || d.Exponent10 < -18 || d.Exponent10 > 18 || (d.Coefficient == "0" && d.Exponent10 != 0) || (d.Coefficient != "0" && strings.HasSuffix(d.Coefficient, "0")) {
 		return errID(InvalidDecimal, "decimal")
 	}
 	return nil
 }
+
+// Validate checks the namespace and known or unknown symbol arm.
 func (s Symbol) Validate() error {
 	var value error
 	if s.Token == "" {
@@ -33,8 +36,12 @@ func (s Symbol) Validate() error {
 	}
 	return bestError(s.Namespace.Validate(), value)
 }
+
+// Validate checks the decimal number and unit identifier.
 func (q Quantity) Validate() error { return bestError(q.Number.Validate(), q.Unit.Validate()) }
-func (v Value) Validate() error    { return v.validate(0) }
+
+// Validate checks the tagged payload and bounds on nested values.
+func (v Value) Validate() error { return v.validate(0) }
 
 func (v Value) validate(recordDepth int) error {
 	var errs []error
@@ -126,6 +133,8 @@ func validateSymbols(symbols []Symbol) error {
 	}
 	return bestError(errs...)
 }
+
+// Validate checks the dimension identifier and scalar value.
 func (d Dimension) Validate() error {
 	var kind error
 	if d.Value.Kind != ValueBoolean && d.Value.Kind != ValueText && d.Value.Kind != ValueSymbol && d.Value.Kind != ValueQuantity {
@@ -133,6 +142,8 @@ func (d Dimension) Validate() error {
 	}
 	return bestError(d.ID.Validate(), d.Value.Validate(), kind)
 }
+
+// Validate checks the definition and the ordering and uniqueness of dimensions.
 func (k FactKey) Validate() error {
 	dup, ordered := duplicateAndOrder(k.Dimensions, func(a, b Dimension) int {
 		return strings.Compare(string(a.ID), string(b.ID))
@@ -157,6 +168,7 @@ func (k FactKey) Validate() error {
 	return bestError(errs...)
 }
 
+// Validate checks the clock identifier and time representation.
 func (t TimePoint) Validate() error {
 	var timeErr error
 	if _, ok := i64(t.UnixNanoseconds); !ok {
@@ -167,6 +179,8 @@ func (t TimePoint) Validate() error {
 	}
 	return bestError(t.ClockID.Validate(), timeErr)
 }
+
+// Validate checks the monotonic clock epoch and nanosecond count.
 func (m MonotonicPoint) Validate() error {
 	var timeErr error
 	if _, ok := u64(m.Nanoseconds); !ok {
@@ -174,6 +188,8 @@ func (m MonotonicPoint) Validate() error {
 	}
 	return bestError(m.ClockEpochID.Validate(), timeErr)
 }
+
+// Validate checks the supplied wall and monotonic observation times.
 func (t Times) Validate() error {
 	var errs []error
 	errs = append(errs, t.ReceivedAt.Validate(), t.ReceiptMonotonic.Validate(), t.EvaluatedAt.Validate(), t.EvaluateMonotonic.Validate())
@@ -206,6 +222,8 @@ func (t Times) ElapsedMonotonicNS() (Uint64, error) {
 	evaluated, _ := u64(t.EvaluateMonotonic.Nanoseconds)
 	return Uint64(new(big.Int).Sub(evaluated, received).String()), nil
 }
+
+// Validate requires an ordered freshness and retention window in nanoseconds.
 func (p FreshnessPolicy) Validate() error {
 	var errs []error
 	errs = append(errs, p.PolicyID.Validate(), p.Version.Validate())
@@ -218,10 +236,12 @@ func (p FreshnessPolicy) Validate() error {
 	return bestError(errs...)
 }
 
+// Validate checks the wall and monotonic times used for evaluation.
 func (c EvaluationContext) Validate() error {
 	return bestError(c.EvaluatedAt.Validate(), c.EvaluateMonotonic.Validate())
 }
 
+// Validate checks one candidate's evaluated freshness and availability.
 func (f EvaluatedFact) Validate() error {
 	var errs []error
 	errs = append(errs, f.CandidateID.Validate())
@@ -237,6 +257,7 @@ func (f EvaluatedFact) Validate() error {
 	return bestError(errs...)
 }
 
+// Validate checks the retained observation and its evaluated freshness.
 func (f EvaluatedRetainedObservation) Validate() error {
 	if f.Freshness != FreshnessFresh && f.Freshness != FreshnessStale && f.Freshness != FreshnessExpired && f.Freshness != FreshnessUnknown {
 		return errID(InvalidEnum, "evaluated retained freshness")
@@ -251,10 +272,12 @@ func retainedRemovalError(removal RetainedRemoval) error {
 	return nil
 }
 
+// Validate checks the evaluation context, digest and evaluated collections.
 func (v EvaluationView) Validate() error {
 	return v.validateStructure(true)
 }
 
+// Validate requires the selected candidate revision, evaluation basis and presentation-only flag.
 func (s Selection) Validate() error {
 	var errs []error
 	if s.Contract != ContractSelectionV1 {
@@ -269,6 +292,8 @@ func (s Selection) Validate() error {
 	}
 	return bestError(errs...)
 }
+
+// Validate checks quality axes and their qualification and promotion invariants.
 func (q Quality) Validate() error {
 	dup, ordered := duplicateAndOrder(q.Reasons, func(a, b DefinitionID) int { return strings.Compare(string(a), string(b)) })
 	var errs []error
@@ -307,6 +332,8 @@ func (q Quality) Validate() error {
 	}
 	return bestError(errs...)
 }
+
+// Validate requires the causal path, hop budget and finite expiry used on the wire.
 func (c CausalContext) Validate() error {
 	return c.validate(true)
 }
@@ -371,6 +398,8 @@ func causalTimeErrors(firstPoint, expiresPoint *TimePoint) []error {
 	}
 	return errs
 }
+
+// Validate checks the candidate record before checking membership in a publication.
 func (c FactCandidate) Validate() error {
 	// Presence determines member validation; assertion and origin determine only
 	// cross-member consistency. Forbidden data still contributes its own stable errors.
@@ -425,6 +454,7 @@ func (c FactCandidate) Validate() error {
 	return bestError(errs...)
 }
 
+// Validate checks the retained-observation contract, removal reason and candidate.
 func (r RetainedObservationRecord) Validate() error {
 	return bestError(func() error {
 		if r.Contract != ContractRetainedObservationV1 {
@@ -462,6 +492,7 @@ func (c FactCandidate) presentMemberErrors() []error {
 	return errs
 }
 
+// Validate checks the conflict identity and candidate references.
 func (c Conflict) Validate() error {
 	dup, ordered := duplicateAndOrder(c.Candidates, func(a, b CandidateID) int { return strings.Compare(string(a), string(b)) })
 	var errs []error
@@ -541,6 +572,8 @@ func deriveConflicts(asset AssetID, key FactKey, candidates []FactCandidate) ([]
 	sum := sha256.Sum256(canonical)
 	return []Conflict{{ConflictID: ConflictID("sha256:" + hex.EncodeToString(sum[:])), Kind: ConflictValue, Candidates: ids, Evidence: append([]EvidenceRef(nil), dedup...), State: ConflictOpen}}, nil
 }
+
+// Validate checks the fact key and its candidate, conflict and selection records.
 func (f FactEnvelope) Validate() error {
 	dup, ordered := duplicateAndOrder(f.Candidates, func(a, b FactCandidate) int { return strings.Compare(string(a.CandidateID), string(b.CandidateID)) })
 	var errs []error

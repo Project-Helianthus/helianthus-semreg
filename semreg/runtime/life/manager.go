@@ -16,6 +16,7 @@ import (
 	contract "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
+// These errors distinguish admission refusal, failed close and lifecycle misuse.
 var (
 	ErrDriverNotFound    = errors.New("driver not found")
 	ErrUnavailable       = errors.New("driver unavailable")
@@ -27,58 +28,16 @@ var (
 
 const defaultLateRetireTimeout = 2 * time.Second
 
-type ObservedState string
-
-const (
-	ObservedDisabled ObservedState = "DISABLED"
-	ObservedStopped  ObservedState = "STOPPED"
-	ObservedStarting ObservedState = "STARTING"
-	ObservedRunning  ObservedState = "RUNNING"
-	ObservedDegraded ObservedState = "DEGRADED"
-	ObservedBackoff  ObservedState = "BACKOFF"
-	ObservedStopping ObservedState = "STOPPING"
-	ObservedFailed   ObservedState = "FAILED"
-)
-
-type ReasonCode string
-
-const (
-	ReasonNone                  ReasonCode = "NONE"
-	ReasonConfigDisabled        ReasonCode = "CONFIG_DISABLED"
-	ReasonOperatorStopped       ReasonCode = "OPERATOR_STOPPED"
-	ReasonStartRequested        ReasonCode = "START_REQUESTED"
-	ReasonStopRequested         ReasonCode = "STOP_REQUESTED"
-	ReasonConfigInvalid         ReasonCode = "CONFIG_INVALID"
-	ReasonProviderUnavailable   ReasonCode = "PROVIDER_UNAVAILABLE"
-	ReasonDependencyUnavailable ReasonCode = "DEPENDENCY_UNAVAILABLE"
-	ReasonRuntimeNotReady       ReasonCode = "RUNTIME_NOT_READY"
-	ReasonCapabilityDegraded    ReasonCode = "CAPABILITY_DEGRADED"
-	ReasonRetryScheduled        ReasonCode = "RETRY_SCHEDULED"
-	ReasonRetryExhausted        ReasonCode = "RETRY_EXHAUSTED"
-	ReasonStopTimeout           ReasonCode = "STOP_TIMEOUT"
-	ReasonCloseUnconfirmed      ReasonCode = "CLOSE_UNCONFIRMED"
-	ReasonInternalError         ReasonCode = "INTERNAL_ERROR"
-)
-
-type Capability string
-
-const (
-	CapabilityDiscovery          Capability = "DISCOVERY"
-	CapabilityRead               Capability = "READ"
-	CapabilityWrite              Capability = "WRITE"
-	CapabilityPairing            Capability = "PAIRING"
-	CapabilityTopology           Capability = "TOPOLOGY"
-	CapabilityRawEvidence        Capability = "RAW_EVIDENCE"
-	CapabilitySemanticProjection Capability = "SEMANTIC_PROJECTION"
-)
-
+// Reason pairs a lifecycle code with its retryability.
 type Reason struct {
 	Code      ReasonCode
 	Retryable bool
 }
 
+// String returns the lifecycle reason code for display.
 func (reason Reason) String() string { return string(reason.Code) }
 
+// RetrySnapshot is the state of the retry scheduled when the driver was observed.
 type RetrySnapshot struct {
 	Eligible bool
 	// BudgetRemaining counts the fast attempts left, the scheduled one
@@ -108,6 +67,7 @@ type Correlation struct {
 	Operation  uint64
 }
 
+// Snapshot captures one driver's lifecycle and effective capabilities at a revision.
 type Snapshot struct {
 	DriverID              string
 	DesiredState          DesiredState
@@ -124,6 +84,7 @@ type Snapshot struct {
 	ChangedAtUTC          time.Time
 }
 
+// Failure is a classified runtime failure supplied to the lifecycle manager.
 type Failure struct {
 	Reason Reason
 	// Detail optionally describes the failure for display. Only a retryable
@@ -136,14 +97,14 @@ type Failure struct {
 type FailureClass string
 
 const (
-	// FailureDialFailed: the transport connection could not be established.
+	// FailureDialFailed reports that the transport connection could not be established.
 	FailureDialFailed FailureClass = "DIAL_FAILED"
-	// FailureTimeout: the attempt, or an established transport, exceeded its
+	// FailureTimeout reports that the attempt, or an established transport, exceeded its
 	// time limit.
 	FailureTimeout FailureClass = "TIMEOUT"
-	// FailureTransportClosed: an established transport was closed or lost.
+	// FailureTransportClosed reports that an established transport was closed or lost.
 	FailureTransportClosed FailureClass = "TRANSPORT_CLOSED"
-	// FailureOther: any other retryable failure.
+	// FailureOther covers any other retryable failure.
 	FailureOther FailureClass = "OTHER"
 )
 
@@ -324,6 +285,7 @@ type LifecycleHooks struct {
 	Closed func(CloseReport)
 }
 
+// ManagedConfig supplies one driver's runtime, capabilities and lifecycle policy.
 type ManagedConfig struct {
 	ID            string
 	Enabled       bool
@@ -334,6 +296,7 @@ type ManagedConfig struct {
 	Hooks         LifecycleHooks
 }
 
+// ManagerConfig sets the driver population, timing and cleanup policy.
 type ManagerConfig struct {
 	Drivers     []ManagedConfig
 	Now         func() time.Time
@@ -345,6 +308,7 @@ type ManagerConfig struct {
 	LateRetireTimeout time.Duration
 }
 
+// Manager coordinates driver lifecycle, generation fencing and retry state.
 type Manager struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -404,6 +368,7 @@ type attemptControl struct {
 	constructing bool
 }
 
+// NewManager validates the driver configurations and initializes their lifecycle state.
 func NewManager(cfg ManagerConfig) (*Manager, error) {
 	now := cfg.Now
 	if now == nil {
@@ -466,6 +431,7 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 	return manager, nil
 }
 
+// Snapshot returns a detached state view and reports whether the driver is configured.
 func (manager *Manager) Snapshot(id string) (Snapshot, bool) {
 	driver := manager.drivers[id]
 	if driver == nil {
@@ -535,6 +501,7 @@ func (driver *managedDriver) snapshotLocked() Snapshot {
 	return snapshot
 }
 
+// Start requests a driver start and waits for the initial attempt.
 func (manager *Manager) Start(ctx context.Context, id string) error {
 	return manager.start(ctx, id, false)
 }
@@ -622,6 +589,7 @@ func (manager *Manager) start(ctx context.Context, id string, async bool) error 
 	return nil
 }
 
+// Replace requests a new runtime generation for a configured driver.
 func (manager *Manager) Replace(ctx context.Context, id string) error {
 	driver := manager.drivers[id]
 	if driver == nil {
@@ -664,6 +632,7 @@ func (manager *Manager) Replace(ctx context.Context, id string) error {
 	return nil
 }
 
+// Stop requests withdrawal and native close of the current driver generation.
 func (manager *Manager) Stop(ctx context.Context, id string) error {
 	_, err := manager.StopWithReport(ctx, id)
 	return err
@@ -1166,6 +1135,7 @@ func (manager *Manager) ReportDegraded(id string, generation uint64, effective [
 	return manager.ReportDegradedCorrelated(id, Correlation{Generation: generation}, effective, reason)
 }
 
+// ReportDegradedCorrelated accepts a strict capability subset from the current callback correlation.
 func (manager *Manager) ReportDegradedCorrelated(id string, correlation Correlation, effective []Capability, reason Reason) bool {
 	driver := manager.drivers[id]
 	if driver == nil || manager.closed.Load() || reason.Code != ReasonCapabilityDegraded {
@@ -1246,6 +1216,7 @@ func (manager *Manager) Invoke(ctx context.Context, id string, capability Capabi
 	return admission.Correlation, admission.Invoke(fn)
 }
 
+// Shutdown fences new work, cancels retries and closes managed runtimes.
 func (manager *Manager) Shutdown(ctx context.Context) error {
 	manager.taskMu.Lock()
 	manager.closed.Store(true)

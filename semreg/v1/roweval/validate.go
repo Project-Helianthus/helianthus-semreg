@@ -13,6 +13,7 @@ type TableError struct {
 	Detail string
 }
 
+// Error reports the reason and row of the rejected decision table.
 func (e *TableError) Error() string {
 	return fmt.Sprintf("roweval: table rejected: %s: row %q: %s", e.Reason, e.Row, e.Detail)
 }

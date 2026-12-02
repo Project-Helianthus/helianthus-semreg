@@ -127,6 +127,7 @@ type PlanError struct {
 	Problems []PlanProblem
 }
 
+// Error reports the configured instances implicated by an invalid plan.
 func (e *PlanError) Error() string {
 	parts := make([]string, 0, len(e.Problems))
 	for _, p := range e.Problems {

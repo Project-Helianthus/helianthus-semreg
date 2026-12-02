@@ -48,10 +48,12 @@ type RestoreError struct {
 	Err     error
 }
 
+// Error names the instances whose recovery failed closed.
 func (e *RestoreError) Error() string {
 	return fmt.Sprintf("life: recovery failed closed for instances %v: %v", e.Drivers, e.Err)
 }
 
+// Unwrap returns the underlying recovery error.
 func (e *RestoreError) Unwrap() error { return e.Err }
 
 var errNoRecoveryAdapter = errors.New("life: a recovery adapter is required")

@@ -558,6 +558,7 @@ func index() semreg.DefinitionIndex {
 	return result
 }
 
+// Metadata describes the versioned definitions and capabilities of the energy management pack.
 func Metadata() semreg.PackMetadata {
 	metadata := semreg.PackMetadata{Pack: pack}
 	units := map[semreg.DefinitionID]struct{}{}

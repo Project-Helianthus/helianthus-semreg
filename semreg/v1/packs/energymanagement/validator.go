@@ -1,3 +1,5 @@
+// Package energymanagement defines and validates the semantic energy management pack.
+// It owns energy-management service definitions and their scoped setting contracts.
 package energymanagement
 
 import (
@@ -10,8 +12,10 @@ import (
 	operation "github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
 )
 
+// New returns a validator for the energy management pack.
 func New() semreg.PackValidator { return validator{} }
 
+// NewPackValidator returns the pack validator through the kernel interface.
 func NewPackValidator() semreg.PackValidator { return New() }
 
 type validator struct{}

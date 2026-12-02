@@ -120,6 +120,7 @@ func (r LensResult) CanonicalJSON() ([]byte, error) {
 	return semreg.CanonicalJSON(r)
 }
 
+// Validate checks the lens result contract, cut reference and returned records.
 func (r LensResult) Validate() error {
 	if r.Contract != LensResultContract {
 		return readError(semreg.InvalidContract, "lens result contract")

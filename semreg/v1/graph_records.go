@@ -153,8 +153,10 @@ const (
 	maxGraphSlotBytes    = 128
 )
 
+// Validate checks the wire syntax of the resource identifier.
 func (v ResourceID) Validate() error { return validateOpaqueValue(string(v), "resource id") }
 
+// Validate checks the closed set of resource lifecycle states.
 func (s ResourceState) Validate() error {
 	if s != ResourceCurrent && s != ResourceWithdrawn && s != ResourceRetired {
 		return errID(InvalidEnum, "resource state")
@@ -162,6 +164,7 @@ func (s ResourceState) Validate() error {
 	return nil
 }
 
+// Validate checks the closed set of identity anchor classes.
 func (c AnchorClass) Validate() error {
 	if c != AnchorEquipment && c != AnchorComponent && c != AnchorFunction && c != AnchorEpisode {
 		return errID(InvalidEnum, "anchor class")
@@ -169,6 +172,7 @@ func (c AnchorClass) Validate() error {
 	return nil
 }
 
+// Validate checks the closed set of identity anchor bases.
 func (b AnchorBasis) Validate() error {
 	if b != AnchorNativeIdentity && b != AnchorNativeSlot && b != AnchorOperatorSlot {
 		return errID(InvalidEnum, "anchor basis")
@@ -176,6 +180,7 @@ func (b AnchorBasis) Validate() error {
 	return nil
 }
 
+// Validate checks the closed set of relation bases.
 func (b RelationBasis) Validate() error {
 	if b != RelationNativeObservation && b != RelationConfiguration && b != RelationGateRule {
 		return errID(InvalidEnum, "relation basis class")
@@ -183,6 +188,7 @@ func (b RelationBasis) Validate() error {
 	return nil
 }
 
+// Validate checks which endpoint role the absence constrains.
 func (s AbsenceSide) Validate() error {
 	if s != AbsenceFrom && s != AbsenceTo {
 		return errID(InvalidEnum, "absence side")
@@ -190,6 +196,7 @@ func (s AbsenceSide) Validate() error {
 	return nil
 }
 
+// Validate checks the anchor identity and its evidence.
 func (a ResourceAnchor) Validate() error {
 	errs := []error{a.Class.Validate(), a.Basis.Validate(), validateEvidenceSet(a.Evidence, 1, 32)}
 	if a.Scheme != nil {
@@ -213,10 +220,12 @@ func (a ResourceAnchor) Validate() error {
 	return bestError(errs...)
 }
 
+// Validate checks the previous anchor and evidence supporting the supersession.
 func (s AnchorSupersession) Validate() error {
 	return bestError(s.Previous.Validate(), validateGraphBasis(s.Evidence, IdentityDrift, "supersession evidence"))
 }
 
+// Validate checks resource identity, state, revision and any anchor supersession.
 func (r Resource) Validate() error {
 	errs := []error{r.ResourceID.Validate(), r.Kind.Validate(), r.Anchor.Validate(), r.State.Validate(), r.Origin.Validate(), graphRevisionError(r.Revision, "resource revision")}
 	if r.Supersedes != nil {
@@ -225,6 +234,7 @@ func (r Resource) Validate() error {
 	return bestError(errs...)
 }
 
+// Validate checks the relation identity, assertion and evidence.
 func (r RelationInstance) Validate() error {
 	var state error
 	if r.State != LinkCandidate && r.State != LinkQualified && r.State != LinkRejected && r.State != LinkConflict {
@@ -233,10 +243,12 @@ func (r RelationInstance) Validate() error {
 	return bestError(RelationKey{r.Definition, r.From, r.To}.Validate(), state, r.BasisClass.Validate(), validateGraphBasis(r.Basis, RelationNotQualified, "relation basis"), r.Origin.Validate(), graphRevisionError(r.Revision, "relation revision"))
 }
 
+// Validate checks the definition and both relation endpoints.
 func (k RelationKey) Validate() error {
 	return bestError(k.Definition.Validate(), k.From.Validate(), k.To.Validate())
 }
 
+// Validate checks the absence identity, assertion and evidence.
 func (a RelationAbsence) Validate() error {
 	var state error
 	if a.State != LinkCandidate && a.State != LinkQualified {
@@ -245,31 +257,50 @@ func (a RelationAbsence) Validate() error {
 	return bestError(RelationAbsenceKey{a.Definition, a.Resource, a.Side}.Validate(), state, a.BasisClass.Validate(), validateGraphBasis(a.Basis, RelationNotQualified, "absence basis"), a.Origin.Validate(), graphRevisionError(a.Revision, "absence revision"))
 }
 
+// Validate checks the definition, resource and endpoint side.
 func (k RelationAbsenceKey) Validate() error {
 	return bestError(k.Definition.Validate(), k.Resource.Validate(), k.Side.Validate())
 }
 
 // WireCollectionKeyFields and ValidateWireCollectionKey let Decode report a
 // duplicate or misordered graph key when another member prevents binding.
-func (Resource) WireCollectionKeyFields() []string  { return []string{"resource_id"} }
+func (Resource) WireCollectionKeyFields() []string { return []string{"resource_id"} }
+
+// ValidateWireCollectionKey checks only the resource identifier used for wire ordering.
 func (r Resource) ValidateWireCollectionKey() error { return r.ResourceID.Validate() }
+
+// WireCollectionKeyFields returns the definition and endpoints used to identify the relation.
 func (RelationInstance) WireCollectionKeyFields() []string {
 	return []string{"definition", "from", "to"}
 }
+
+// ValidateWireCollectionKey checks the relation key independently of its assertion.
 func (r RelationInstance) ValidateWireCollectionKey() error {
 	return RelationKey{r.Definition, r.From, r.To}.Validate()
 }
-func (RelationKey) WireCollectionKeyFields() []string  { return []string{"definition", "from", "to"} }
+
+// WireCollectionKeyFields returns the fields used for canonical wire identity.
+func (RelationKey) WireCollectionKeyFields() []string { return []string{"definition", "from", "to"} }
+
+// ValidateWireCollectionKey validates the relation's key fields.
 func (k RelationKey) ValidateWireCollectionKey() error { return k.Validate() }
+
+// WireCollectionKeyFields returns the definition, resource and side that identify the absence.
 func (RelationAbsence) WireCollectionKeyFields() []string {
 	return []string{"definition", "resource", "side"}
 }
+
+// ValidateWireCollectionKey checks the absence key independently of its assertion.
 func (a RelationAbsence) ValidateWireCollectionKey() error {
 	return RelationAbsenceKey{a.Definition, a.Resource, a.Side}.Validate()
 }
+
+// WireCollectionKeyFields returns the fields used for canonical absence identity.
 func (RelationAbsenceKey) WireCollectionKeyFields() []string {
 	return []string{"definition", "resource", "side"}
 }
+
+// ValidateWireCollectionKey validates the absence's key fields.
 func (k RelationAbsenceKey) ValidateWireCollectionKey() error { return k.Validate() }
 
 // validateGraphBasis keeps the contract's error for an empty list: nil is a

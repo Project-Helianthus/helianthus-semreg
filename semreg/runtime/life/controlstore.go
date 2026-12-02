@@ -32,19 +32,19 @@ const controlRecoveryFormat = "semreg.runtime.life.recovery"
 type ControlLoadDisposition string
 
 const (
-	// ControlLoadMissing: readable state with no control material at all; the
+	// ControlLoadMissing denotes readable state with no control material at all; the
 	// only disposition eligible for the one-time bootstrap seed.
 	ControlLoadMissing ControlLoadDisposition = "MISSING"
-	// ControlLoadLoaded: a valid namespace.
+	// ControlLoadLoaded denotes a valid namespace.
 	ControlLoadLoaded ControlLoadDisposition = "LOADED"
-	// ControlLoadCorrupt: whole-file corruption or a namespace whose structure,
+	// ControlLoadCorrupt denotes whole-file corruption or a namespace whose structure,
 	// mark, catalog revision or recovery cannot be validated.
 	ControlLoadCorrupt ControlLoadDisposition = "CORRUPT"
-	// ControlLoadUnreadable: the state file could not be read.
+	// ControlLoadUnreadable means the state file could not be read.
 	ControlLoadUnreadable ControlLoadDisposition = "UNREADABLE"
-	// ControlLoadUnsupported: a schema version other than 1.
+	// ControlLoadUnsupported denotes a schema version other than 1.
 	ControlLoadUnsupported ControlLoadDisposition = "UNSUPPORTED"
-	// ControlLoadLocked: another writer holds the exclusive store lock.
+	// ControlLoadLocked means another writer holds the exclusive store lock.
 	ControlLoadLocked ControlLoadDisposition = "LOCKED"
 )
 

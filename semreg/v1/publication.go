@@ -31,6 +31,7 @@ const (
 	maxDerivationDepth       = 32
 )
 
+// Validate checks the source epoch and driver generation of the fence.
 func (f GenerationFence) Validate() error {
 	var numeric error
 	if !positive(f.DriverGeneration) || !positive(f.Revision) {
@@ -39,6 +40,7 @@ func (f GenerationFence) Validate() error {
 	return bestError(f.SourceID.Validate(), f.SourceEpochID.Validate(), numeric, f.Reason.Validate(), validateEvidenceSet(f.Evidence, 1, 32))
 }
 
+// Validate checks the revisions carried by the publication vector.
 func (r RevisionVector) Validate() error {
 	if !positive(r.Semantic) || !positive(r.Identity) || !positive(r.Facts) || !positive(r.Services) || !positive(r.Capabilities) {
 		return errID(InvalidIdentifier, "revision vector")
@@ -49,6 +51,7 @@ func (r RevisionVector) Validate() error {
 	return nil
 }
 
+// Validate checks the source generation, last publication sequence and batch digest.
 func (c PublicationCursor) Validate() error {
 	var numeric error
 	if !positive(c.DriverGeneration) || !positive(c.LastSequence) {
@@ -57,6 +60,7 @@ func (c PublicationCursor) Validate() error {
 	return bestError(c.SourceID.Validate(), c.SourceEpochID.Validate(), numeric, c.LastBatchDigest.Validate())
 }
 
+// Validate checks batch shape, ordering and the digest of the canonical batch.
 func (b PublicationBatch) Validate() error {
 	structureError := b.validateStructure(true)
 	// Digest binds complete canonical bytes independently of acceptance. Every
@@ -270,6 +274,7 @@ func (o PublicationOptions) Validate() error {
 	return nil
 }
 
+// NewPublicationKernel creates an asset-scoped kernel with the supplied pack validators.
 func NewPublicationKernel(asset AssetID, validators ...PackValidator) (*PublicationKernel, error) {
 	return NewPublicationKernelWithOptions(asset, PublicationOptions{}, validators...)
 }
