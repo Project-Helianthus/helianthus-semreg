@@ -78,10 +78,18 @@ func (rt *Runtime) specFor(ref life.Ref, corr life.LifecycleCorrelation) Session
 	}
 }
 
-func (p *hostPublication) OpenSession(_ context.Context, corr life.LifecycleCorrelation) (driver.Session, error) {
+func (p *hostPublication) OpenSession(ctx context.Context, corr life.LifecycleCorrelation) (driver.Session, error) {
 	planned, ok := p.rt.byID[corr.InstanceID]
 	if !ok {
 		return nil, fmt.Errorf("runtime: no planned instance for %s", corr.InstanceID)
+	}
+	// A stop cancels the native attempt before withdrawing its publication.
+	// Serialize admission with withdrawal's lookup so a cancelled start
+	// cannot register a new session after that lookup.
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	spec := p.rt.openSpec(p.rt.specFor(planned.Ref, corr))
 	svc := p.rt.svc
@@ -92,10 +100,8 @@ func (p *hostPublication) OpenSession(_ context.Context, corr life.LifecycleCorr
 	if err != nil {
 		return nil, err
 	}
-	p.mu.Lock()
 	p.attempts++
 	attempt := &hostAttempt{number: p.attempts, ref: tree.InstanceRef{Driver: planned.Ref.Driver, Instance: planned.Ref.Instance}}
-	p.mu.Unlock()
 	native, err := p.rt.tree.Registry.Bind(driver.NamespaceID(planned.Ref.Driver), planned.Ref.Instance, attempt.number)
 	if err != nil {
 		return nil, err
@@ -103,12 +109,10 @@ func (p *hostPublication) OpenSession(_ context.Context, corr life.LifecycleCorr
 	scope := call.Scope{Instance: string(corr.InstanceID), Generation: attempt.number, Producer: native.Root()}
 	attempt.scoped = p.rt.router.ScopeOf(scope)
 	key := generationKey{id: corr.InstanceID, epoch: corr.Epoch, generation: corr.Generation}
-	p.mu.Lock()
 	if p.open == nil {
 		p.open = map[generationKey][]*hostAttempt{}
 	}
 	p.open[key] = append(p.open[key], attempt)
-	p.mu.Unlock()
 	return &hostSession{
 		native: native, spec: spec, scoped: attempt.scoped, calendar: p.rt.calendar,
 		identity: hostResourceIdentity{rt: p.rt, scope: driver.ResourceScope{

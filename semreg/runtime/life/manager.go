@@ -396,6 +396,9 @@ type managedDriver struct {
 
 type attemptControl struct {
 	cancel context.CancelFunc
+	done   chan struct{}
+	// settlement is published by closing done, after any late retirement.
+	settlement CloseClass
 	// constructing is true while the runtime's Start or Replace of the attempt
 	// has not returned; it is guarded by the driver's lock.
 	constructing bool
@@ -671,9 +674,21 @@ func (manager *Manager) Stop(ctx context.Context, id string) error {
 // a lifecycle bridge uses instead of trusting a nil Stop result. The Closed
 // hook receives the same report after every manager lock is released.
 func (manager *Manager) StopWithReport(ctx context.Context, id string) (CloseReport, error) {
+	report, _, err := manager.stopWithPendingAttempt(ctx, id)
+	if err == nil {
+		if closed := manager.drivers[id].currentHooks().Closed; closed != nil {
+			closed(report)
+		}
+	}
+	return report, err
+}
+
+// stopWithPendingAttempt returns the attempt whose incomplete retirement
+// prevented proof, when the stop was otherwise proven.
+func (manager *Manager) stopWithPendingAttempt(ctx context.Context, id string) (CloseReport, *attemptControl, error) {
 	driver := manager.drivers[id]
 	if driver == nil {
-		return CloseReport{DriverID: id, Class: CloseInternalError}, ErrDriverNotFound
+		return CloseReport{DriverID: id, Class: CloseInternalError}, nil, ErrDriverNotFound
 	}
 	manager.cancelRetry(driver)
 	// The in-flight construction is canceled by stopLocked, after STOPPED
@@ -684,15 +699,26 @@ func (manager *Manager) StopWithReport(ctx context.Context, id string) (CloseRep
 	// running generation instead of retiring it unpublished. No construction
 	// holds opMu, so the stop does not need the early cancel to proceed.
 	driver.opMu.Lock()
-	report := manager.stopLocked(ctx, driver)
+	report, pending := manager.stopLocked(ctx, driver)
 	driver.opMu.Unlock()
-	if closed := driver.currentHooks().Closed; closed != nil {
-		closed(report)
-	}
-	return report, nil
+	return report, pending, nil
 }
 
-func (manager *Manager) stopLocked(ctx context.Context, driver *managedDriver) CloseReport {
+// closeClass keeps the initial proof when no further native close was needed
+// and otherwise reads the exact retired attempt's outcome.
+func (attempt *attemptControl) closeClass(initial CloseClass) CloseClass {
+	select {
+	case <-attempt.done:
+		if !attempt.settlement.Proven() || !initial.Proven() {
+			return attempt.settlement
+		}
+		return initial
+	default:
+		return CloseInternalError
+	}
+}
+
+func (manager *Manager) stopLocked(ctx context.Context, driver *managedDriver) (CloseReport, *attemptControl) {
 	manager.cancelRetry(driver)
 	driver.mu.Lock()
 	attempt := driver.activeAttempt
@@ -711,22 +737,24 @@ func (manager *Manager) stopLocked(ctx context.Context, driver *managedDriver) C
 		report = finish(CloseUnconfirmed)
 		driver.mu.Unlock()
 		cancelAttemptControl(attempt)
-		return report
+		return report, nil
 	}
 	driver.desired = DesiredStopped
 	if driver.observed == ObservedStopped || driver.observed == ObservedDisabled {
 		// Nothing is admitted. A construction that is still in flight may yet
 		// admit late; until it retires (or quarantines) nothing is proven.
 		class := CloseNotRequired
+		var pending *attemptControl
 		if driver.runtimeQuarantined() {
 			class = CloseUnconfirmed
 		} else if attempt != nil {
 			class = CloseInternalError
+			pending = attempt
 		}
 		report = finish(class)
 		driver.mu.Unlock()
 		cancelAttemptControl(attempt)
-		return report
+		return report, pending
 	}
 	report.Operation = driver.nextOperationLocked()
 	manager.fenceWithdrawalLocked(driver)
@@ -749,10 +777,14 @@ func (manager *Manager) stopLocked(ctx context.Context, driver *managedDriver) C
 	// runtime quarantine dominate, so a nil Stop result alone is never taken
 	// as proof by a caller of StopWithReport.
 	class := ClassifyClose(err, driver.runtimeQuarantined())
-	if class.Proven() && attempt != nil && attempt.constructing {
-		// The canceled construction is still in flight and may yet admit late:
-		// nothing is proven until its retirement reports.
-		class = CloseInternalError
+	var pending *attemptControl
+	if class.Proven() && attempt != nil {
+		pending = attempt
+		if attempt.constructing {
+			// A construction can still admit after the stop. Direct callers
+			// receive the same immediate, unproven classification.
+			class = CloseInternalError
+		}
 	}
 	switch {
 	case err == nil:
@@ -767,7 +799,7 @@ func (manager *Manager) stopLocked(ctx context.Context, driver *managedDriver) C
 	default:
 		manager.transitionLocked(driver, ObservedFailed, Reason{Code: ReasonInternalError}, nil, nil)
 	}
-	return finish(class)
+	return finish(class), pending
 }
 
 func cancelAttemptControl(attempt *attemptControl) {
@@ -781,7 +813,9 @@ func (manager *Manager) startAttempt(ctx context.Context, driver *managedDriver,
 		ctx = context.Background()
 	}
 	attemptCtx, cancel := context.WithCancel(ctx)
-	control := &attemptControl{cancel: cancel}
+	control := &attemptControl{
+		cancel: cancel, done: make(chan struct{}), settlement: CloseNotRequired,
+	}
 	driver.mu.Lock()
 	if driver.activeOperation != operation || driver.desired != DesiredRunning || driver.quarantined {
 		driver.mu.Unlock()
@@ -796,6 +830,7 @@ func (manager *Manager) startAttempt(ctx context.Context, driver *managedDriver,
 		if driver.activeAttempt == control {
 			driver.activeAttempt = nil
 		}
+		close(control.done)
 		driver.mu.Unlock()
 	}()
 
@@ -815,6 +850,9 @@ func (manager *Manager) startAttempt(ctx context.Context, driver *managedDriver,
 	}
 	driver.mu.Lock()
 	control.constructing = false
+	if err != nil && driver.runtimeQuarantined() {
+		control.settlement = CloseUnconfirmed
+	}
 	driver.mu.Unlock()
 	driver.mu.RLock()
 	superseded := manager.closed.Load() || driver.activeOperation != operation || driver.desired != DesiredRunning
@@ -824,7 +862,7 @@ func (manager *Manager) startAttempt(ctx context.Context, driver *managedDriver,
 		// A runtime that ignored cancellation may have admitted after STOPPED
 		// intent was published. Retire that stale completion immediately; it is
 		// never published as an effective manager generation.
-		manager.retireSupersededAdmission(driver, generation, operation)
+		control.settlement = manager.retireSupersededAdmission(driver, generation, operation)
 		return
 	}
 	if err == nil && !superseded {
@@ -843,11 +881,11 @@ func (manager *Manager) startAttempt(ctx context.Context, driver *managedDriver,
 			superseded = manager.closed.Load() || driver.activeOperation != operation || driver.desired != DesiredRunning
 			driver.mu.RUnlock()
 			if superseded {
-				manager.retireSupersededAdmission(driver, generation, operation)
+				control.settlement = manager.retireSupersededAdmission(driver, generation, operation)
 				return
 			}
 			if holdErr != nil {
-				manager.retireHeldAdmission(driver, control, operation, generation, holdErr)
+				control.settlement = manager.retireHeldAdmission(driver, control, operation, generation, holdErr)
 				return
 			}
 		}
@@ -861,7 +899,7 @@ func (manager *Manager) startAttempt(ctx context.Context, driver *managedDriver,
 // driver. A proven close fails the attempt with the hold error through the
 // ordinary classification, so any retry stays manager-owned and constructs
 // afresh (nothing remains open to replace).
-func (manager *Manager) retireHeldAdmission(driver *managedDriver, control *attemptControl, operation, generation uint64, holdErr error) {
+func (manager *Manager) retireHeldAdmission(driver *managedDriver, control *attemptControl, operation, generation uint64, holdErr error) CloseClass {
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), manager.lateRetireTimeout)
 	err := driver.cfg.Runtime.Stop(cleanupCtx)
 	cancel()
@@ -886,6 +924,7 @@ func (manager *Manager) retireHeldAdmission(driver *managedDriver, control *atte
 	if closed := driver.currentHooks().Closed; closed != nil {
 		closed(report)
 	}
+	return class
 }
 
 func (manager *Manager) fenceWithdrawalLocked(driver *managedDriver) {
@@ -901,7 +940,7 @@ func (manager *Manager) fenceWithdrawalLocked(driver *managedDriver) {
 // admission after its manager operation was canceled. The cleanup deadline is
 // independent of the canceled caller and every unproven close is promoted to
 // process-epoch quarantine; a stale provider is never silently abandoned.
-func (manager *Manager) retireSupersededAdmission(driver *managedDriver, generation, operation uint64) {
+func (manager *Manager) retireSupersededAdmission(driver *managedDriver, generation, operation uint64) CloseClass {
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), manager.lateRetireTimeout)
 	err := driver.cfg.Runtime.Stop(cleanupCtx)
 	cancel()
@@ -923,6 +962,7 @@ func (manager *Manager) retireSupersededAdmission(driver *managedDriver, generat
 	if closed := driver.currentHooks().Closed; closed != nil {
 		closed(report)
 	}
+	return report.Class
 }
 
 func (manager *Manager) finishAttempt(driver *managedDriver, control *attemptControl, operation, generation uint64, err error, replace bool) {
@@ -1216,15 +1256,25 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	type deferredClose struct {
+		hook    func(CloseReport)
+		report  CloseReport
+		attempt *attemptControl
+	}
+	var pending []deferredClose
 	for _, id := range ids {
 		driver := manager.drivers[id]
 		manager.cancelRetry(driver)
 		manager.cancelAttempt(driver)
 		driver.opMu.Lock()
-		report := manager.stopLocked(ctx, driver)
+		report, attempt := manager.stopLocked(ctx, driver)
 		driver.opMu.Unlock()
 		if closed := driver.currentHooks().Closed; closed != nil {
-			closed(report)
+			if attempt == nil {
+				closed(report)
+			} else {
+				pending = append(pending, deferredClose{hook: closed, report: report, attempt: attempt})
+			}
 		}
 	}
 	done := make(chan struct{})
@@ -1232,12 +1282,17 @@ func (manager *Manager) Shutdown(ctx context.Context) error {
 		manager.wg.Wait()
 		close(done)
 	}()
+	var err error
 	select {
 	case <-done:
-		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		err = ctx.Err()
 	}
+	for _, close := range pending {
+		close.report.Class = close.attempt.closeClass(close.report.Class)
+		close.hook(close.report)
+	}
+	return err
 }
 
 func normalizeRetryPolicy(policy contract.RetryPolicy) contract.RetryPolicy {
