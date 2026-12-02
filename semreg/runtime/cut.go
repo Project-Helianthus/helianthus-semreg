@@ -165,10 +165,13 @@ type routeRec struct {
 }
 
 type histRec struct {
-	Position  uint64
-	Changed   v1.AssetID
-	Snapshots []v1.Snapshot
-	Routes    []driver.SettingRoute
+	Position    uint64
+	Changed     v1.AssetID
+	Snapshots   []v1.Snapshot
+	Routes      []routeRec
+	Omissions   []graph.NotIncludedAsset
+	Evaluation  v1.EvaluationContext
+	CommittedAt time.Time
 }
 
 // demotion is one time a cut stopped being the newest. The queue is in the
@@ -414,29 +417,19 @@ func (s *Service) CaptureView(ctx context.Context, filter driver.Filter) (View, 
 
 	scoped := filterSnaps(snaps, filter)
 	omissions := omissionsFor(known, snaps, filter)
-	completeness := graph.CutComplete
-	if len(omissions) > 0 {
-		completeness = graph.CutPartial
-	}
-	cut, err := graph.AssembleCut(scoped, catalog, completeness)
+	cut, omissions, err := assembleScopedCut(scoped, catalog, omissions)
 	if err != nil {
 		return View{}, err
-	}
-	omissions = append([]graph.NotIncludedAsset(nil), omissions...)
-	omissions = mergeFindings(cut, scoped, omissions)
-	if len(omissions) > 0 && cut.Completeness() == graph.CutComplete {
-		// AssembleCut keeps the completeness it was given when it excludes
-		// nobody. A non-empty omission list is a partial cut (CUT-4).
-		cut, err = graph.AssembleCut(scoped, catalog, graph.CutPartial)
-		if err != nil {
-			return View{}, err
-		}
 	}
 	evals, err := memberEvals(eval, scoped, declared, basis, stopped, assetOf)
 	if err != nil {
 		return View{}, err
 	}
 	visible := visibleSnaps(scoped, cut)
+	visibleRoutes, err := routeViews(routes, visible, cut)
+	if err != nil {
+		return View{}, err
+	}
 	ref := graph.CutRef{
 		CutID: cut.ID(), Completeness: cut.Completeness(),
 		Members: cut.Members(), NotIncluded: sortOmissions(omissions),
@@ -444,7 +437,7 @@ func (s *Service) CaptureView(ctx context.Context, filter driver.Filter) (View, 
 	view := &View{
 		Ref: ref, Cut: cut, Members: cloneSnaps(visible), Catalog: catalog,
 		Evaluation: eval, Cursor: s.cursorAt(position),
-		Routes: routeViews(routes, visible, cut), Omissions: sortOmissions(omissions),
+		Routes: visibleRoutes, Omissions: sortOmissions(omissions),
 		Evals: evals, Overlay: overlay, Sources: sourcesNow, Filter: cloneFilter(filter),
 		Nodes: nodes, Elements: s.elementStates(declared, evals),
 	}
@@ -1164,7 +1157,7 @@ func memberEvals(eval v1.EvaluationContext, snaps []v1.Snapshot, declared map[st
 	return out, nil
 }
 
-func routeViews(routes []routeRec, snaps []v1.Snapshot, cut *graph.Cut) []driver.SettingRoute {
+func routeViews(routes []routeRec, snaps []v1.Snapshot, cut *graph.Cut) ([]driver.SettingRoute, error) {
 	excluded := map[v1.AssetID]bool{}
 	for _, id := range cut.Excluded() {
 		excluded[id] = true
@@ -1184,7 +1177,7 @@ func routeViews(routes []routeRec, snaps []v1.Snapshot, cut *graph.Cut) []driver
 		}
 		out = append(out, route.Route)
 	}
-	return out
+	return cloneValue(out)
 }
 
 func bindingCurrent(snap v1.Snapshot, route routeRec) bool {
@@ -1438,6 +1431,12 @@ func (s *Service) conflict(id v1.Digest) error {
 // when that history is not available. It waits under the caller context when
 // the cursor is current and no matching commit has landed.
 func (s *Service) Resume(ctx context.Context, cursor driver.Cursor, filter driver.Filter) (driver.Changes, error) {
+	return s.resume(ctx, cursor, filter, s.replayCut)
+}
+
+type cutReplay func(histRec, driver.Filter) (driver.SemanticCut, error)
+
+func (s *Service) resume(ctx context.Context, cursor driver.Cursor, filter driver.Filter, replay cutReplay) (driver.Changes, error) {
 	if err := ctx.Err(); err != nil {
 		return driver.Changes{}, err
 	}
@@ -1449,7 +1448,7 @@ func (s *Service) Resume(ctx context.Context, cursor driver.Cursor, filter drive
 	}
 	for {
 		s.mu.Lock()
-		changes, wait, err := s.collect(cursor, filter)
+		changes, wait, err := s.collect(cursor, filter, replay)
 		if err != nil || !wait {
 			s.mu.Unlock()
 			if err != nil {
@@ -1459,7 +1458,7 @@ func (s *Service) Resume(ctx context.Context, cursor driver.Cursor, filter drive
 		}
 		ch := make(chan struct{}, 1)
 		s.waiters = append(s.waiters, ch)
-		changes, wait, err = s.collect(cursor, filter)
+		changes, wait, err = s.collect(cursor, filter, replay)
 		if err != nil || !wait {
 			s.removeWaiter(ch)
 			s.mu.Unlock()
@@ -1480,7 +1479,7 @@ func (s *Service) Resume(ctx context.Context, cursor driver.Cursor, filter drive
 	}
 }
 
-func (s *Service) collect(cursor driver.Cursor, filter driver.Filter) (driver.Changes, bool, error) {
+func (s *Service) collect(cursor driver.Cursor, filter driver.Filter, replay cutReplay) (driver.Changes, bool, error) {
 	if cursor.Incarnation != s.incarnation {
 		return driver.Changes{Cursor: cursor, Resync: true}, false, nil
 	}
@@ -1517,7 +1516,10 @@ func (s *Service) collect(cursor driver.Cursor, filter driver.Filter) (driver.Ch
 		if rec.Position > last {
 			break
 		}
-		cut, err := s.replayCut(rec, filter)
+		cut, err := replay(rec, filter)
+		if errors.Is(err, errResumedCutExpired) {
+			return driver.Changes{Cursor: cursor, Resync: true}, false, nil
+		}
 		if err != nil {
 			return driver.Changes{}, false, err
 		}
@@ -1542,21 +1544,11 @@ func historyMatches(rec histRec, filter driver.Filter) bool {
 }
 
 func (s *Service) replayCut(rec histRec, filter driver.Filter) (driver.SemanticCut, error) {
-	snaps := filterSnaps(rec.Snapshots, filter)
-	completeness := graph.CutComplete
-	cut, err := graph.AssembleCut(snaps, s.catalog, completeness)
+	view, err := s.replayView(rec, filter)
 	if err != nil {
 		return driver.SemanticCut{}, err
 	}
-	routes := make([]driver.SettingRoute, 0)
-	for _, route := range rec.Routes {
-		routes = append(routes, route)
-	}
-	return driver.SemanticCut{
-		Ref:           graph.CutRef{CutID: cut.ID(), Completeness: cut.Completeness(), Members: cut.Members()},
-		Snapshots:     cloneSnaps(snaps),
-		SettingRoutes: routes,
-	}, nil
+	return semanticOf(view), nil
 }
 
 func (s *Service) signal() {
@@ -1579,9 +1571,16 @@ func (s *Service) removeWaiter(ch chan struct{}) {
 	s.waiters = out
 }
 
-func (s *Service) advance(changed v1.AssetID, snaps []v1.Snapshot, routes []driver.SettingRoute) {
+func (s *Service) advance(changed v1.AssetID, evaluate v1.MonotonicPoint) {
 	s.position++
-	s.history = append(s.history, histRec{Position: s.position, Changed: changed, Snapshots: cloneSnaps(snaps), Routes: routes})
+	snaps, _, known := s.consistent()
+	wall := s.wall()
+	s.history = append(s.history, histRec{
+		Position: s.position, Changed: changed, Snapshots: cloneSnaps(snaps),
+		Routes: append([]routeRec(nil), s.routes...), Omissions: omissionsFor(known, snaps, driver.Filter{}),
+		Evaluation:  v1.EvaluationContext{EvaluatedAt: wall, EvaluateMonotonic: evaluate},
+		CommittedAt: s.clock.Now(),
+	})
 	s.signal()
 }
 

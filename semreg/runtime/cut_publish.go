@@ -327,12 +327,16 @@ func (t *transaction) DeclareSettingRoute(route driver.SettingRoute) error {
 	if err := route.Validate(); err != nil {
 		return err
 	}
+	frozen, err := cloneValue(route)
+	if err != nil {
+		return err
+	}
 	t.session.mu.Lock()
 	defer t.session.mu.Unlock()
 	if t.closed {
 		return errors.New("runtime: the transaction is closed")
 	}
-	t.routes = append(t.routes, route)
+	t.routes = append(t.routes, frozen)
 	return nil
 }
 
@@ -698,7 +702,7 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	if err := s.admitLocked(session, staged, before, current); err != nil {
 		return err
 	}
-	s.advance(staged.batch.AssetID, s.currentLocked(), s.routesForLocked(staged.batch.AssetID))
+	s.advance(staged.batch.AssetID, mono)
 	delete(s.known, staged.batch.AssetID)
 	s.ownerOf[staged.batch.AssetID] = session.id
 	return nil
@@ -709,35 +713,6 @@ func (s *Service) publicationMono() (v1.MonotonicPoint, error) {
 		return point, nil
 	}
 	return s.liveMono()
-}
-
-func (s *Service) currentLocked() []v1.Snapshot {
-	var snaps []v1.Snapshot
-	for asset, kernel := range s.kernels {
-		if s.hidden[asset] {
-			continue
-		}
-		if cur, _, ok := kernel.Current(); ok {
-			snaps = append(snaps, cur)
-		}
-	}
-	return snaps
-}
-
-func (s *Service) routesForLocked(asset v1.AssetID) []driver.SettingRoute {
-	var snaps []v1.Snapshot
-	if kernel := s.kernels[asset]; kernel != nil {
-		if cur, _, ok := kernel.Current(); ok {
-			snaps = []v1.Snapshot{cur}
-		}
-	}
-	var routes []routeRec
-	for _, route := range s.routes {
-		if route.Asset == asset {
-			routes = append(routes, route)
-		}
-	}
-	return routeViews(routes, snaps, &graph.Cut{})
 }
 
 // acceptedSequence reports that this source's cursor already accepted the

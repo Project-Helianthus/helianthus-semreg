@@ -30,7 +30,7 @@ func publishOwnerCoefficient(t *testing.T, owner *ownerInstance, coefficient str
 	t.Helper()
 	ctx := context.Background()
 	old := owner.current
-	owner.current = v1.CandidateID("candidate:primary:published")
+	owner.current = v1.CandidateID("candidate:primary:published:" + coefficient)
 	tx, err := owner.session.Publisher().Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
