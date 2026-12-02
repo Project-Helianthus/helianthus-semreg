@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/call"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/identity"
@@ -26,6 +27,9 @@ type HostOptions struct {
 	// Statements are the trusted identity declarations of the embedding
 	// application.
 	Statements []OperatorIdentityStatement
+	// StartupBudget bounds a new startup or restart transition. Zero retains
+	// the lifecycle default. Existing stored deadlines and STOP are unchanged.
+	StartupBudget time.Duration
 }
 
 // HostCut is one captured cut of the installation tree with the scoped cut
@@ -111,6 +115,9 @@ func Open(ctx context.Context, inst life.Installation, factories ...driver.Facto
 // publication state under Installation.StateDir and assembles the runtime. It
 // constructs no instance: Start does.
 func OpenHost(ctx context.Context, inst life.Installation, options HostOptions, factories ...driver.Factory) (*Runtime, error) {
+	if options.StartupBudget < 0 {
+		return nil, fmt.Errorf("%w: startup budget", life.ErrInvalidConfig)
+	}
 	if inst.StateDir == "" {
 		return nil, errors.New("runtime: a state directory is required")
 	}
@@ -224,7 +231,7 @@ func OpenHost(ctx context.Context, inst life.Installation, options HostOptions, 
 	}
 	rt.sup, err = life.NewSupervisor(plan, life.Options{
 		Store: control, Recovery: hostRecovery{Recovery: rt.recovery, install: rt.install},
-		Publication: rt.pub, Incarnation: incarnation,
+		Publication: rt.pub, Incarnation: incarnation, StartupBudget: options.StartupBudget,
 	})
 	if err != nil {
 		return nil, err

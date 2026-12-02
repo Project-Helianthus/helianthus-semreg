@@ -531,7 +531,7 @@ func (s *Service) stepRestart(d *driverState, t Transition) (bool, time.Duration
 			next.Phase = PhaseActive
 			next.Epoch, next.Generation = live.corr.Epoch, live.corr.Generation
 			next.NativeClosePending, next.SemanticCleanupPending = true, true
-			next.DeadlineUTC = s.now().Add(s.budget).UTC()
+			next.DeadlineUTC = s.now().Add(s.startupBudget).UTC()
 			if err := s.commitCurrent(d, next); err != nil {
 				return s.retryLater()
 			}
@@ -594,7 +594,7 @@ func (s *Service) stepStart(d *driverState, t Transition) (bool, time.Duration) 
 		next.Generation = 1
 		next.NativeClosePending, next.SemanticCleanupPending = true, true
 		if next.DeadlineUTC.IsZero() {
-			next.DeadlineUTC = s.now().Add(s.budget).UTC()
+			next.DeadlineUTC = s.now().Add(s.startupBudget).UTC()
 		}
 		if err := s.commitCurrent(d, next); err != nil {
 			return s.retryLater()
@@ -866,7 +866,7 @@ func (s *Service) isFenced(d *driverState, a *attempt) bool {
 // durable desired RUNNING and no typed work. It persists nothing; a STOP or
 // RESTART accepted meanwhile synthesizes its cancellation as typed work.
 func (s *Service) runUntyped(d *driverState) {
-	deadline := s.now().Add(s.budget)
+	deadline := s.now().Add(s.startupBudget)
 	corr := LifecycleCorrelation{InstanceID: d.id, Epoch: s.newEpoch(d), Generation: 1}
 	a := s.newAttempt(corr, deadline, 0)
 	defer a.cancel()
