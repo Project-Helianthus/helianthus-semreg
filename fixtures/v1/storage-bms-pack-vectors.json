@@ -7,12 +7,12 @@
         "loss": "unknown",
         "native_owner": "helianthus-docs-canbus",
         "physical_qualified": false,
-        "qualification": "synthetic_offline_selected_interface_only",
+        "qualification": "declared_by_specification",
         "source_refs": [
           "can_docs",
           "canbusreg"
         ],
-        "state": "candidate"
+        "state": "qualified"
       },
       {
         "control_route": false,
@@ -20,7 +20,7 @@
         "loss": "unknown",
         "native_owner": "helianthus-docs-modbus",
         "physical_qualified": false,
-        "qualification": "observation_fixture_no_runtime_or_command",
+        "qualification": "managed_factory_instance_registration_unbound",
         "source_refs": [
           "rs485_docs",
           "modbusreg"
@@ -31,11 +31,11 @@
         "id": "storage.mapping.eebus",
         "loss": "unknown",
         "native_owner": "helianthus-docs-eebus",
-        "qualification": "unresolved",
+        "qualification": "declared_by_specification",
         "source_refs": [
           "eebus_ledger"
         ],
-        "state": "unknown_pending_normative_source"
+        "state": "qualified"
       }
     ],
     "counter_policy": {
@@ -823,7 +823,7 @@
       },
       {
         "id": "canbusreg",
-        "revision": "8c827ea26ffbad8b50aba2c6ae89028622ba4343"
+        "revision": "f7faed93c81332c0878fc1c12feca1c86d1475a8"
       },
       {
         "id": "rs485_docs",
@@ -831,11 +831,11 @@
       },
       {
         "id": "modbusreg",
-        "revision": "f1e593995576fdfbbc64fd879b47abff8bd2cc0e"
+        "revision": "8ff4076ceacc61592798f10cd8a4a81cc13f1592"
       },
       {
         "id": "eebus_ledger",
-        "revision": "81cd647c834e88c88a3c82ef9fbc5a0194f6b0f1"
+        "revision": "28199bfebed14935fef4cbcf3c4f425fb15213ea"
       },
       {
         "id": "matter_draft",

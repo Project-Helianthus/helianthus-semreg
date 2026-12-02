@@ -18,8 +18,8 @@
       {"id": "growatt_docs_modbus", "revision": "7ba9c333539c4381c06584cab0dc86c7e9280767"},
       {"id": "growatt_modbusreg", "revision": "7853d903970a4fdded35abaef01fe30f7e93be6a"},
       {"id": "fronius_docs_modbus", "revision": "f0292b6dee164b78c2ec06849e214839f55abd18"},
-      {"id": "fronius_modbusreg", "revision": "1e2cea375f415847fb70cb8a181cdd1285543eca"},
-      {"id": "eebus_ledger", "revision": "81cd647c834e88c88a3c82ef9fbc5a0194f6b0f1"},
+      {"id": "fronius_modbusreg", "revision": "8ff4076ceacc61592798f10cd8a4a81cc13f1592"},
+      {"id": "eebus_ledger", "revision": "28199bfebed14935fef4cbcf3c4f425fb15213ea"},
       {"id": "eebus_m625_donor", "revision": "cedf238e34f879815ba773e9cd76b2b31c2822a3"},
       {"id": "matter_draft", "revision": "29b4768a513cf566011ab8cd60df1bc495204953"}
     ],
@@ -192,9 +192,9 @@
       ]
     },
     "candidate_mappings": [
-      {"id":"pv.mapping.growatt.protocol_ii","native_owner":"helianthus-docs-modbus","source_refs":["growatt_docs_modbus","growatt_modbusreg"],"state":"candidate","qualification":"blocked_docs_modbus_143_modbusreg_196","applicability":"tl3_x_offsets_59_124_unresolved","loss":"unknown"},
-      {"id":"pv.mapping.fronius.readiness","native_owner":"helianthus-docs-modbus","source_refs":["fronius_docs_modbus","fronius_modbusreg"],"state":"candidate","qualification":"offline_candidate_live_qualified_false","live_qualified":false,"write_authority":false,"loss":"unknown"},
-      {"id":"pv.mapping.eebus","native_owner":"helianthus-docs-eebus","source_refs":["eebus_ledger","eebus_m625_donor"],"state":"unknown_pending_normative_source","qualification":"unresolved","loss":"unknown"}
+      {"id":"pv.mapping.growatt.protocol_ii","native_owner":"helianthus-docs-modbus","source_refs":["growatt_docs_modbus","growatt_modbusreg"],"state":"candidate","qualification":"exact_device_build_protocol_tuple_unresolved","applicability":"tl3_x_offsets_59_124_unresolved","loss":"unknown"},
+      {"id":"pv.mapping.fronius.readiness","native_owner":"helianthus-docs-modbus","source_refs":["fronius_docs_modbus","fronius_modbusreg"],"state":"candidate","qualification":"flavor_specific_semantic_mapping_absent","live_qualified":false,"write_authority":false,"loss":"unknown"},
+      {"id":"pv.mapping.eebus","native_owner":"helianthus-docs-eebus","source_refs":["eebus_ledger","eebus_m625_donor"],"state":"qualified","qualification":"declared_by_specification","loss":"unknown"}
     ]
   },
   "vectors": [

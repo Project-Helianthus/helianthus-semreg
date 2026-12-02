@@ -7,7 +7,7 @@ for protocol-neutral semantic contracts.
 byte-for-byte copy of `api/v1/packs/pv-inverter-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units; its SHA-256 is
-`9d9e8ad698080d202a2addb8478f5163dd320c31b00f23c409f06c91d077c807`.
+`4496929add2a0288cefb377158803e0004619bede18f43c48bc0d76fe4c8ec5f`.
 The generated energy is in `unit.joule` with a maximum of 3.6 × 10^18 and the
 inverter temperature in `unit.kelvin` from 223.15 to 473.15. Per-phase
 apparent power and reactive power, and per-string `pv.dc.energy` in
@@ -37,7 +37,7 @@ and `api/v1/packs/storage-bms-contract-tables.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units, for `helianthus.pack.storage@1.1.0`; their SHA-256 values are
 respectively
-`cdea0fe6653cc9e71a2cefdea7716854e25d652faf9e088f973fc1fd97822409` and
+`57e2bc323d25156828bcca161a1f7ee13b91e6039f2f3524b9e0bf48befc7ccd` and
 `764fa0f757f3aea45751e02fc6b6e24ed8a6663f9f8db8de914a39fec7cb9c0e`.
 [The storage owner bounds](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/320)
 add six routing vectors. The runtime executes them with owner-advertised limits
@@ -86,7 +86,7 @@ or live authority.
 byte-for-byte copy of `api/v1/packs/thermal-hvac-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the
 accepted thermal placement and [room supported modes](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/343). Its SHA-256 is
-`715789d6bd6dd44ce608a1b7e09cbe2c5e6b6a6dbbabbed5d94cd1f36a00d62a`;
+`da2219529b217775d49ce261c9c18f8eb0ccbdb0c378fa71b9efa7a305febe2a`;
 `TestThermalMachineFixtureVectors` compares the digest of the copy with the
 digest of the approved preimage it holds. The fixture declares 271 fields, twenty-one
 resource dimensions, twenty-one services, eighty-seven capabilities and fifteen relation
@@ -111,7 +111,7 @@ is a byte-for-byte copy of
 `api/v1/packs/infrastructure-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units. Its SHA-256 is
-`948d6a747399db19cfdff8265a8f7cca4931888e0316de2f98f6f94c9089b33a`.
+`dd0e718ccd2d516e46735869ab9c24ccafb5c1be22c65eae219baf971ecafcbc`.
 The import and export energy are in `unit.joule` with a maximum of
 3.6 × 10^18. Line-to-line voltage is `infrastructure.ac.voltage_line_line`
 on `infrastructure.dimension.line_pair`, with that dimension, its service

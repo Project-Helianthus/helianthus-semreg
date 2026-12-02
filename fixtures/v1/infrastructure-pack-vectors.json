@@ -58,7 +58,7 @@
       },
       {
         "id": "eebus_ledger",
-        "revision": "81cd647c834e88c88a3c82ef9fbc5a0194f6b0f1"
+        "revision": "28199bfebed14935fef4cbcf3c4f425fb15213ea"
       },
       {
         "id": "eebus_m625_donor",
@@ -2418,8 +2418,8 @@
           "eebus_ledger",
           "eebus_m625_donor"
         ],
-        "state": "unknown_pending_normative_source",
-        "qualification": "unresolved",
+        "state": "qualified",
+        "qualification": "declared_by_specification",
         "control_route": "none",
         "live_authority": false,
         "loss": "unknown"
@@ -2431,7 +2431,7 @@
           "matter_draft"
         ],
         "state": "candidate_design_input_only",
-        "qualification": "not_conformance",
+        "qualification": "runtime_mapping_not_selected",
         "control_route": "none",
         "live_authority": false,
         "loss": "unknown"
@@ -2552,8 +2552,8 @@
         "mutations": [
           {
             "op": "set",
-            "path": "candidate_mappings.2.state",
-            "value": "qualified"
+            "path": "candidate_mappings.2.qualification",
+            "value": "conformant"
           }
         ]
       },
