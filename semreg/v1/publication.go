@@ -395,12 +395,16 @@ func (k *PublicationKernel) replayResult(key cursorKey) (Snapshot, []byte, error
 // Apply validates and applies one complete patch. publicationMonotonic is an
 // explicit caller-supplied point; the kernel never reads an implicit clock.
 func (k *PublicationKernel) Apply(batch PublicationBatch, publicationMonotonic MonotonicPoint) (Snapshot, []byte, error) {
+	return k.applyEntry(batch, publicationMonotonic, true)
+}
+
+func (k *PublicationKernel) applyEntry(batch PublicationBatch, publicationMonotonic MonotonicPoint, admission bool) (Snapshot, []byte, error) {
 	if k == nil {
 		return Snapshot{}, nil, errID(InvalidValue, "publication kernel")
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.applyLocked(batch, publicationMonotonic, true)
+	return k.applyLocked(batch, publicationMonotonic, admission)
 }
 
 func (k *PublicationKernel) applyLocked(batch PublicationBatch, publicationMonotonic MonotonicPoint, admission bool) (Snapshot, []byte, error) {
