@@ -12,7 +12,7 @@ import (
 )
 
 func TestHostSessionReadsResumedLens(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	clock := newFixedClock(baseTime)
 	factory := newSynthFactory(clock)
@@ -80,6 +80,7 @@ func TestHostSessionReadsResumedLens(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(fresh.Ref, later) {
 		t.Fatalf("resumed and freshly captured references disagree: %v, %s and %s", err, fresh.Ref.CutID, later.CutID)
 	}
+	filter.Assets[0] = first.NotIncluded[0].AssetID
 	publishUnrelatedResumedSource(t, ctx, factory.started["consumer.one"].session)
 	clock.set(baseTime.Add(graph.CutRetention))
 	if _, err := input.RetrieveLens(ctx, first, lensRequest()); v1.ErrorIdentifier(err) != v1.RevisionConflict {

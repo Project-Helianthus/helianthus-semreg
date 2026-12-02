@@ -17,6 +17,7 @@ var errResumedCutExpired = errors.New("runtime: resumed cut expired")
 // ResumeViews returns the history represented by Resume together with the
 // exact scoped graph bodies that the caller may retain for session reads.
 func (h *hostCuts) ResumeViews(ctx context.Context, cursor driver.Cursor, filter driver.Filter) (driver.Changes, []tree.CutView, error) {
+	filter = cloneFilter(filter)
 	var views []tree.CutView
 	changes, err := h.svc.resume(ctx, cursor, filter, func(rec histRec, filter driver.Filter) (driver.SemanticCut, error) {
 		if expiry := h.svc.replayExpiryLocked(rec.Position, filter); !expiry.IsZero() && !h.svc.clock.Now().Before(expiry) {
