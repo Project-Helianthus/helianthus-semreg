@@ -656,8 +656,8 @@ type TypedField struct {
 	Value Value        `json:"value"`
 }
 
-// FieldRecord contains 1 through 64 uniquely named scalar fields sorted by ID.
-// Collections of records preserve their sequence, including absent fields.
+// FieldRecord contains 1 through 64 uniquely named fields sorted by ID.
+// Record lists preserve their sequence and allow up to three list levels.
 type FieldRecord []TypedField
 
 // PredicateOp is a comparison a pack validator evaluates against a fact.

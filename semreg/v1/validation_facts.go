@@ -34,7 +34,9 @@ func (s Symbol) Validate() error {
 	return bestError(s.Namespace.Validate(), value)
 }
 func (q Quantity) Validate() error { return bestError(q.Number.Validate(), q.Unit.Validate()) }
-func (v Value) Validate() error {
+func (v Value) Validate() error    { return v.validate(0) }
+
+func (v Value) validate(recordDepth int) error {
 	var errs []error
 	count := 0
 	if v.Quantity != nil {
@@ -62,7 +64,7 @@ func (v Value) Validate() error {
 	}
 	if v.Records != nil {
 		count++
-		errs = append(errs, validateRecordList(*v.Records))
+		errs = append(errs, validateRecordList(*v.Records, recordDepth+1))
 	}
 	if count != 1 {
 		errs = append(errs, errID(InvalidValue, "value payload"))

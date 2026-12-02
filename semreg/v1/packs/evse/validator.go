@@ -114,6 +114,9 @@ func (v validator) ValidateCapability(c semreg.CapabilityInstance) error {
 	if c.Definition.ID == curveCapability && len(c.Constraints) != 0 {
 		return v.constraintsOK(c.Constraints, []semreg.DefinitionID{curveSlotCountMax})
 	}
+	if c.Definition.ID == tariffCapability {
+		return validateTariffConstraints(v, c.Constraints)
+	}
 	return v.constraintsOK(c.Constraints, s.constraints)
 }
 func (v validator) ValidateField(r semreg.DefinitionRef, f semreg.TypedField) error {
@@ -156,6 +159,9 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 			}
 			if id == curveOperation {
 				return withinCurveSlotCount(c, fs)
+			}
+			if id == tariffOperation {
+				return withinTariffLimits(c, fs)
 			}
 			return nil
 		}
@@ -356,6 +362,9 @@ func (v validator) EvaluateReadback(i operation.Intent, c semreg.FactCandidate) 
 	if err := v.ValidateFact(c.Key, c.Value); err != nil {
 		return operation.ReadbackInconclusive, nil
 	}
+	if i.ExpectedEffect.Fact.FactID == tariffIntervalsField {
+		return compareTariffIntervals(*c.Value.Records, *i.ExpectedEffect.Expected.Records), nil
+	}
 	if i.ExpectedEffect.Fact.FactID == curveRecordsField && i.ExpectedEffect.Operator == semreg.PredicateContains {
 		return compareCurveRecords(*c.Value.Records, *i.ExpectedEffect.Expected.Records), nil
 	}
@@ -433,7 +442,7 @@ func valueOK(s fieldSpec, v semreg.Value) error {
 		if strings.HasPrefix(string(s.id), coordinationPrefix+"key.") && !nonnegativeInteger(v) {
 			return fail(semreg.InvalidValue, "evse coordination identifier")
 		}
-		if (s.id == coordinationPrefix+"peer.counter" || s.id == curveSlotCountMax) && !nonnegativeInteger(v) {
+		if (s.id == coordinationPrefix+"peer.counter" || s.id == curveSlotCountMax || tariffCountField(s.id)) && !nonnegativeInteger(v) {
 			return fail(semreg.InvalidValue, "evse coordination count")
 		}
 		if s.id == coordinationPrefix+"curve.duration" && compare(v.Quantity.Number, semreg.Decimal{Coefficient: "0"}) <= 0 {
@@ -452,6 +461,21 @@ func valueOK(s fieldSpec, v semreg.Value) error {
 			return fail(semreg.InvalidValue, "evse boolean")
 		}
 		return nil
+	}
+	if s.id == tariffIntervalsField {
+		_, err := parseTariffIntervals(*v.Records)
+		return err
+	}
+	switch s.id {
+	case tariffTiersField:
+		_, err := parseTariffTiers(*v.Records)
+		return err
+	case tariffBoundariesField:
+		_, err := parseTariffBoundaries(*v.Records)
+		return err
+	case tariffIncentivesField:
+		_, err := parseTariffIncentives(*v.Records)
+		return err
 	}
 	if s.id == curveRecordsField {
 		return validateCurveRecords(*v.Records)

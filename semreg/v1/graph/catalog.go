@@ -30,7 +30,7 @@ const CatalogOrder = "owner kind, pack id, pack version, element id, element ver
 // copy of the accepted catalog. Load accepts no other bytes, and a
 // graph-enforced registry of the root package accepts no catalog with another
 // digest.
-const PinnedDigest semreg.Digest = "sha256:c17b4160111a048f5ea1948cbbd0d986948dbafe5efe39462c6a0cf2d9c10787"
+const PinnedDigest semreg.Digest = "sha256:7ffa02f368548d81e902666b2c40dbbcfca62d4fef8fd63ad192f54806139199"
 
 // Status is the document status.
 type Status string

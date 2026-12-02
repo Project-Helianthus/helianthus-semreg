@@ -264,7 +264,8 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if vehicle && (completion.ReadbackSnapshot == nil ||
 		vehicleTopology(*completion.ReadbackSnapshot, request.Operation, resource) != vehicleTopology(snap, request.Operation, resource) ||
 		!vehicleGrantCurrent(*completion.ReadbackSnapshot, admittedRoute, selection, resource) ||
-		vehicleCurvePopulated(*completion.ReadbackSnapshot, admittedRoute, vehicleEffect)) {
+		vehicleCurvePopulated(*completion.ReadbackSnapshot, admittedRoute, vehicleEffect) ||
+		vehicleTariffPopulated(*completion.ReadbackSnapshot, admittedRoute, vehicleEffect)) {
 		qualified = false
 	}
 	if !qualified && (vehicle || phase && completion.Readback != nil && !completion.Readback.NoCandidate()) {

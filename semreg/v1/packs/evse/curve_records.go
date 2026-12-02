@@ -128,13 +128,13 @@ func withinCurveSlotCount(capability semreg.CapabilityInstance, arguments []semr
 	if list, grouped := argumentField(curveRecordsField, arguments); grouped {
 		count = len(curvePatchSlots(*list.Value.Records))
 	}
-	if !fitsCurveSlotCount(count, limit.Value.Quantity) {
+	if !fitsAdvertisedCount(count, limit.Value.Quantity) {
 		return fail(semreg.BoundsExceeded, "evse advertised curve slot count")
 	}
 	return nil
 }
 
-func fitsCurveSlotCount(count int, limit *semreg.Quantity) bool {
+func fitsAdvertisedCount(count int, limit *semreg.Quantity) bool {
 	return rat(limit.Number).Cmp(new(big.Rat).SetInt64(int64(count))) >= 0
 }
 
@@ -158,5 +158,5 @@ func CurvePatchFits(observed, requested semreg.Value, constraints []semreg.Typed
 			slots[key.Value.Quantity.Number] = struct{}{}
 		}
 	}
-	return fitsCurveSlotCount(len(slots), limit.Value.Quantity)
+	return fitsAdvertisedCount(len(slots), limit.Value.Quantity)
 }

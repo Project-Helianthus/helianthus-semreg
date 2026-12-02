@@ -29,15 +29,15 @@ func TestVehicleCurveGroupedPatchReachesOneOwner(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := vehicleSpec(t, vector, fixture)
 			key := vehicleFact(spec.resource, coord+"curve.records", selector("series", vector.Input.Route.Selector))
-			spec.initialFacts = []initialFact{{key, curveRecords(curveSlotRecord("1", "1"), curveSlotRecord("3", "6"))}}
+			spec.initialFacts = []initialFact{{key, fieldRecords(curveSlotRecord("1", "1"), curveSlotRecord("3", "6"))}}
 			spec.constraints = []semreg.TypedField{{ID: coord + "curve.slot_count_max", Value: qty("3", "unit.one")}}
 			rig := newRig(t, spec)
 			t.Cleanup(rig.unregister)
 			p := rig.plant
-			args := groupedCurveArguments(vector.Input.Route.Selector, curveRecords(requested...))
+			args := groupedCurveArguments(vector.Input.Route.Selector, fieldRecords(requested...))
 			request := p.request(args, 20*time.Second)
 			before, route := p.snapshot, p.settingRoute(nil)
-			later := p.laterFactReplacing(key, curveRecords(tc.observed...), rig.now.Add(3*time.Second), "candidate:effect", "2", []semreg.CandidateID{"candidate:initial:0"})
+			later := p.laterFactReplacing(key, fieldRecords(tc.observed...), rig.now.Add(3*time.Second), "candidate:effect", "2", []semreg.CandidateID{"candidate:initial:0"})
 			if tc.foreign {
 				for i := range later.Facts {
 					for j := range later.Facts[i].Candidates {
@@ -57,7 +57,7 @@ func TestVehicleCurveGroupedPatchReachesOneOwner(t *testing.T) {
 			calls, sent := rig.exec.counts()
 			dispatch := rig.exec.last
 			if calls != 1 || sent != 1 || dispatch.Route != route.Route || !reflect.DeepEqual(dispatch.Request.Arguments, args) ||
-				!reflect.DeepEqual(dispatch.ExpectedEffect.Fact, key) || !reflect.DeepEqual(dispatch.ExpectedEffect.Expected, curveRecords(requested...)) ||
+				!reflect.DeepEqual(dispatch.ExpectedEffect.Fact, key) || !reflect.DeepEqual(dispatch.ExpectedEffect.Expected, fieldRecords(requested...)) ||
 				result.KernelOutcome != tc.outcome {
 				t.Fatalf("grouped curve result %+v, calls %d, sends %d, dispatch %+v", result, calls, sent, dispatch)
 			}
@@ -85,19 +85,19 @@ func TestVehicleCurveGroupedPatchRefusesInvalidMemberAndUnobservedOwner(t *testi
 			spec := vehicleSpec(t, vector, fixture)
 			if tc.observed {
 				key := vehicleFact(spec.resource, coord+"curve.records", selector("series", vector.Input.Route.Selector))
-				spec.initialFacts = []initialFact{{key, curveRecords(curveSlotRecord("1", "1"))}}
+				spec.initialFacts = []initialFact{{key, fieldRecords(curveSlotRecord("1", "1"))}}
 			}
 			if tc.limited {
 				spec.constraints = []semreg.TypedField{{ID: coord + "curve.slot_count_max", Value: qty("1", "unit.one")}}
 			}
 			if tc.full {
-				spec.initialFacts[0].value = curveRecords(curveSlotRecord("1", "1"), curveSlotRecord("3", "6"))
+				spec.initialFacts[0].value = fieldRecords(curveSlotRecord("1", "1"), curveSlotRecord("3", "6"))
 				spec.constraints = []semreg.TypedField{{ID: coord + "curve.slot_count_max", Value: qty("2", "unit.one")}}
 			}
 			rig := newRig(t, spec)
 			t.Cleanup(rig.unregister)
 			p := rig.plant
-			args := groupedCurveArguments(vector.Input.Route.Selector, curveRecords(curveSlotRecord("1", "3"), last))
+			args := groupedCurveArguments(vector.Input.Route.Selector, fieldRecords(curveSlotRecord("1", "3"), last))
 			rig.use([]driver.SettingRoute{p.settingRoute(nil)}, p.snapshot)
 			result := rig.invoke(context.Background(), p.request(args, 20*time.Second))
 			assertIdle(t, rig.exec)
@@ -108,7 +108,7 @@ func TestVehicleCurveGroupedPatchRefusesInvalidMemberAndUnobservedOwner(t *testi
 	}
 }
 
-func curveRecords(records ...semreg.FieldRecord) semreg.Value {
+func fieldRecords(records ...semreg.FieldRecord) semreg.Value {
 	return semreg.Value{Kind: semreg.ValueRecords, Records: &records}
 }
 
@@ -134,7 +134,7 @@ func TestVehicleCurveDeletionReadbackCountsAggregateSlots(t *testing.T) {
 	spec := vehicleSpec(t, vector, fixture)
 	series := vector.Input.Route.Selector
 	key := vehicleFact(spec.resource, vehicleCurveRecords, selector("series", series))
-	spec.initialFacts = []initialFact{{key, curveRecords(curveSlotRecord("1", "3"))}}
+	spec.initialFacts = []initialFact{{key, fieldRecords(curveSlotRecord("1", "3"))}}
 	rig := newRig(t, spec)
 	t.Cleanup(rig.unregister)
 	for _, tc := range []struct {
@@ -149,5 +149,35 @@ func TestVehicleCurveDeletionReadbackCountsAggregateSlots(t *testing.T) {
 		if populated := vehicleCurvePopulated(rig.plant.snapshot, rig.plant.settingRoute(nil).Route, effect); populated != tc.populated {
 			t.Fatalf("aggregate population = %t for %v, want %t", populated, tc.key, tc.populated)
 		}
+	}
+}
+
+func TestVehicleCurveGroupedPatchRequiresExplicitSelectorsAndTruePresence(t *testing.T) {
+	fixture := loadVehicleFixture(t)
+	vector := fixture.Vectors[0]
+	spec := vehicleSpec(t, vector, fixture)
+	key := vehicleFact(spec.resource, vehicleCurveRecords, selector("series", vector.Input.Route.Selector))
+	spec.initialFacts = []initialFact{{key, fieldRecords(curveSlotRecord("1", "1"))}}
+	spec.constraints = []semreg.TypedField{{ID: coord + "curve.slot_count_max", Value: qty("1", "unit.one")}}
+	base := groupedCurveArguments(vector.Input.Route.Selector, fieldRecords(curveSlotRecord("1", "3")))
+	for _, tc := range []struct {
+		name string
+		args []semreg.TypedField
+	}{
+		{"missing presence flag", []semreg.TypedField{base[0], base[2]}},
+		{"missing series selector", base[:2]},
+		{"aggregate in a deletion", []semreg.TypedField{base[0], {ID: base[1].ID, Value: booleanValue(false)}, base[2]}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newRig(t, spec)
+			t.Cleanup(rig.unregister)
+			p := rig.plant
+			rig.use([]driver.SettingRoute{p.settingRoute(nil)}, p.snapshot)
+			result := rig.invoke(context.Background(), p.request(tc.args, 20*time.Second))
+			assertIdle(t, rig.exec)
+			if result.KernelOutcome != operation.OutcomeRejected || result.Delivery != operation.DeliveryNotSent {
+				t.Fatalf("grouped curve selector result %+v", result)
+			}
+		})
 	}
 }

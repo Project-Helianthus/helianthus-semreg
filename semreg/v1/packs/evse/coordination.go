@@ -44,8 +44,11 @@ func mergeCoordination() {
 		for _, name := range spec.patch {
 			parameters = append(parameters, coordinationField(name))
 		}
-		if id == curveOperation {
+		switch id {
+		case curveOperation:
 			parameters = append(parameters, curveRecordsField)
+		case tariffOperation:
+			parameters = append(parameters, tariffIntervalsField)
 		}
 		sort.Slice(parameters, func(i, j int) bool { return parameters[i] < parameters[j] })
 		operationParameters[id] = parameters
@@ -87,6 +90,12 @@ func (s coordinationSpec) validateArguments(v validator, id semreg.DefinitionID,
 			return fail(semreg.InvalidValue, "evse grouped curve arguments")
 		}
 		return validateCurvePatch(*args["curve.records"].Records)
+	}
+	if id == tariffOperation && args["tariff.interval_records"].Records != nil {
+		if len(args) != 3 || len(*args["tariff.interval_records"].Records) == 0 {
+			return fail(semreg.InvalidValue, "evse grouped tariff arguments")
+		}
+		return nil
 	}
 	for _, key := range s.selectors {
 		if args["key."+key].Quantity == nil {
@@ -197,6 +206,11 @@ func CoordinationEffects(ref semreg.DefinitionRef, vehicle semreg.ResourceID, ar
 	if group, present := args["curve.records"]; present {
 		effect.Fact = vehicleKey("curve.records", vehicle, root, args)
 		effect.Operator, effect.Expected = semreg.PredicateContains, group
+		return setting, effect, effect.Validate()
+	}
+	if group, present := args["tariff.interval_records"]; present {
+		effect.Fact = vehicleKey("tariff.interval_records", vehicle, root, args)
+		effect.Expected = group
 		return setting, effect, effect.Validate()
 	}
 	if *args[spec.presence].Boolean {
