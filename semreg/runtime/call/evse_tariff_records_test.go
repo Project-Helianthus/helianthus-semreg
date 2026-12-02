@@ -149,3 +149,27 @@ func TestVehicleTariffDeletionRejectsContradictoryAggregate(t *testing.T) {
 		t.Fatalf("contradictory tariff deletion result %+v, calls %d, sends %d", result, calls, sent)
 	}
 }
+
+func TestVehicleTariffGroupCannotUseDescriptionOwner(t *testing.T) {
+	fixture := loadVehicleFixture(t)
+	for _, vector := range fixture.Vectors {
+		if vector.ID != "change_vehicle_tariff_description-patch" {
+			continue
+		}
+		spec := vehicleSpec(t, vector, fixture)
+		rig := newRig(t, spec)
+		t.Cleanup(rig.unregister)
+		p := rig.plant
+		args := groupedTariffArguments(vector.Input.Route.Selector, fieldRecords(tariffIntervalRecord("0", "4", "1")))
+		args[2].ID = coord + "tariff.description_present"
+		args[1], args[2] = args[2], args[1]
+		rig.use([]driver.SettingRoute{p.settingRoute(nil)}, p.snapshot)
+		result := rig.invoke(context.Background(), p.request(args, 20*time.Second))
+		assertIdle(t, rig.exec)
+		if result.KernelOutcome != operation.OutcomeRejected || result.Delivery != operation.DeliveryNotSent {
+			t.Fatalf("description holder admitted interval replacement: %+v", result)
+		}
+		return
+	}
+	t.Fatal("missing observed tariff description route")
+}
