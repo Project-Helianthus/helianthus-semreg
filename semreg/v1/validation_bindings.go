@@ -23,7 +23,7 @@ func validateEvidence(e EvidenceRef) error {
 	return bestError(syntax, access, enum)
 }
 
-// Validate checks the evidence arm and its required identifiers.
+// Validate checks evidence identifiers, digest and access classification.
 func (e EvidenceRef) Validate() error { return validateEvidence(e) }
 func compareEvidence(a, b EvidenceRef) int {
 	ak := string(a.Owner) + "\x00" + string(a.Kind) + "\x00" + string(a.Contract) + "\x00" + string(a.Digest)

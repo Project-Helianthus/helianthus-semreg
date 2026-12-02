@@ -180,7 +180,7 @@ func (t TimePoint) Validate() error {
 	return bestError(t.ClockID.Validate(), timeErr)
 }
 
-// Validate checks the monotonic clock epoch and tick value.
+// Validate checks the monotonic clock epoch and nanosecond count.
 func (m MonotonicPoint) Validate() error {
 	var timeErr error
 	if _, ok := u64(m.Nanoseconds); !ok {
@@ -454,7 +454,7 @@ func (c FactCandidate) Validate() error {
 	return bestError(errs...)
 }
 
-// Validate checks the retained observation identity, evidence and lifetime.
+// Validate checks the retained-observation contract, removal reason and candidate.
 func (r RetainedObservationRecord) Validate() error {
 	return bestError(func() error {
 		if r.Contract != ContractRetainedObservationV1 {

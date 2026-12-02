@@ -647,7 +647,7 @@ func (f CutFinding) Validate() error {
 	return nil
 }
 
-// Validate checks the exact relation identity, resolved state and coherence.
+// Validate checks the exact relation identity, assertion state and coherence.
 func (r CutRelation) Validate() error {
 	if err := r.AssetID.Validate(); err != nil {
 		return err
