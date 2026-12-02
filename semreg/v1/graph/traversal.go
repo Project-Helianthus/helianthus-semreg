@@ -457,14 +457,15 @@ func lensDefinitions(catalog *Catalog, lens Lens) ([]semreg.DefinitionRef, error
 	}
 	var out []semreg.DefinitionRef
 	for _, ref := range lens.Relations {
-		definition, ok := ref.DefinitionRef()
-		if !ok {
+		element, ok := catalog.Entry(ref)
+		if !ok || element.ElementKind != KindRelation || element.Disposition != DispositionMember || element.Relation == nil {
 			return nil, readError(semreg.MembershipMissing, "lens relation")
 		}
-		if _, ok := memberRelation(catalog, definition); !ok {
-			return nil, readError(semreg.MembershipMissing, "lens relation")
+		// The lens catalog includes core relations. Published graph instances
+		// use pack-owned DefinitionRef keys, so only those can be followed.
+		if definition, ok := ref.DefinitionRef(); ok {
+			out = append(out, definition)
 		}
-		out = append(out, definition)
 	}
 	return sortDefinitions(out), nil
 }
