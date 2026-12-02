@@ -181,3 +181,39 @@ func TestVehicleCurveGroupedPatchRequiresExplicitSelectorsAndTruePresence(t *tes
 		})
 	}
 }
+
+func TestVehicleCurveGroupedPatchAcceptsAdvertisedLargeGroup(t *testing.T) {
+	fixture := loadVehicleFixture(t)
+	vector := fixture.Vectors[0]
+	spec := vehicleSpec(t, vector, fixture)
+	series := vector.Input.Route.Selector
+	key := vehicleFact(spec.resource, vehicleCurveRecords, selector("series", series))
+	spec.initialFacts = []initialFact{{key, fieldRecords(curveSlotRecord("1", "1"))}}
+	spec.constraints = []semreg.TypedField{{ID: coord + "curve.slot_count_max", Value: qty("1024", "unit.one")}}
+	const count = 1024
+	records := make([]semreg.FieldRecord, count)
+	for i := range records {
+		coefficient, exponent := i, int32(0)
+		for coefficient > 0 && coefficient%10 == 0 {
+			coefficient /= 10
+			exponent++
+		}
+		row := curveSlotRecord("1", "3")
+		row[2].Value = qtyExp(itoa(coefficient), exponent, "unit.one")
+		records[i] = row
+	}
+	rig := newRig(t, spec)
+	t.Cleanup(rig.unregister)
+	p := rig.plant
+	args := groupedCurveArguments(series, fieldRecords(records...))
+	rig.use([]driver.SettingRoute{p.settingRoute(nil)}, p.snapshot)
+	rig.exec.complete = func(_ context.Context, d driver.Dispatch) (driver.Completion, error) {
+		return acknowledged(d), nil
+	}
+	result := rig.invoke(context.Background(), p.request(args, 20*time.Second))
+	calls, sent := rig.exec.counts()
+	if result.KernelOutcome != operation.OutcomeAcknowledgedUnverified || calls != 1 || sent != 1 ||
+		!reflect.DeepEqual(rig.exec.last.Request.Arguments, args) {
+		t.Fatalf("large group outcome %+v, calls %d, sends %d", result, calls, sent)
+	}
+}

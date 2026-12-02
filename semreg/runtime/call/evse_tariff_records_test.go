@@ -13,7 +13,7 @@ import (
 
 func TestVehicleTariffUnnumberedReplacement(t *testing.T) {
 	fixture, vector := tariffFixture(t)
-	first := tariffIntervalRecord("0", "", "3")
+	first := tariffIntervalWithAdjacentTiers("", false)
 	last := tariffIntervalRecord("2", "4", "5")
 	requested := fieldRecords(first, last)
 	for _, tc := range []struct {
@@ -22,7 +22,7 @@ func TestVehicleTariffUnnumberedReplacement(t *testing.T) {
 		constraint semreg.TypedField
 		outcome    operation.Outcome
 	}{
-		{"qualified effective intervals", fieldRecords(tariffIntervalRecord("0", "2", "3"), last), semreg.TypedField{}, operation.OutcomeApplied},
+		{"qualified effective intervals", fieldRecords(tariffIntervalWithAdjacentTiers("2", true), last), semreg.TypedField{}, operation.OutcomeApplied},
 		{"changed incentive", fieldRecords(first, tariffIntervalRecord("2", "4", "6")), semreg.TypedField{}, operation.OutcomeConflict},
 		{"missing interval", fieldRecords(tariffIntervalRecord("0", "2", "3")), semreg.TypedField{}, operation.OutcomeConflict},
 		{"numbered capability", requested, semreg.TypedField{ID: coord + "tariff.slot_ids_supported", Value: booleanValue(true)}, operation.OutcomeRejected},
@@ -95,6 +95,24 @@ func tariffIntervalRecord(start, end, rate string) semreg.FieldRecord {
 			})},
 		}),
 	})
+}
+
+func tariffIntervalWithAdjacentTiers(end string, explicitBoundary bool) semreg.FieldRecord {
+	slot := tariffIntervalRecord("0", end, "3")
+	tiers := slot[len(slot)-1].Value.Records
+	first := (*tiers)[0]
+	first = append(semreg.FieldRecord{{ID: coord + "key.tier", Value: qty("1", "unit.one")}}, first...)
+	if explicitBoundary {
+		bounds := first[1].Value.Records
+		(*bounds)[0] = append((*bounds)[0], semreg.TypedField{ID: coord + "tariff.upper_power", Value: qty("5", "unit.watt")})
+	}
+	second := tariffIntervalRecord("0", "", "4")
+	row := (*second[len(second)-1].Value.Records)[0]
+	bound := row[0].Value.Records
+	(*bound)[0][0].Value = qty("5", "unit.watt")
+	row = append(semreg.FieldRecord{{ID: coord + "key.tier", Value: qty("2", "unit.one")}}, row...)
+	*tiers = []semreg.FieldRecord{first, row}
+	return slot
 }
 
 func groupedTariffArguments(tariff, records semreg.Value) []semreg.TypedField {
