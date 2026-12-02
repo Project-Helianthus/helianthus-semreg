@@ -277,7 +277,7 @@ func (v EvaluationView) Validate() error {
 	return v.validateStructure(true)
 }
 
-// Validate checks the selected candidate, alternatives and selection metadata.
+// Validate requires the selected candidate revision, evaluation basis and presentation-only flag.
 func (s Selection) Validate() error {
 	var errs []error
 	if s.Contract != ContractSelectionV1 {

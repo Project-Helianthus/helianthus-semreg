@@ -78,7 +78,7 @@ func (e *Error) Error() string {
 }
 func errID(id ErrorID, detail string) error { return &Error{ID: id, Detail: detail} }
 
-// ErrorIdentifier returns the ID of an unwrapped kernel error or InvalidValue otherwise.
+// ErrorIdentifier returns the ID of a direct *Error, or InvalidValue for other errors.
 func ErrorIdentifier(err error) ErrorID {
 	if e, ok := err.(*Error); ok {
 		return e.ID

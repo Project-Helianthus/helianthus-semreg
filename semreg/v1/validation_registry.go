@@ -382,7 +382,7 @@ func (r *Registry) Definition(kind DefinitionKind, ref DefinitionRef) (PackValid
 	return r.Validator(ref.Pack)
 }
 
-// ValidateFact resolves the fact definition and runs its owning pack validator.
+// ValidateFact checks fact key and value shape, then delegates to the pack named by the key.
 func (r *Registry) ValidateFact(key FactKey, value *Value) error {
 	keyErr := key.Validate()
 	var valueErr error
@@ -423,7 +423,7 @@ func (r *Registry) ValidateCapability(capability CapabilityInstance) error {
 	return validator.ValidateCapability(capability)
 }
 
-// ValidateFactCandidate checks the candidate key and value against their owning pack.
+// ValidateFactCandidate checks candidate shape and delegates its key and value to ValidateFact.
 func (r *Registry) ValidateFactCandidate(candidate FactCandidate) error {
 	if err := candidate.Validate(); err != nil {
 		return err

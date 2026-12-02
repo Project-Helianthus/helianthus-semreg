@@ -657,10 +657,10 @@ func DecodeFactEnvelope(raw []byte) (FactEnvelope, error) { return Decode[FactEn
 // DecodeEvaluationView decodes the digest-bound evaluation and its context.
 func DecodeEvaluationView(raw []byte) (EvaluationView, error) { return Decode[EvaluationView](raw) }
 
-// DecodeSelection decodes the selected candidate and its alternatives.
+// DecodeSelection decodes a presentation-only selection tied to its evaluation basis.
 func DecodeSelection(raw []byte) (Selection, error) { return Decode[Selection](raw) }
 
-// DecodeCapabilityInstance decodes one declared capability record.
+// DecodeCapabilityInstance decodes a capability instance and its qualification state.
 func DecodeCapabilityInstance(raw []byte) (CapabilityInstance, error) {
 	return Decode[CapabilityInstance](raw)
 }

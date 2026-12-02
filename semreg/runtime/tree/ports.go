@@ -75,7 +75,7 @@ type ExpiredError struct {
 	ExpiredAt time.Time
 }
 
-// Error reports the expiration of the view used by a tree port.
+// Error reports the expiration of the pinned cut.
 func (e *ExpiredError) Error() string {
 	return fmt.Sprintf("cut %s expired at %s", e.CutID, e.ExpiredAt.UTC().Format(time.RFC3339Nano))
 }

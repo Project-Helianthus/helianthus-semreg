@@ -48,7 +48,7 @@ type RestoreError struct {
 	Err     error
 }
 
-// Error identifies the failed recovery step.
+// Error names the instances whose recovery failed closed.
 func (e *RestoreError) Error() string {
 	return fmt.Sprintf("life: recovery failed closed for instances %v: %v", e.Drivers, e.Err)
 }
