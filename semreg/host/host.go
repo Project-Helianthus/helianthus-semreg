@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/life"
@@ -47,6 +48,13 @@ type Config struct {
 	SecretRefs                 []string                            `json:"secret_refs,omitempty"`
 	Instances                  []InstanceConfig                    `json:"instances,omitempty"`
 	OperatorIdentityStatements []runtime.OperatorIdentityStatement `json:"-"`
+
+	// StartupBudget extends the deadline of new startup or restart operations.
+	// Zero uses the runtime default.
+	StartupBudget time.Duration `json:"-"`
+	// RetainedObservationCapacity reserves observations per asset.
+	// Zero uses the runtime default.
+	RetainedObservationCapacity int `json:"-"`
 }
 
 // MethodSelection is the application's typed method selection: the exact tree
@@ -424,13 +432,11 @@ func open(ctx context.Context, env environment, cfg Config, selected []driver.Fa
 	for i, factory := range selected {
 		wrapped[i] = &secretScopedFactory{Factory: factory, scope: scoped, index: i}
 	}
-	var rt *runtime.Runtime
-	var err error
-	if len(cfg.OperatorIdentityStatements) == 0 {
-		rt, err = runtime.Open(ctx, inst, wrapped...)
-	} else {
-		rt, err = runtime.OpenHost(ctx, inst, runtime.HostOptions{Statements: cfg.OperatorIdentityStatements}, wrapped...)
-	}
+	rt, err := runtime.OpenHost(ctx, inst, runtime.HostOptions{
+		StartupBudget:               cfg.StartupBudget,
+		Statements:                  cfg.OperatorIdentityStatements,
+		RetainedObservationCapacity: cfg.RetainedObservationCapacity,
+	}, wrapped...)
 	if err != nil {
 		return nil, scoped.redactErr(err)
 	}
