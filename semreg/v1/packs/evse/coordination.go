@@ -71,6 +71,9 @@ func (s coordinationSpec) validateArguments(v validator, id semreg.DefinitionID,
 		return fail(semreg.InvalidValue, "evse coordination root selector")
 	}
 	if !*args[s.presence].Boolean {
+		if s.deletesCurveSlot(args) && len(args) == 3 {
+			return nil
+		}
 		if len(args) != 2 {
 			return fail(semreg.InvalidValue, "evse coordination deletion arguments")
 		}
@@ -132,6 +135,10 @@ func (s coordinationSpec) validateArguments(v validator, id semreg.DefinitionID,
 	return nil
 }
 
+func (s coordinationSpec) deletesCurveSlot(args map[string]semreg.Value) bool {
+	return s.presence == "curve.slots_present" && !*args[s.presence].Boolean && args["key.series_slot"].Quantity != nil
+}
+
 func orderedInterval(start, end semreg.Value) error {
 	if start.Quantity == nil || end.Quantity == nil || compare(start.Quantity.Number, end.Quantity.Number) >= 0 {
 		return fail(semreg.InvalidValue, "evse coordination interval")
@@ -174,6 +181,9 @@ func CoordinationEffects(ref semreg.DefinitionRef, vehicle semreg.ResourceID, ar
 	setting := vehicleKey(spec.presence, vehicle, root, args)
 	effect := operation.ExpectedEffect{
 		Rule: definition(operations[ref.ID].effect), Fact: setting, Operator: semreg.PredicateEqual, Expected: args[spec.presence],
+	}
+	if spec.deletesCurveSlot(args) {
+		effect.Fact = vehicleKey("curve.slot_present", vehicle, append(root, spec.selectors...), args)
 	}
 	if *args[spec.presence].Boolean {
 		effect.Fact = vehicleKey(spec.record, vehicle, append(root, spec.selectors...), args)
