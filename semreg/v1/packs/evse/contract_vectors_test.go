@@ -179,7 +179,8 @@ func evseVectorFailure(t *testing.T, id string, document map[string]any) string 
 			return "native mapping boundary"
 		}
 	case "eebus_normative":
-		if evseObject(t, evseArray(t, catalog["candidate_mappings"])[1])["state"] != "qualified" || evseObject(t, evseArray(t, catalog["candidate_mappings"])[1])["qualification"] != "declared_by_specification" {
+		mapping := evseObject(t, evseArray(t, catalog["candidate_mappings"])[1])
+		if mapping["state"] != "qualified" || mapping["qualification"] != "declared_by_specification" {
 			return "native mapping boundary"
 		}
 	case "matter_conformance":

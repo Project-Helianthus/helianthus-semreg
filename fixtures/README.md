@@ -27,8 +27,8 @@ compare every field of the copy (identifier, kind, unit, dimension, bounds and
 symbols) with the validator table.
 Its five relation definitions use the shared encoding (`from`, `to`,
 `cardinality`, `order`) and each declares `one_to_many`.
-It defines static semantic evidence only and does not create a native mapping,
-route, authority, or live operation.
+The static eeBUS row records declared inbound data qualification.
+The fixture creates no route, authority, or live operation.
 
 [`v1/storage-bms-pack-vectors.json`](v1/storage-bms-pack-vectors.json) and
 [`v1/storage-bms-contract-tables.json`](v1/storage-bms-contract-tables.json)
@@ -54,8 +54,8 @@ tests compare every field of both copies
 with the validator table.
 The six relation definitions of the contract tables use the shared encoding
 (`from`, `to`, `cardinality`, `order`).
-They define semantic evidence only and do not create native qualification,
-mapping, a route, authority, or live operation.
+The static rows record declared inbound eeBUS and Growatt CAN V1.04 data
+qualification. These files create no route, authority, or live operation.
 
 [`v1/evse-pack-vectors.json`](v1/evse-pack-vectors.json) is a byte-for-byte
 copy of `api/v1/packs/evse-acceptance-vectors.json` from the merged
@@ -78,9 +78,9 @@ including role-specific heartbeat timeouts, separate vehicle and role selectors,
 and omitted, explicitly empty and supplied error text.
 The EVSE pack tests execute all twelve static catalog vectors, including the
 five-domain catalog, relation and Portal metadata, operation safety, Tesla,
-eeBUS, Matter, and counter-policy boundaries. The fixture does not create a
-relation instance, native mapping or sender, route, consumer API, persistence,
-or live authority.
+eeBUS, Matter, and counter-policy boundaries. The static eeBUS row records
+declared inbound data qualification. The fixture creates no relation instances,
+senders, routes, consumer APIs, persistence, or live authority.
 
 [`v1/thermal-hvac-pack-vectors.json`](v1/thermal-hvac-pack-vectors.json) is a
 byte-for-byte copy of `api/v1/packs/thermal-hvac-acceptance-vectors.json` from
@@ -102,9 +102,9 @@ capability reads the pump service, and the set-temperature and set-mode
 operations keep their single arguments.
 The thermal pack tests execute all nineteen static catalog vectors and compare
 every field, dimension, service, relation and capability with the validator
-tables. The fixture does not create a native mapping, topology instance,
-relation instance, Portal implementation, route, consumer API, or live
-authority.
+tables. The static eeBUS row records declared inbound data qualification. The
+fixture creates no topology or relation instances, Portal implementation,
+routes, consumer APIs, or live authority.
 
 [`v1/infrastructure-pack-vectors.json`](v1/infrastructure-pack-vectors.json)
 is a byte-for-byte copy of
@@ -125,9 +125,9 @@ quantity in `unit.watt` from -10^7 to 10^7 and
 on `infrastructure.dimension.grid_connection` and listed by its read
 descriptor. No capability, operation or effect rule is added.
 The infrastructure pack tests pin its source and execute every accepted static
-catalog vector. The fixture is documentation-derived contract metadata only;
-it does not create relation instances, Portal composition, routes, native
-mappings, qualifications, or operations.
+catalog vector. The static eeBUS row records declared inbound data
+qualification. The fixture creates no relation instances, Portal composition,
+routes, or operations.
 
 [`v1/equipment-pack-vectors.json`](v1/equipment-pack-vectors.json) is a
 byte-for-byte copy of `api/v1/packs/equipment-acceptance-vectors.json` from

@@ -344,7 +344,8 @@ func vectorFailure(t *testing.T, id string, document map[string]any) string {
 			return "five-domain catalog"
 		}
 	case "TH-NEG-010":
-		if object(t, array(t, catalog["candidate_mappings"])[2])["state"] != "qualified" || object(t, array(t, catalog["candidate_mappings"])[2])["qualification"] != "declared_by_specification" {
+		mapping := object(t, array(t, catalog["candidate_mappings"])[2])
+		if mapping["state"] != "qualified" || mapping["qualification"] != "declared_by_specification" {
 			return "eeBUS mapping"
 		}
 	case "TH-NEG-011":

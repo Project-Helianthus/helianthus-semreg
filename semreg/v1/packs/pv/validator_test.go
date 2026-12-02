@@ -315,7 +315,8 @@ func pvVectorFailure(t *testing.T, id string, d map[string]any) string {
 			return "native mapping boundary"
 		}
 	case "PV-NEG-007":
-		if pvObj(t, c["candidate_mappings"].([]any)[2])["state"] != "qualified" || pvObj(t, c["candidate_mappings"].([]any)[2])["qualification"] != "declared_by_specification" {
+		mapping := pvObj(t, c["candidate_mappings"].([]any)[2])
+		if mapping["state"] != "qualified" || mapping["qualification"] != "declared_by_specification" {
 			return "native mapping boundary"
 		}
 	case "PV-NEG-008":
