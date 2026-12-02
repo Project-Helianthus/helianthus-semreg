@@ -108,6 +108,9 @@ func (v validator) ValidateCapability(c semreg.CapabilityInstance) error {
 	if c.Availability != semreg.AvailabilityAvailable {
 		return fail(semreg.CapabilityUnavailable, "current binding")
 	}
+	if validatesAllocatedCurrentAtOwner(c) {
+		return nil
+	}
 	return v.constraintsOK(c.Constraints, s.constraints)
 }
 func (v validator) ValidateField(r semreg.DefinitionRef, f semreg.TypedField) error {
@@ -136,6 +139,10 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 	// The kernel passes a non-nil empty list for a validated rule-only release.
 	if len(fs) == 0 && c.Definition.ID == operations[limitReleaseOperation].capability {
 		return nil
+	}
+	if validatesAllocatedCurrentAtOwner(c) {
+		op := operations[limitReleaseOperation]
+		return argumentsOK(v, limitReleaseOperation, op.argument, fs)
 	}
 	s := capabilities[c.Definition.ID]
 	for id, coordination := range coordinationOperations {
@@ -172,6 +179,13 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 	}
 	return nil
 }
+
+// A connector can delegate its device-dependent current range to its exact
+// setting owner. Existing fixed constraints still match the request exactly.
+func validatesAllocatedCurrentAtOwner(c semreg.CapabilityInstance) bool {
+	return c.Definition.ID == operations[limitReleaseOperation].capability && len(c.Constraints) == 0
+}
+
 func (v validator) EvaluatePredicate(c semreg.FactCandidate, p semreg.PredicateOp, e semreg.Value) (bool, error) {
 	if err := c.Validate(); err != nil {
 		return false, err
