@@ -24,12 +24,13 @@ import (
 // HostOptions are the inputs of OpenHost beyond the installation and the
 // factories.
 type HostOptions struct {
-	// Statements are the trusted identity declarations of the embedding
-	// application.
-	Statements []OperatorIdentityStatement
 	// StartupBudget extends the deadline of a new startup or restart. Values
 	// at or below the operation budget retain the default deadline.
 	StartupBudget time.Duration
+
+	// Statements are the trusted identity declarations of the embedding
+	// application.
+	Statements []OperatorIdentityStatement
 }
 
 // HostCut is one captured cut of the installation tree with the scoped cut
