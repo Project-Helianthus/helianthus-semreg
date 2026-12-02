@@ -9,6 +9,8 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
 )
 
+const vehicleCurveSlotPresence semreg.DefinitionID = "evse.coordination.curve.slot_present"
+
 type vehiclePath struct {
 	connector, station semreg.ResourceID
 }
@@ -95,7 +97,8 @@ func vehicleSettingCurrent(snap semreg.Snapshot, setting driver.SettingRoute, ef
 	if !qualifiedVehicleBinding(snap, setting.Route.BindingID, setting.For.Subject.ID) {
 		return false
 	}
-	if effect.Operator != semreg.PredicateContains || effect.Fact.FactID == "evse.coordination.tariff.description_record" {
+	if effect.Fact.FactID != vehicleCurveSlotPresence &&
+		(effect.Operator != semreg.PredicateContains || effect.Fact.FactID == "evse.coordination.tariff.description_record") {
 		return true
 	}
 	key := effect.Fact
@@ -108,7 +111,7 @@ func vehicleSettingCurrent(snap semreg.Snapshot, setting driver.SettingRoute, ef
 				key.Dimensions = append(key.Dimensions, dimension)
 			}
 		}
-	case "evse.coordination.curve.slot_record":
+	case "evse.coordination.curve.slot_record", vehicleCurveSlotPresence:
 		key.FactID = "evse.coordination.curve.maximum_power"
 	default:
 		return false
@@ -158,7 +161,8 @@ func matchesTariffDescription(description, effect semreg.Value) bool {
 }
 
 func vehicleCurvePopulated(snap semreg.Snapshot, route operation.Route, effect operation.ExpectedEffect) bool {
-	if effect.Fact.FactID != "evse.coordination.curve.slots_present" || effect.Expected.Boolean == nil || *effect.Expected.Boolean {
+	wholeSeries := effect.Fact.FactID == "evse.coordination.curve.slots_present"
+	if (!wholeSeries && effect.Fact.FactID != vehicleCurveSlotPresence) || effect.Expected.Boolean == nil || *effect.Expected.Boolean {
 		return false
 	}
 	for _, envelope := range snap.Facts {
@@ -169,10 +173,12 @@ func vehicleCurvePopulated(snap semreg.Snapshot, route operation.Route, effect o
 			continue
 		}
 		root := envelope.Key
-		root.Dimensions = nil
-		for _, dim := range envelope.Key.Dimensions {
-			if dim.ID != "evse.dimension.coordination_series_slot" {
-				root.Dimensions = append(root.Dimensions, dim)
+		if wholeSeries {
+			root.Dimensions = nil
+			for _, dim := range envelope.Key.Dimensions {
+				if dim.ID != "evse.dimension.coordination_series_slot" {
+					root.Dimensions = append(root.Dimensions, dim)
+				}
 			}
 		}
 		if sameVehicleKey(root, effect.Fact) {

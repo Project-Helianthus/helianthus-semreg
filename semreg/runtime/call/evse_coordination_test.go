@@ -71,7 +71,7 @@ func loadVehicleFixture(t *testing.T) vehicleFixture {
 	if err := json.Unmarshal(raw, &fixture); err != nil {
 		t.Fatal(err)
 	}
-	if len(fixture.Vectors) != 38 || len(fixture.Reads) != 6 {
+	if len(fixture.Vectors) != 40 || len(fixture.Reads) != 6 {
 		t.Fatalf("unexpected vehicle coverage: %d operations and %d reads", len(fixture.Vectors), len(fixture.Reads))
 	}
 	return fixture
@@ -225,6 +225,9 @@ func TestVehicleCoordinationVectorsThroughScopedOwner(t *testing.T) {
 					if read.Candidate.Key.FactID == coord+"curve.slots_present" && len(read.Fields) == 0 {
 						withdraw = append(withdraw, "candidate:initial:0")
 					}
+				}
+				if read.Candidate.Key.FactID == vehicleCurveSlotPresence {
+					withdraw = append(withdraw, "candidate:initial:0")
 				}
 				sort.Slice(withdraw, func(i, j int) bool { return withdraw[i] < withdraw[j] })
 				later := vehicleReadbackSnapshot(rig, read.Candidate.Key, read.Candidate.Value, vector.Input.Expected.Expected, withdraw)
