@@ -18,6 +18,7 @@ import (
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/energymanagement"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/infrastructure"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/pv"
@@ -34,7 +35,7 @@ func hostSurface() v1.EvidenceRef {
 }
 
 func hostValidators() []v1.PackValidator {
-	return []v1.PackValidator{thermal.New(), pv.New(), storage.New(), evse.New(), infrastructure.New()}
+	return []v1.PackValidator{thermal.New(), pv.New(), storage.New(), evse.New(), infrastructure.New(), energymanagement.New()}
 }
 
 func instanceDigest(id life.InstanceID) string {
