@@ -70,3 +70,30 @@ func TestVehicleCurveSlotDeletionKeepsSiblings(t *testing.T) {
 		})
 	}
 }
+
+func TestVehicleCurveDeletionReadbackCountsSlotPresence(t *testing.T) {
+	fixture := loadVehicleFixture(t)
+	vector := fixture.Vectors[0]
+	series := vector.Input.Route.Selector
+	slot := vector.Input.Route.Slot
+	for _, test := range []struct {
+		name    string
+		present bool
+	}{{"tombstone", false}, {"present", true}} {
+		t.Run(test.name, func(t *testing.T) {
+			spec := vehicleSpec(t, vector, fixture)
+			slotKey := vehicleFact(spec.resource, vehicleCurveSlotPresence, selector("series", series), selector("series_slot", slot))
+			spec.initialFacts = []initialFact{{slotKey, booleanValue(test.present)}}
+			rig := newRig(t, spec)
+			t.Cleanup(rig.unregister)
+			p := rig.plant
+			effect := operation.ExpectedEffect{
+				Fact:     vehicleFact(spec.resource, coord+"curve.slots_present", selector("series", series)),
+				Expected: booleanValue(false),
+			}
+			if populated := vehicleCurvePopulated(p.snapshot, p.settingRoute(nil).Route, effect); populated != test.present {
+				t.Fatalf("population = %t with explicit slot presence %t", populated, test.present)
+			}
+		})
+	}
+}

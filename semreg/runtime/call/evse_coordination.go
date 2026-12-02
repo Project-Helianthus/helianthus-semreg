@@ -167,7 +167,7 @@ func vehicleCurvePopulated(snap semreg.Snapshot, route operation.Route, effect o
 	}
 	for _, envelope := range snap.Facts {
 		switch envelope.Key.FactID {
-		case "evse.coordination.curve.slot_record", "evse.coordination.curve.duration",
+		case vehicleCurveSlotPresence, "evse.coordination.curve.slot_record", "evse.coordination.curve.duration",
 			"evse.coordination.curve.maximum_power", "evse.coordination.curve.nominal_power", "evse.coordination.key.series_slot":
 		default:
 			continue
@@ -183,7 +183,11 @@ func vehicleCurvePopulated(snap semreg.Snapshot, route operation.Route, effect o
 		}
 		if sameVehicleKey(root, effect.Fact) {
 			for _, candidate := range envelope.Candidates {
-				if routeCandidate(candidate, route) {
+				if !routeCandidate(candidate, route) {
+					continue
+				}
+				if envelope.Key.FactID != vehicleCurveSlotPresence ||
+					(candidate.Value.Boolean != nil && *candidate.Value.Boolean) {
 					return true
 				}
 			}
