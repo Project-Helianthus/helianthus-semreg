@@ -34,6 +34,9 @@ type CutView struct {
 	// replaces the session view only when the slot differs: the previous
 	// slot expired, and the page is the new evaluation.
 	Seq uint64
+	// CheckRetention checks replay history without changing the source's
+	// current capture or global pin. Nil uses the ordinary cut lookup.
+	CheckRetention func() error
 	// UnwrapLensToken checks the token's capture scope and returns the graph
 	// token. Nil means the cut source uses graph tokens directly.
 	UnwrapLensToken func(token string) (string, bool)

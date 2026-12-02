@@ -698,7 +698,7 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	if err := s.admitLocked(session, staged, before, current); err != nil {
 		return err
 	}
-	s.advance(staged.batch.AssetID, s.currentLocked(), s.routesForLocked(staged.batch.AssetID))
+	s.advance(staged.batch.AssetID, current)
 	delete(s.known, staged.batch.AssetID)
 	s.ownerOf[staged.batch.AssetID] = session.id
 	return nil
@@ -722,22 +722,6 @@ func (s *Service) currentLocked() []v1.Snapshot {
 		}
 	}
 	return snaps
-}
-
-func (s *Service) routesForLocked(asset v1.AssetID) []driver.SettingRoute {
-	var snaps []v1.Snapshot
-	if kernel := s.kernels[asset]; kernel != nil {
-		if cur, _, ok := kernel.Current(); ok {
-			snaps = []v1.Snapshot{cur}
-		}
-	}
-	var routes []routeRec
-	for _, route := range s.routes {
-		if route.Asset == asset {
-			routes = append(routes, route)
-		}
-	}
-	return routeViews(routes, snaps, &graph.Cut{})
 }
 
 // acceptedSequence reports that this source's cursor already accepted the

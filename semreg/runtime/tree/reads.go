@@ -382,44 +382,23 @@ func (s *ScopedInput) Capture(ctx context.Context, filter driver.Filter) (driver
 	if err != nil {
 		return driver.SemanticCut{}, err
 	}
-	key, err := refKey(view.Ref)
-	if err != nil {
-		return driver.SemanticCut{}, err
-	}
 	s.expire(ctx)
-	// The session keeps its own copy of the capture, and its own retention of
-	// the captured cut body, so neither a consumer's edit of what it was handed
-	// nor a later retain of the same digest changes what a page continuation of
-	// this CutRef is answered from. A later capture that yields an equal CutRef
-	// keeps the view the first capture issued its tokens on, unless that
-	// capture is a new retained slot. The previous slot then expired, and the
-	// next page is the new evaluation.
-	s.tree.mu.Lock()
-	held, kept := s.views[key]
-	s.tree.mu.Unlock()
-	sameSlot := kept && (view.Seq == 0 || held.Seq == view.Seq)
-	if !sameSlot {
-		detached, err := detachView(view)
-		if err != nil {
-			return driver.SemanticCut{}, err
-		}
-		s.tree.mu.Lock()
-		if again, ok := s.views[key]; ok && (view.Seq == 0 || again.Seq == view.Seq) {
-			held = again
-		} else {
-			s.views[key] = detached
-			held = detached
-		}
-		s.tree.mu.Unlock()
-	}
-	handed, err := cloneSnapshots(held.Members)
+	held, err := s.retainView(view)
 	if err != nil {
 		return driver.SemanticCut{}, err
 	}
-	ref := held.Ref
+	return semanticCutOf(held)
+}
+
+func semanticCutOf(view CutView) (driver.SemanticCut, error) {
+	handed, err := cloneSnapshots(view.Members)
+	if err != nil {
+		return driver.SemanticCut{}, err
+	}
+	ref := view.Ref
 	ref.Members = append([]graph.CutMember(nil), ref.Members...)
 	ref.NotIncluded = append([]graph.NotIncludedAsset(nil), ref.NotIncluded...)
-	routes, err := cloneRoutes(held.SettingRoutes)
+	routes, err := cloneRoutes(view.SettingRoutes)
 	if err != nil {
 		return driver.SemanticCut{}, err
 	}
@@ -455,6 +434,39 @@ func cloneSnapshots(in []semreg.Snapshot) ([]semreg.Snapshot, error) {
 		}
 	}
 	return out, nil
+}
+
+func (s *ScopedInput) retainView(view CutView) (CutView, error) {
+	key, err := refKey(view.Ref)
+	if err != nil {
+		return CutView{}, err
+	}
+	// The session keeps its own copy of the capture, and its own retention of
+	// the captured cut body, so neither a consumer's edit of what it was handed
+	// nor a later retain of the same digest changes what a page continuation of
+	// this CutRef is answered from. A later capture that yields an equal CutRef
+	// keeps the view the first capture issued its tokens on, unless that
+	// capture is a new retained slot. The previous slot then expired, and the
+	// next page is the new evaluation.
+	s.tree.mu.Lock()
+	held, kept := s.views[key]
+	s.tree.mu.Unlock()
+	sameSlot := kept && (view.Seq == 0 || held.Seq == view.Seq)
+	if !sameSlot {
+		detached, err := detachView(view)
+		if err != nil {
+			return CutView{}, err
+		}
+		s.tree.mu.Lock()
+		if again, ok := s.views[key]; ok && (view.Seq == 0 || again.Seq == view.Seq) {
+			held = again
+		} else {
+			s.views[key] = detached
+			held = detached
+		}
+		s.tree.mu.Unlock()
+	}
+	return held, nil
 }
 
 // detachView copies the members and the reference vectors of a view and retains
@@ -503,17 +515,24 @@ func gone(err error) bool {
 // the session keeps a view only as long as the source's own retention does.
 func (s *ScopedInput) expire(ctx context.Context) {
 	s.tree.mu.Lock()
-	refs := make(map[string]graph.CutRef, len(s.views))
+	views := make(map[string]CutView, len(s.views))
 	for key, view := range s.views {
-		refs[key] = view.Ref
+		views[key] = view
 	}
 	s.tree.mu.Unlock()
-	for key, ref := range refs {
-		if _, err := s.tree.cfg.Cuts.Lookup(ctx, ref); gone(err) {
-			s.tree.mu.Lock()
-			delete(s.views, key)
-			s.tree.mu.Unlock()
+	for key, view := range views {
+		if gone(s.checkViewRetention(ctx, view)) {
+			s.dropView(key, view)
+
 		}
+	}
+}
+
+func (s *ScopedInput) dropView(key string, view CutView) {
+	s.tree.mu.Lock()
+	defer s.tree.mu.Unlock()
+	if current, ok := s.views[key]; ok && current.Store == view.Store {
+		delete(s.views, key)
 	}
 }
 
@@ -523,7 +542,35 @@ func (s *ScopedInput) Resume(ctx context.Context, cursor driver.Cursor, filter d
 	if err != nil {
 		return driver.Changes{}, err
 	}
+	if source, ok := s.tree.cfg.Cuts.(interface {
+		ResumeViews(context.Context, driver.Cursor, driver.Filter) (driver.Changes, []CutView, error)
+	}); ok {
+		changes, views, err := source.ResumeViews(ctx, cursor, effective)
+		if err != nil || changes.Resync {
+			return changes, err
+		}
+		s.expire(ctx)
+		for i, view := range views {
+			commit, err := semanticCutOf(view)
+			if err != nil {
+				return driver.Changes{}, err
+			}
+			if _, err := s.retainView(view); err != nil {
+				return driver.Changes{}, err
+			}
+			changes.Commits[i] = commit
+		}
+		return changes, nil
+	}
 	return s.tree.cfg.Cuts.Resume(ctx, cursor, effective)
+}
+
+func (s *ScopedInput) checkViewRetention(ctx context.Context, view CutView) error {
+	if view.CheckRetention != nil {
+		return view.CheckRetention()
+	}
+	_, err := s.tree.cfg.Cuts.Lookup(ctx, view.Ref)
+	return err
 }
 
 // resolve returns the view the session captured for the CutRef while the cut
@@ -537,12 +584,16 @@ func (s *ScopedInput) resolve(ctx context.Context, ref graph.CutRef) (CutView, e
 	s.tree.mu.Lock()
 	view, ok := s.views[key]
 	s.tree.mu.Unlock()
-	_, lookup := s.tree.cfg.Cuts.Lookup(ctx, ref)
+	var lookup error
+	if ok {
+		lookup = s.checkViewRetention(ctx, view)
+	} else {
+		_, lookup = s.tree.cfg.Cuts.Lookup(ctx, ref)
+	}
 	if gone(lookup) {
 		if ok {
-			s.tree.mu.Lock()
-			delete(s.views, key)
-			s.tree.mu.Unlock()
+			s.dropView(key, view)
+
 		}
 		return CutView{}, conflict(ref.CutID, lookup)
 	}
