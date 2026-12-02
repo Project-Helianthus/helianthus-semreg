@@ -16,6 +16,7 @@ func TestHostStartupBudgetPreservesDefaultAndBoundsNewRestarts(t *testing.T) {
 		want       time.Duration
 	}{
 		{name: "default", want: life.DefaultOperationBudget},
+		{name: "shorter provision", configured: time.Second, want: life.DefaultOperationBudget},
 		{name: "caller provision", configured: 75 * time.Second, want: 75 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

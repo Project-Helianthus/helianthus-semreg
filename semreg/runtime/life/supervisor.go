@@ -23,7 +23,7 @@ type Options struct {
 	// Incarnation names this process; every source epoch is derived from it, so
 	// epochs never repeat across processes that carry distinct names.
 	Incarnation string
-	// StartupBudget is the embedding host's finite startup budget. Zero uses the default.
+	// StartupBudget extends the embedding host's startup deadline beyond the operation budget.
 	StartupBudget time.Duration
 	// OnError receives internal errors with their identity preserved.
 	OnError func(error)

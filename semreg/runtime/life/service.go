@@ -64,7 +64,7 @@ type ServiceOptions struct {
 	Incarnation     string
 	Now             func() time.Time
 	OperationBudget time.Duration
-	// StartupBudget applies to new START/RESTART work. Zero uses OperationBudget.
+	// StartupBudget extends new START/RESTART work beyond OperationBudget.
 	StartupBudget time.Duration
 	MaxAttempts   int
 	// RetryDelay returns the backoff before the next attempt; attempt counts
@@ -344,9 +344,7 @@ func NewService(opts ServiceOptions) (*Service, error) {
 	if s.budget == 0 {
 		s.budget = DefaultOperationBudget
 	}
-	if s.startupBudget == 0 {
-		s.startupBudget = s.budget
-	}
+	s.startupBudget = max(s.startupBudget, s.budget)
 	if s.maxAttempts == 0 {
 		s.maxAttempts = DefaultMaxAttempts
 	}
@@ -899,7 +897,7 @@ func (s *Service) planner(d *driverState, planned, fence *bool) Planner {
 					Current: &Transition{
 						Kind: KindCancel, Phase: PhasePending, Epoch: a.corr.Epoch, Generation: a.corr.Generation,
 						NativeClosePending: true, SemanticCleanupPending: true,
-						DeadlineUTC: a.deadline.UTC(), AttemptsUsed: min(a.attemptsUsed, s.startLimit()),
+						DeadlineUTC: s.cancellationDeadline(a.deadline), AttemptsUsed: min(a.attemptsUsed, s.startLimit()),
 					},
 					Reserved: next,
 				}

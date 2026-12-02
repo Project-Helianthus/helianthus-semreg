@@ -27,8 +27,8 @@ type HostOptions struct {
 	// Statements are the trusted identity declarations of the embedding
 	// application.
 	Statements []OperatorIdentityStatement
-	// StartupBudget bounds a new startup or restart transition. Zero retains
-	// the lifecycle default. Existing stored deadlines and STOP are unchanged.
+	// StartupBudget extends the deadline of a new startup or restart. Values
+	// at or below the operation budget retain the default deadline.
 	StartupBudget time.Duration
 }
 
