@@ -73,6 +73,7 @@ func TestVehicleCompoundCurveRejectsUnresolvedOrDuplicateRemoval(t *testing.T) {
 	}{
 		{"unknown target", []semreg.FieldRecord{curveRemovedSlot("5")}, curveSlotRecord("2", "4")},
 		{"duplicate target", []semreg.FieldRecord{curveRemovedSlot("1"), curveRemovedSlot("1")}, curveSlotRecord("2", "4")},
+		{"absence embedded in grouped patch", []semreg.FieldRecord{curveRemovedSlot("1")}, curveAbsentRecord("5")},
 		{"invalid replacement", []semreg.FieldRecord{curveRemovedSlot("1")}, curveSlotRecord("2", "4")[1:]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

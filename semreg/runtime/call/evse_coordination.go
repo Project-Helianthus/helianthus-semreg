@@ -233,10 +233,11 @@ func vehicleCurvePopulated(snap semreg.Snapshot, route operation.Route, effect o
 			continue
 		}
 		root, slot := vehicleCurveSeries(envelope.Key)
-		if slot == nil {
-			continue
+		withinRemoval := wholeSeries
+		if slot != nil && !wholeSeries {
+			_, withinRemoval = removed[*slot]
 		}
-		if _, selected := removed[*slot]; (wholeSeries || selected) && sameVehicleKey(root, series) {
+		if withinRemoval && sameVehicleKey(root, series) {
 			for _, candidate := range envelope.Candidates {
 				if !routeCandidate(candidate, route) {
 					continue

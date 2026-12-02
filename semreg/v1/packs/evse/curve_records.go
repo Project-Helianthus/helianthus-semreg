@@ -88,7 +88,7 @@ func validateCurvePatch(records []semreg.FieldRecord) error {
 	for _, record := range records {
 		fields := coordinationValues(record)
 		if fields["curve.duration"].Quantity == nil || fields["curve.maximum_power"].Quantity == nil ||
-			fields["curve.nominal_power"].Quantity != nil {
+			fields["curve.nominal_power"].Quantity != nil || curveSlotAbsent(record) {
 			return fail(semreg.InvalidValue, "evse grouped curve patch fields")
 		}
 	}
