@@ -364,9 +364,17 @@ func TestStorageNativeOwnerSettingReachesCurrentAuthority(t *testing.T) {
 			if _, err := fixture.kernel.Admit(fixture.snapshot, fixture.current, fixture.intent, owner); err != nil || calls != 1 {
 				t.Fatalf("admission %v, authority reached %d times", err, calls)
 			}
-			fixture.intent.ExpectedSourceEpochID = "epoch:stale"
-			if _, err := fixture.kernel.Admit(fixture.snapshot, fixture.current, fixture.intent, owner); err == nil || calls != 1 {
-				t.Fatalf("stale admission %v, authority reached %d times", err, calls)
+			staleEpoch := fixture.intent
+			staleEpoch.IdempotencyKey = "key:stale-epoch"
+			staleEpoch.ExpectedSourceEpochID = "epoch:stale"
+			if _, err := fixture.kernel.Admit(fixture.snapshot, fixture.current, staleEpoch, owner); semreg.ErrorIdentifier(err) != semreg.StaleSourceEpoch || calls != 1 {
+				t.Fatalf("stale epoch admission %v, authority reached %d times", err, calls)
+			}
+			staleGeneration := fixture.intent
+			staleGeneration.IdempotencyKey = "key:stale-generation"
+			staleGeneration.ExpectedDriverGeneration = "2"
+			if _, err := fixture.kernel.Admit(fixture.snapshot, fixture.current, staleGeneration, owner); semreg.ErrorIdentifier(err) != semreg.StaleDriverGeneration || calls != 1 {
+				t.Fatalf("stale generation admission %v, authority reached %d times", err, calls)
 			}
 		})
 	}
