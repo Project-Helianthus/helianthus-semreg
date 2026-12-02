@@ -49,10 +49,14 @@ func (s *Service) replayView(rec histRec, filter driver.Filter) (View, error) {
 		return View{}, err
 	}
 	visible := visibleSnaps(snaps, cut)
+	routes, err := routeViews(rec.Routes, visible, cut)
+	if err != nil {
+		return View{}, err
+	}
 	return View{
 		Ref: graph.CutRef{CutID: cut.ID(), Completeness: cut.Completeness(), Members: cut.Members(), NotIncluded: omissions},
 		Cut: cut, Members: visible, Catalog: s.catalog, Evaluation: rec.Evaluation,
-		Cursor: s.cursorAt(rec.Position), Routes: routeViews(rec.Routes, visible, cut), Omissions: omissions,
+		Cursor: s.cursorAt(rec.Position), Routes: routes, Omissions: omissions,
 	}, nil
 }
 

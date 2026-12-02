@@ -426,6 +426,10 @@ func (s *Service) CaptureView(ctx context.Context, filter driver.Filter) (View, 
 		return View{}, err
 	}
 	visible := visibleSnaps(scoped, cut)
+	visibleRoutes, err := routeViews(routes, visible, cut)
+	if err != nil {
+		return View{}, err
+	}
 	ref := graph.CutRef{
 		CutID: cut.ID(), Completeness: cut.Completeness(),
 		Members: cut.Members(), NotIncluded: sortOmissions(omissions),
@@ -433,7 +437,7 @@ func (s *Service) CaptureView(ctx context.Context, filter driver.Filter) (View, 
 	view := &View{
 		Ref: ref, Cut: cut, Members: cloneSnaps(visible), Catalog: catalog,
 		Evaluation: eval, Cursor: s.cursorAt(position),
-		Routes: routeViews(routes, visible, cut), Omissions: sortOmissions(omissions),
+		Routes: visibleRoutes, Omissions: sortOmissions(omissions),
 		Evals: evals, Overlay: overlay, Sources: sourcesNow, Filter: cloneFilter(filter),
 		Nodes: nodes, Elements: s.elementStates(declared, evals),
 	}
@@ -1153,7 +1157,7 @@ func memberEvals(eval v1.EvaluationContext, snaps []v1.Snapshot, declared map[st
 	return out, nil
 }
 
-func routeViews(routes []routeRec, snaps []v1.Snapshot, cut *graph.Cut) []driver.SettingRoute {
+func routeViews(routes []routeRec, snaps []v1.Snapshot, cut *graph.Cut) ([]driver.SettingRoute, error) {
 	excluded := map[v1.AssetID]bool{}
 	for _, id := range cut.Excluded() {
 		excluded[id] = true
@@ -1173,7 +1177,7 @@ func routeViews(routes []routeRec, snaps []v1.Snapshot, cut *graph.Cut) []driver
 		}
 		out = append(out, route.Route)
 	}
-	return out
+	return cloneValue(out)
 }
 
 func bindingCurrent(snap v1.Snapshot, route routeRec) bool {

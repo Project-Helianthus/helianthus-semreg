@@ -523,7 +523,6 @@ func (s *ScopedInput) expire(ctx context.Context) {
 	for key, view := range views {
 		if gone(s.checkViewRetention(ctx, view)) {
 			s.dropView(key, view)
-
 		}
 	}
 }
@@ -593,7 +592,6 @@ func (s *ScopedInput) resolve(ctx context.Context, ref graph.CutRef) (CutView, e
 	if gone(lookup) {
 		if ok {
 			s.dropView(key, view)
-
 		}
 		return CutView{}, conflict(ref.CutID, lookup)
 	}

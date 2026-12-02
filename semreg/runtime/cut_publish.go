@@ -327,12 +327,16 @@ func (t *transaction) DeclareSettingRoute(route driver.SettingRoute) error {
 	if err := route.Validate(); err != nil {
 		return err
 	}
+	frozen, err := cloneValue(route)
+	if err != nil {
+		return err
+	}
 	t.session.mu.Lock()
 	defer t.session.mu.Unlock()
 	if t.closed {
 		return errors.New("runtime: the transaction is closed")
 	}
-	t.routes = append(t.routes, route)
+	t.routes = append(t.routes, frozen)
 	return nil
 }
 
