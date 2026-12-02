@@ -203,7 +203,7 @@ func NewGraphPublicationKernel(asset AssetID, catalog GraphCatalog, validators .
 	if err != nil {
 		return nil, err
 	}
-	return newPublicationKernel(asset, registry), nil
+	return newPublicationKernel(asset, registry, defaultRetainedCapacity), nil
 }
 
 // GraphEnforced reports whether the registry was built with the element

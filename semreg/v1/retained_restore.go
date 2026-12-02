@@ -27,7 +27,7 @@ func (k *PublicationKernel) RestoreAccepted(log []AcceptedPublication) error {
 	if len(log) == 0 {
 		return errID(MissingMember, "accepted publication log")
 	}
-	working := &PublicationKernel{asset: k.asset, registry: k.registry, replays: make(map[cursorKey]publicationResult)}
+	working := newPublicationKernel(k.asset, k.registry, k.retainedLimit)
 	for _, entry := range log {
 		if _, _, err := working.applyLocked(entry.Batch, entry.PublicationMonotonic, false); err != nil {
 			return err

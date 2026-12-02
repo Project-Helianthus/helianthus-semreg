@@ -842,9 +842,13 @@ func newTestPublicationKernel(t *testing.T, asset AssetID) *PublicationKernel {
 // testPublicationKernel builds the test kernel without a testing.T so that
 // shared histories built once per test binary can report their own errors.
 func testPublicationKernel(asset AssetID) (*PublicationKernel, error) {
+	return testPublicationKernelWithOptions(asset, PublicationOptions{})
+}
+
+func testPublicationKernelWithOptions(asset AssetID, options PublicationOptions) (*PublicationKernel, error) {
 	pack := PackRef{ID: "pack.test", Version: "1.0.0"}
 	validator := &countingValidator{pack: pack, index: DefinitionIndex{Pack: pack, Fields: []DefinitionRef{}, Services: []DefinitionRef{{Pack: pack, ID: "service.test", Version: "1.0.0"}}, Capabilities: []DefinitionRef{{Pack: pack, ID: "capability.test", Version: "1.0.0"}}, Operations: []DefinitionRef{}, EffectRules: []DefinitionRef{}}}
-	return NewPublicationKernel(asset, validator)
+	return NewPublicationKernelWithOptions(asset, options, validator)
 }
 
 func sealPublicationBatch(t *testing.T, batch *PublicationBatch) {

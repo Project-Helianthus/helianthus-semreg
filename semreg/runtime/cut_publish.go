@@ -102,13 +102,11 @@ func (s *Service) kernel(spec SessionSpec) (*v1.PublicationKernel, error) {
 	if kernel, ok := s.kernels[spec.Asset]; ok {
 		return kernel, nil
 	}
-	var kernel *v1.PublicationKernel
-	var err error
+	options := s.publication
 	if spec.Graph {
-		kernel, err = v1.NewGraphPublicationKernel(spec.Asset, s.catalog, spec.Validators...)
-	} else {
-		kernel, err = v1.NewPublicationKernel(spec.Asset, spec.Validators...)
+		options.Catalog = s.catalog
 	}
+	kernel, err := v1.NewPublicationKernelWithOptions(spec.Asset, options, spec.Validators...)
 	if err != nil {
 		return nil, err
 	}

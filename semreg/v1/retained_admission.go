@@ -11,7 +11,7 @@ type RetainedCapacity struct {
 	DowngradeBlocked  bool
 }
 
-func retainedCapacity(s Snapshot) RetainedCapacity {
+func retainedCapacity(s Snapshot, limit int) RetainedCapacity {
 	result := RetainedCapacity{Retained: len(s.Retained), DowngradeBlocked: len(s.Retained) > 32}
 	tuples := make(map[cursorKey]struct{})
 	for _, f := range s.Fences {
@@ -44,12 +44,12 @@ func retainedCapacity(s Snapshot) RetainedCapacity {
 		}
 	}
 	result.FenceReservations = len(tuples)
-	result.RecoveryBlocked = result.Retained+result.CurrentObserved > maxSnapshotRetained || result.FenceReservations > maxSnapshotFences
+	result.RecoveryBlocked = result.Retained+result.CurrentObserved > limit || result.FenceReservations > maxSnapshotFences
 	return result
 }
 
-func retainedAdmissionError(s Snapshot) error {
-	if retainedCapacity(s).RecoveryBlocked {
+func retainedAdmissionError(s Snapshot, limit int) error {
+	if retainedCapacity(s, limit).RecoveryBlocked {
 		return errID(BoundsExceeded, "retained admission reservation")
 	}
 	return nil
@@ -66,5 +66,5 @@ func (k *PublicationKernel) RetainedCapacity() (RetainedCapacity, error) {
 	if k.current == nil {
 		return RetainedCapacity{}, nil
 	}
-	return retainedCapacity(*k.current), nil
+	return retainedCapacity(*k.current, k.retainedLimit), nil
 }

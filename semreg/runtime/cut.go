@@ -33,6 +33,9 @@ type Options struct {
 	Clock             life.Clock
 	EvaluateMonotonic v1.MonotonicPoint
 	Catalog           *graph.Catalog
+	// RetainedObservationCapacity is the per-asset publication reservation.
+	// Zero uses the kernel default of 40.
+	RetainedObservationCapacity int
 }
 
 // View is one captured cut: the graph cut, the member snapshots of that same
@@ -94,6 +97,7 @@ type Service struct {
 	ledger         *identity.Ledger
 	table          *sources.Table
 	receipt        *receiptClock
+	publication    v1.PublicationOptions
 	kernels        map[v1.AssetID]*v1.PublicationKernel
 	known          map[v1.AssetID]graph.NotIncludedReason
 	hidden         map[v1.AssetID]bool
@@ -221,6 +225,10 @@ func (c *receiptClock) clear() {
 
 // NewCutService builds a runtime over the owner's clock and evaluation point.
 func NewCutService(opts Options) (*Service, error) {
+	publication := v1.PublicationOptions{RetainedObservationCapacity: opts.RetainedObservationCapacity}
+	if err := publication.Validate(); err != nil {
+		return nil, err
+	}
 	if opts.Clock == nil {
 		return nil, errors.New("runtime: a clock is required")
 	}
@@ -251,6 +259,7 @@ func NewCutService(opts Options) (*Service, error) {
 		return nil, err
 	}
 	svc := &Service{
+		publication:    publication,
 		catalog:        catalog,
 		clock:          opts.Clock,
 		eval:           opts.EvaluateMonotonic,
