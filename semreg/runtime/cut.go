@@ -1514,7 +1514,7 @@ func (s *Service) collect(cursor driver.Cursor, filter driver.Filter, replay cut
 		}
 		cut, err := replay(rec, filter)
 		if errors.Is(err, errResumedCutExpired) {
-			return driver.Changes{Resync: true}, false, nil
+			return driver.Changes{Cursor: cursor, Resync: true}, false, nil
 		}
 		if err != nil {
 			return driver.Changes{}, false, err
@@ -1540,23 +1540,11 @@ func historyMatches(rec histRec, filter driver.Filter) bool {
 }
 
 func (s *Service) replayCut(rec histRec, filter driver.Filter) (driver.SemanticCut, error) {
-	snaps := filterSnaps(rec.Snapshots, filter)
-	completeness := graph.CutComplete
-	cut, err := graph.AssembleCut(snaps, s.catalog, completeness)
+	view, err := s.replayView(rec, filter)
 	if err != nil {
 		return driver.SemanticCut{}, err
 	}
-	routes := make([]routeRec, 0)
-	for _, route := range rec.Routes {
-		if route.Asset == rec.Changed {
-			routes = append(routes, route)
-		}
-	}
-	return driver.SemanticCut{
-		Ref:           graph.CutRef{CutID: cut.ID(), Completeness: cut.Completeness(), Members: cut.Members()},
-		Snapshots:     cloneSnaps(snaps),
-		SettingRoutes: append([]driver.SettingRoute{}, routeViews(routes, rec.Snapshots, &graph.Cut{})...),
-	}, nil
+	return semanticOf(view), nil
 }
 
 func (s *Service) signal() {
@@ -1579,13 +1567,14 @@ func (s *Service) removeWaiter(ch chan struct{}) {
 	s.waiters = out
 }
 
-func (s *Service) advance(changed v1.AssetID, snap v1.Snapshot) {
+func (s *Service) advance(changed v1.AssetID, evaluate v1.MonotonicPoint) {
 	s.position++
-	snaps := s.currentLocked()
+	snaps, _, known := s.consistent()
+	wall := s.wall()
 	s.history = append(s.history, histRec{
 		Position: s.position, Changed: changed, Snapshots: cloneSnaps(snaps),
-		Routes: append([]routeRec(nil), s.routes...), Omissions: omissionsFor(s.known, snaps, driver.Filter{}),
-		Evaluation:  v1.EvaluationContext{EvaluatedAt: snap.EvaluatedAt, EvaluateMonotonic: snap.EvaluateMonotonic},
+		Routes: append([]routeRec(nil), s.routes...), Omissions: omissionsFor(known, snaps, driver.Filter{}),
+		Evaluation:  v1.EvaluationContext{EvaluatedAt: wall, EvaluateMonotonic: evaluate},
 		CommittedAt: s.clock.Now(),
 	})
 	s.signal()

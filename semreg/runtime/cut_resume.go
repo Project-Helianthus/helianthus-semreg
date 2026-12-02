@@ -19,7 +19,7 @@ var errResumedCutExpired = errors.New("runtime: resumed cut expired")
 func (h *hostCuts) ResumeViews(ctx context.Context, cursor driver.Cursor, filter driver.Filter) (driver.Changes, []tree.CutView, error) {
 	var views []tree.CutView
 	changes, err := h.svc.resume(ctx, cursor, filter, func(rec histRec, filter driver.Filter) (driver.SemanticCut, error) {
-		if expiry := h.svc.replayExpiryLocked(rec.Position); !expiry.IsZero() && !h.svc.clock.Now().Before(expiry) {
+		if expiry := h.svc.replayExpiryLocked(rec.Position, filter); !expiry.IsZero() && !h.svc.clock.Now().Before(expiry) {
 			return driver.SemanticCut{}, errResumedCutExpired
 		}
 		view, err := h.svc.replayView(rec, filter)
@@ -29,7 +29,7 @@ func (h *hostCuts) ResumeViews(ctx context.Context, cursor driver.Cursor, filter
 		views = append(views, tree.CutView{
 			Ref: view.Ref, Cut: view.Cut, Members: view.Members, Catalog: view.Catalog,
 			Evaluation: view.Evaluation, Cursor: view.Cursor, SettingRoutes: view.Routes,
-			CheckRetention: func() error { return h.svc.checkReplayRetention(view.Ref, rec.Position) },
+			CheckRetention: func() error { return h.svc.checkReplayRetention(view.Ref.CutID, rec.Position, filter) },
 		})
 		return semanticOf(view), nil
 	})
@@ -65,26 +65,28 @@ func assembleScopedCut(snaps []v1.Snapshot, catalog *graph.Catalog, omissions []
 	if err != nil {
 		return nil, nil, err
 	}
-	omissions = mergeFindings(cut, snaps, omissions)
+	omissions = mergeFindings(cut, snaps, append([]graph.NotIncludedAsset(nil), omissions...))
 	if len(omissions) != 0 && cut.Completeness() == graph.CutComplete {
 		cut, err = graph.AssembleCut(snaps, catalog, graph.CutPartial)
 	}
 	return cut, omissions, err
 }
 
-func (s *Service) replayExpiryLocked(position uint64) time.Time {
+func (s *Service) replayExpiryLocked(position uint64, filter driver.Filter) time.Time {
 	next := sort.Search(len(s.history), func(i int) bool { return s.history[i].Position > position })
-	if next == len(s.history) {
-		return time.Time{}
+	for _, rec := range s.history[next:] {
+		if historyMatches(rec, filter) {
+			return rec.CommittedAt.Add(graph.CutRetention)
+		}
 	}
-	return s.history[next].CommittedAt.Add(graph.CutRetention)
+	return time.Time{}
 }
 
-func (s *Service) checkReplayRetention(ref graph.CutRef, position uint64) error {
+func (s *Service) checkReplayRetention(id v1.Digest, position uint64, filter driver.Filter) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if expiry := s.replayExpiryLocked(position); !expiry.IsZero() && !s.clock.Now().Before(expiry) {
-		return &tree.ExpiredError{CutID: ref.CutID, ExpiredAt: expiry}
+	if expiry := s.replayExpiryLocked(position, filter); !expiry.IsZero() && !s.clock.Now().Before(expiry) {
+		return &tree.ExpiredError{CutID: id, ExpiredAt: expiry}
 	}
 	return nil
 }

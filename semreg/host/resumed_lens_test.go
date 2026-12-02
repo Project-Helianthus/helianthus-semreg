@@ -72,13 +72,22 @@ func TestHostSessionReadsResumedLens(t *testing.T) {
 	if _, err := other.RetrieveLens(ctx, first, lensRequest()); v1.ErrorIdentifier(err) != v1.RevisionConflict {
 		t.Fatalf("a different session read a resumed cut it never received: %v", err)
 	}
+	initialPin, err := input.RetrieveLens(ctx, graph.CutRef{CutID: initial.Ref.CutID}, lensRequest())
+	if err != nil || !reflect.DeepEqual(initialPin.Cut, initial.Ref) {
+		t.Fatalf("resuming changed the digest-only capture pin: %v, got %s", err, initialPin.Cut.CutID)
+	}
+	fresh, err := site.Tree().SemanticInput(driver.Filter{}).Capture(ctx, driver.Filter{})
+	if err != nil || !reflect.DeepEqual(fresh.Ref, later) {
+		t.Fatalf("resumed and freshly captured references disagree: %v, %s and %s", err, fresh.Ref.CutID, later.CutID)
+	}
+	publishUnrelatedResumedSource(t, ctx, factory.started["consumer.one"].session)
 	clock.set(baseTime.Add(graph.CutRetention))
 	if _, err := input.RetrieveLens(ctx, first, lensRequest()); v1.ErrorIdentifier(err) != v1.RevisionConflict {
 		t.Fatalf("expired resumed cut: %v", err)
 	}
-	assertResumedLens(t, ctx, input, later, "29315")
+	assertResumedLens(t, ctx, other, filtered.Commits[1].Ref, "29315")
 	resync, err := input.Resume(ctx, driver.Cursor{}, driver.Filter{})
-	if err != nil || !resync.Resync || len(resync.Commits) != 0 {
+	if err != nil || !resync.Resync || len(resync.Commits) != 0 || resync.Cursor.Validate() != nil {
 		t.Fatalf("expired intervening history: %v, %d commits, resync %v", err, len(resync.Commits), resync.Resync)
 	}
 }
@@ -101,4 +110,22 @@ func assertResumedLens(t *testing.T, ctx context.Context, input driver.SemanticI
 		}
 	}
 	t.Fatalf("resumed cut %s lacked its historical coefficient %s", ref.CutID, want)
+}
+
+func publishUnrelatedResumedSource(t *testing.T, ctx context.Context, session driver.Session) {
+	t.Helper()
+	tx, err := session.Publisher().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Abort(ctx)
+	if err := tx.Stage(v1.PublicationBatch{SourceUpserts: []v1.SourceDescriptor{{
+		ProtocolID: "protocol.test", ProfileID: "profile.test", ProfileVersion: "1",
+		RegistryEvidence: evidenceOf("resume-unrelated"), StartedAt: timePoint(baseTime), State: v1.SourceCurrent, Revision: "1",
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
 }

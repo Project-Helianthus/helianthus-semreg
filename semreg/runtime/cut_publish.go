@@ -698,7 +698,7 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	if err := s.admitLocked(session, staged, before, current); err != nil {
 		return err
 	}
-	s.advance(staged.batch.AssetID, current)
+	s.advance(staged.batch.AssetID, mono)
 	delete(s.known, staged.batch.AssetID)
 	s.ownerOf[staged.batch.AssetID] = session.id
 	return nil
@@ -709,19 +709,6 @@ func (s *Service) publicationMono() (v1.MonotonicPoint, error) {
 		return point, nil
 	}
 	return s.liveMono()
-}
-
-func (s *Service) currentLocked() []v1.Snapshot {
-	var snaps []v1.Snapshot
-	for asset, kernel := range s.kernels {
-		if s.hidden[asset] {
-			continue
-		}
-		if cur, _, ok := kernel.Current(); ok {
-			snaps = append(snaps, cur)
-		}
-	}
-	return snaps
 }
 
 // acceptedSequence reports that this source's cursor already accepted the
