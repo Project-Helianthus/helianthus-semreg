@@ -91,8 +91,18 @@ func (v validator) ValidateCapability(c semreg.CapabilityInstance) error {
 	if c.Availability != semreg.AvailabilityAvailable {
 		return fail(semreg.CapabilityUnavailable, "current binding")
 	}
+	if ownerAdmitsWatts(c) {
+		return nil
+	}
 	return v.constraintsOK(c.Constraints, s.constraints)
 }
+
+// A qualified owner can admit a device-dependent watts value on its native
+// row rather than publishing an exact fixed value.
+func ownerAdmitsWatts(c semreg.CapabilityInstance) bool {
+	return len(c.Constraints) == 0 && (c.Definition.ID == "pv.capability.set_active_power_limit" || c.Definition.ID == "pv.capability.set_export_limit")
+}
+
 func (v validator) ValidateField(r semreg.DefinitionRef, f semreg.TypedField) error {
 	if err := r.Validate(); err != nil {
 		return err
@@ -121,6 +131,9 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 		return nil
 	}
 	s := capabilities[c.Definition.ID]
+	if ownerAdmitsWatts(c) {
+		return v.constraintsOK(fs, s.constraints)
+	}
 	if len(fs) != len(s.constraints) {
 		return fail(semreg.InvalidValue, "pv capability constraints")
 	}
