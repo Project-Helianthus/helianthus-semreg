@@ -12,9 +12,9 @@ import (
 	"time"
 )
 
-// Service bounds. The operation budget and attempt limit are the contract's
-// per-operation semantic bounds (8 attempts within 30 seconds); they persist
-// in the typed slot and are never renewed by a wake, a no-op or recovery.
+// Default lifecycle operations allow at most eight attempts within thirty seconds.
+// A caller may provision a different budget for new startup or restart work.
+// A persisted deadline never renews on a wake, no-op or recovery.
 const (
 	DefaultOperationBudget = 30 * time.Second
 	DefaultMaxAttempts     = 8
@@ -64,7 +64,9 @@ type ServiceOptions struct {
 	Incarnation     string
 	Now             func() time.Time
 	OperationBudget time.Duration
-	MaxAttempts     int
+	// StartupBudget extends new START/RESTART work beyond OperationBudget.
+	StartupBudget time.Duration
+	MaxAttempts   int
 	// RetryDelay returns the backoff before the next attempt; attempt counts
 	// the attempts already used.
 	RetryDelay    func(attempt int) time.Duration
@@ -251,14 +253,15 @@ type driverState struct {
 // writes, executor calls or recovery-adapter calls; list and get read an
 // atomically published view and never wait.
 type Service struct {
-	store       Store
-	recovery    RecoveryAdapter
-	incarnation string
-	now         func() time.Time
-	budget      time.Duration
-	maxAttempts int
-	retryDelay  func(int) time.Duration
-	onError     func(error)
+	store         Store
+	recovery      RecoveryAdapter
+	incarnation   string
+	now           func() time.Time
+	budget        time.Duration
+	startupBudget time.Duration
+	maxAttempts   int
+	retryDelay    func(int) time.Duration
+	onError       func(error)
 
 	drivers map[InstanceID]*driverState
 	order   []InstanceID
@@ -318,21 +321,22 @@ func NewService(opts ServiceOptions) (*Service, error) {
 	if len(opts.Incarnation) == 0 || len(opts.Incarnation) > maxIncarnationBytes || !incarnationPattern.MatchString(opts.Incarnation) {
 		return nil, fmt.Errorf("%w: invalid incarnation", ErrInvalidConfig)
 	}
-	if opts.OperationBudget < 0 || opts.OperationBudget > DefaultOperationBudget || opts.MaxAttempts < 0 || opts.MaxAttempts > DefaultMaxAttempts {
+	if opts.OperationBudget < 0 || opts.OperationBudget > DefaultOperationBudget || opts.StartupBudget < 0 || opts.MaxAttempts < 0 || opts.MaxAttempts > DefaultMaxAttempts {
 		return nil, fmt.Errorf("%w: invalid operation bounds", ErrInvalidConfig)
 	}
 	s := &Service{
-		store:       opts.Store,
-		recovery:    opts.Recovery,
-		incarnation: opts.Incarnation,
-		now:         opts.Now,
-		budget:      opts.OperationBudget,
-		maxAttempts: opts.MaxAttempts,
-		retryDelay:  opts.RetryDelay,
-		onError:     opts.OnError,
-		drivers:     make(map[InstanceID]*driverState, len(opts.Drivers)),
-		events:      newEventLog(opts.EventCapacity),
-		observed:    make(map[InstanceID]observation, len(opts.Drivers)),
+		store:         opts.Store,
+		recovery:      opts.Recovery,
+		incarnation:   opts.Incarnation,
+		now:           opts.Now,
+		budget:        opts.OperationBudget,
+		startupBudget: opts.StartupBudget,
+		maxAttempts:   opts.MaxAttempts,
+		retryDelay:    opts.RetryDelay,
+		onError:       opts.OnError,
+		drivers:       make(map[InstanceID]*driverState, len(opts.Drivers)),
+		events:        newEventLog(opts.EventCapacity),
+		observed:      make(map[InstanceID]observation, len(opts.Drivers)),
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -340,6 +344,7 @@ func NewService(opts ServiceOptions) (*Service, error) {
 	if s.budget == 0 {
 		s.budget = DefaultOperationBudget
 	}
+	s.startupBudget = max(s.startupBudget, s.budget)
 	if s.maxAttempts == 0 {
 		s.maxAttempts = DefaultMaxAttempts
 	}
@@ -892,7 +897,7 @@ func (s *Service) planner(d *driverState, planned, fence *bool) Planner {
 					Current: &Transition{
 						Kind: KindCancel, Phase: PhasePending, Epoch: a.corr.Epoch, Generation: a.corr.Generation,
 						NativeClosePending: true, SemanticCleanupPending: true,
-						DeadlineUTC: a.deadline.UTC(), AttemptsUsed: min(a.attemptsUsed, s.startLimit()),
+						DeadlineUTC: s.cancellationDeadline(a.deadline), AttemptsUsed: min(a.attemptsUsed, s.startLimit()),
 					},
 					Reserved: next,
 				}

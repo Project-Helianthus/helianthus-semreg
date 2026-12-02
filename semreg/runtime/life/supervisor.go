@@ -23,6 +23,8 @@ type Options struct {
 	// Incarnation names this process; every source epoch is derived from it, so
 	// epochs never repeat across processes that carry distinct names.
 	Incarnation string
+	// StartupBudget extends the embedding host's startup deadline beyond the operation budget.
+	StartupBudget time.Duration
 	// OnError receives internal errors with their identity preserved.
 	OnError func(error)
 }
@@ -95,7 +97,7 @@ func NewSupervisor(set PlanSet, opts Options) (*Supervisor, error) {
 	}
 	service, err := NewService(ServiceOptions{
 		Store: opts.Store, Recovery: opts.Recovery, Drivers: instances, Incarnation: opts.Incarnation,
-		Now: set.Clock.Now, OnError: opts.OnError,
+		Now: set.Clock.Now, StartupBudget: opts.StartupBudget, OnError: opts.OnError,
 	})
 	if err != nil {
 		return nil, err
