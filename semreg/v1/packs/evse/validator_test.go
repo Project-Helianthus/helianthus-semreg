@@ -21,7 +21,7 @@ func TestEVSEDefinitionAndFields(t *testing.T) {
 	if err := index.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if len(index.Fields) != 377 || len(index.Services) != 6 || len(index.Capabilities) != 26 || len(index.Operations) != 15 || len(index.EffectRules) != 15 {
+	if len(index.Fields) != 378 || len(index.Services) != 6 || len(index.Capabilities) != 26 || len(index.Operations) != 15 || len(index.EffectRules) != 15 {
 		t.Fatalf("definition index: %+v", index)
 	}
 	for _, spec := range fields {
@@ -156,6 +156,9 @@ func testValue(spec fieldSpec) semreg.Value {
 		}
 		return semreg.Value{Kind: spec.kind, Text: &text}
 	case semreg.ValueRecords:
+		if spec.id == curveRemovedSlotsField {
+			return semreg.Value{Kind: spec.kind, Records: &[]semreg.FieldRecord{{{ID: curveSlotField, Value: testValue(must(curveSlotField))}}}}
+		}
 		return semreg.Value{Kind: spec.kind, Records: &[]semreg.FieldRecord{}}
 	case semreg.ValueTime:
 		return semreg.Value{Kind: spec.kind, Time: &semreg.TimePoint{UnixNanoseconds: "0", ClockID: "clock.utc", UncertaintyNS: "0"}}

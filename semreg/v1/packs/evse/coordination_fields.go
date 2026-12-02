@@ -16,6 +16,7 @@ var coordinationFields = []struct {
 	{fieldSpec{curveSlotCountMax, semreg.ValueQuantity, "unit.one", vehicleDimension, nil, nil, nil}, []string{"series"}},
 	{fieldSpec{coordinationPrefix + "curve.slot_present", semreg.ValueBoolean, "", vehicleDimension, nil, nil, nil}, []string{"series", "series_slot"}},
 	{fieldSpec{curveRecordsField, semreg.ValueRecords, "", vehicleDimension, nil, nil, nil}, []string{"series"}},
+	{fieldSpec{curveRemovedSlotsField, semreg.ValueRecords, "", vehicleDimension, nil, nil, nil}, []string{"series"}},
 	{fieldSpec{coordinationPrefix + "curve.slot_record", semreg.ValueText, "", vehicleDimension, nil, nil, nil}, []string{"series", "series_slot"}},
 	{fieldSpec{coordinationPrefix + "curve.slots_present", semreg.ValueBoolean, "", vehicleDimension, nil, nil, nil}, []string{"series"}},
 	{fieldSpec{coordinationPrefix + "curve.start", semreg.ValueQuantity, "unit.second", vehicleDimension, nil, nil, nil}, []string{"series"}},

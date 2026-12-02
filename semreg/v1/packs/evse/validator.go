@@ -477,6 +477,9 @@ func valueOK(s fieldSpec, v semreg.Value) error {
 		_, err := parseTariffIncentives(*v.Records)
 		return err
 	}
+	if s.id == curveRemovedSlotsField {
+		return validateCurveRemovals(*v.Records)
+	}
 	if s.id == curveRecordsField {
 		return validateCurveRecords(*v.Records)
 	}
