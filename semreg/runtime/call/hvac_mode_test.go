@@ -21,6 +21,7 @@ func TestHVACModeUsesCurrentChoicesOfTheExactCircuit(t *testing.T) {
 		want        operation.Outcome
 	}{
 		{"observed supported choice", "auto", false, operation.OutcomeAcknowledgedUnverified},
+		{"qualified request with observed supported choice", mode + ".auto", false, operation.OutcomeAcknowledgedUnverified},
 		{"outside declared choices", "off", false, operation.OutcomeRejected},
 		{"relation withdrawn before dispatch", "auto", true, operation.OutcomeRejected},
 	} {
