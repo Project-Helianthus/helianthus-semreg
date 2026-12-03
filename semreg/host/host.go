@@ -48,6 +48,7 @@ type Config struct {
 	SecretRefs                 []string                            `json:"secret_refs,omitempty"`
 	Instances                  []InstanceConfig                    `json:"instances,omitempty"`
 	OperatorIdentityStatements []runtime.OperatorIdentityStatement `json:"-"`
+	ObservationGrants          []runtime.ObservationGrant          `json:"-"`
 
 	// StartupBudget extends the deadline of new startup or restart operations.
 	// Zero uses the runtime default.
@@ -435,6 +436,7 @@ func open(ctx context.Context, env environment, cfg Config, selected []driver.Fa
 	rt, err := runtime.OpenHost(ctx, inst, runtime.HostOptions{
 		StartupBudget:               cfg.StartupBudget,
 		Statements:                  cfg.OperatorIdentityStatements,
+		ObservationGrants:           cfg.ObservationGrants,
 		RetainedObservationCapacity: cfg.RetainedObservationCapacity,
 	}, wrapped...)
 	if err != nil {

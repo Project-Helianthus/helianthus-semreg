@@ -31,6 +31,8 @@ type HostOptions struct {
 	// Statements are the trusted identity declarations of the embedding
 	// application.
 	Statements []OperatorIdentityStatement
+	// ObservationGrants are the embedding application's trusted delegations.
+	ObservationGrants []ObservationGrant
 	// RetainedObservationCapacity is the per-asset publication reservation.
 	// Zero uses the kernel default of 40.
 	RetainedObservationCapacity int
@@ -64,20 +66,21 @@ type PlannedLink struct {
 // Runtime is one assembled host runtime. It holds no concrete driver and no
 // package-level state: two Runtime values in one process are independent.
 type Runtime struct {
-	plan      life.PlanSet
-	byID      map[life.InstanceID]life.PlannedInstance
-	svc       *Service
-	recovery  *Recovery
-	control   *life.FileStore
-	sup       *life.Supervisor
-	tree      *tree.Tree
-	router    *call.Router
-	cuts      *hostCuts
-	lifecycle *hostLifecycle
-	calendar  *hostCalendar
-	pub       *hostPublication
-	operation *hostOperations
-	statePath string
+	plan              life.PlanSet
+	byID              map[life.InstanceID]life.PlannedInstance
+	observationGrants map[observationGrantKey]observationGrantPlan
+	svc               *Service
+	recovery          *Recovery
+	control           *life.FileStore
+	sup               *life.Supervisor
+	tree              *tree.Tree
+	router            *call.Router
+	cuts              *hostCuts
+	lifecycle         *hostLifecycle
+	calendar          *hostCalendar
+	pub               *hostPublication
+	operation         *hostOperations
+	statePath         string
 	// exclusive is true when this runtime holds the installation lock; only
 	// then may it write the identity checkpoint.
 	exclusive bool
@@ -204,6 +207,9 @@ func OpenHost(ctx context.Context, inst life.Installation, options HostOptions, 
 	for _, planned := range plan.Instances {
 		rt.byID[planned.Ref.ID()] = planned
 	}
+	if err := rt.setObservationGrants(options.ObservationGrants); err != nil {
+		return nil, err
+	}
 	rt.recovery = svc.BindRecovery(control)
 	rt.cuts = &hostCuts{svc: svc}
 	rt.lifecycle = &hostLifecycle{}
@@ -255,6 +261,9 @@ func OpenHost(ctx context.Context, inst life.Installation, options HostOptions, 
 // install publishes the installation site, the bridge and the link nodes. It is
 // rebuilt from configuration on every start, so it is not journaled.
 func (rt *Runtime) install(ctx context.Context) error {
+	if err := rt.retireObservations(ctx, func(SessionSpec) bool { return true }); err != nil {
+		return err
+	}
 	rt.svc.mu.Lock()
 	held := rt.svc.recovery
 	rt.svc.recovery = nil

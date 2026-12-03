@@ -120,9 +120,10 @@ func (p *hostPublication) OpenSession(ctx context.Context, corr life.LifecycleCo
 			Installation: p.rt.plan.Installation, Bridge: p.rt.plan.Bridge,
 			Driver: planned.Ref.Driver, Instance: planned.Ref.Instance,
 		}},
-		input:     &hostInput{scoped: p.rt.tree.SemanticInput(driver.Filter{}), session: session},
-		publisher: &hostPublisher{session: session, rt: p.rt},
-		prepare:   session.Prepare,
+		input:        &hostInput{scoped: p.rt.tree.SemanticInput(driver.Filter{}), session: session},
+		publisher:    &hostPublisher{session: session, rt: p.rt},
+		prepare:      session.Prepare,
+		observations: &hostObservations{primary: session, producer: native.Root(), rt: p.rt},
 	}, nil
 }
 
@@ -144,6 +145,9 @@ func (p *hostPublication) Withdraw(ctx context.Context, corr life.LifecycleCorre
 		p.rt.lifecycle.fence(tree.Fence{Instance: attempt.ref, Generation: attempt.number})
 	}
 	spec := p.rt.withdrawSpec(p.rt.specFor(planned.Ref, corr))
+	if err := p.rt.retireMemberObservations(ctx, spec); err != nil {
+		return err
+	}
 	if err := p.rt.withdrawCommitted(ctx, spec); err != nil {
 		return err
 	}
@@ -352,17 +356,19 @@ func (s *Service) withdrawGeneration(asset v1.AssetID, source v1.SourceID, epoch
 
 // hostSession is the driver.Session of one native start attempt.
 type hostSession struct {
-	native    driver.NativeRegistry
-	input     driver.SemanticInput
-	scoped    *call.Scoped
-	calendar  driver.Calendar
-	publisher driver.Publisher
-	identity  driver.ResourceIdentity
-	spec      SessionSpec
-	prepare   func(func(*v1.PublicationBatch)) (v1.PublicationBatch, error)
+	observations *hostObservations
+	native       driver.NativeRegistry
+	input        driver.SemanticInput
+	scoped       *call.Scoped
+	calendar     driver.Calendar
+	publisher    driver.Publisher
+	identity     driver.ResourceIdentity
+	spec         SessionSpec
+	prepare      func(func(*v1.PublicationBatch)) (v1.PublicationBatch, error)
 }
 
 var _ driver.ResourceIdentitySession = (*hostSession)(nil)
+var _ driver.ObservationSession = (*hostSession)(nil)
 
 func (s *hostSession) Native() driver.NativeRegistry       { return s.native }
 func (s *hostSession) SemanticInput() driver.SemanticInput { return s.input }

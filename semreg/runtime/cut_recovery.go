@@ -86,6 +86,7 @@ type journalRecord struct {
 	Publication v1.MonotonicPoint                `json:"publication,omitempty"`
 	Applied     bool                             `json:"applied"`
 	Graph       bool                             `json:"graph,omitempty"`
+	Delegated   bool                             `json:"delegated,omitempty"`
 	Driver      driver.DriverKind                `json:"driver"`
 	Owner       driver.InstanceKey               `json:"owner"`
 	Source      v1.SourceID                      `json:"source"`
@@ -250,7 +251,7 @@ func (r *Recovery) replay(ctx context.Context, record journalRecord) error {
 		return nil
 	}
 	spec := r.specFor(record)
-	session := &Session{svc: r.svc, spec: spec, id: record.Instance, scope: driver.Filter{}}
+	session := &Session{svc: r.svc, spec: spec, id: record.Instance, scope: driver.Filter{}, delegated: record.Delegated}
 	r.svc.mu.Lock()
 	if _, err := r.svc.kernel(spec); err != nil {
 		r.svc.mu.Unlock()
@@ -475,7 +476,7 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 		Seq: seq, Batch: staged.batch, Sources: staged.sources, Routes: staged.routes, Serials: staged.serials,
 		Samples: staged.samples, Links: staged.links, Drop: staged.drop, Ops: staged.ops, Receipt: receipt,
 		Instance: session.id, Generation: session.spec.Generation, Asset: session.spec.Asset, Outcome: "",
-		Graph: session.spec.Graph, Driver: session.spec.Driver, Owner: session.spec.Instance,
+		Graph: session.spec.Graph, Driver: session.spec.Driver, Owner: session.spec.Instance, Delegated: session.delegated,
 		Source: session.spec.Source, Epoch: session.spec.Epoch, Publication: mono,
 	}
 	intent, err := r.finish(appendRecord(prev, record))

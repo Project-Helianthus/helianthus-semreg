@@ -116,6 +116,38 @@ func (s trackedIdentitySession) ResourceIdentity() driver.ResourceIdentity {
 	return trackedResourceIdentity{ResourceIdentity: s.identity, track: s.track}
 }
 
+type trackedObservationSession struct {
+	driver.Session
+	observation driver.ObservationSession
+	track       *tracker
+}
+
+func (s trackedObservationSession) OpenObservation(resource v1.ResourceID) (driver.ObservationPublication, error) {
+	publication, err := s.observation.OpenObservation(resource)
+	if err != nil {
+		return nil, err
+	}
+	return trackedObservationPublication{ObservationPublication: publication, track: s.track}, nil
+}
+
+type trackedObservationPublication struct {
+	driver.ObservationPublication
+	track *tracker
+}
+
+func (p trackedObservationPublication) Begin(ctx context.Context) (driver.PublicationTransaction, error) {
+	return (trackedPublisher{inner: p.ObservationPublication, track: p.track}).Begin(ctx)
+}
+
+type trackedIdentityObservationSession struct {
+	trackedObservationSession
+	identity driver.ResourceIdentitySession
+}
+
+func (s trackedIdentityObservationSession) ResourceIdentity() driver.ResourceIdentity {
+	return s.identity.ResourceIdentity()
+}
+
 type trackedResourceIdentity struct {
 	driver.ResourceIdentity
 	track *tracker
@@ -279,6 +311,13 @@ func (r *instanceRuntime) Start(ctx context.Context) (uint64, error) {
 	var startSession driver.Session = tracked
 	if scoped, ok := session.(driver.ResourceIdentitySession); ok {
 		startSession = trackedIdentitySession{trackedSession: tracked, identity: scoped.ResourceIdentity()}
+	}
+	if observation, ok := session.(driver.ObservationSession); ok {
+		withObservation := trackedObservationSession{Session: startSession, observation: observation, track: track}
+		startSession = withObservation
+		if identity, ok := withObservation.Session.(driver.ResourceIdentitySession); ok {
+			startSession = trackedIdentityObservationSession{trackedObservationSession: withObservation, identity: identity}
+		}
 	}
 	if err := inst.Start(ctx, startSession); err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), defaultLateRetireTimeout)
