@@ -21,7 +21,7 @@ func TestDefinitionIndexRegistryAndImmutability(t *testing.T) {
 	if err := first.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if first.Pack != pack || len(first.Fields) != 272 || len(first.Services) != 21 || len(first.Capabilities) != 87 || len(first.Operations) != 74 || len(first.EffectRules) != 74 {
+	if first.Pack != pack || len(first.Fields) != 279 || len(first.Services) != 21 || len(first.Capabilities) != 88 || len(first.Operations) != 75 || len(first.EffectRules) != 75 {
 		t.Fatalf("index: %+v", first)
 	}
 	first.Fields[0].ID = "thermal.mutated.field"
@@ -120,7 +120,14 @@ func TestServicesCapabilitiesAndConcurrentAccess(t *testing.T) {
 		if err := validator.ValidateCapability(capability); err != nil {
 			t.Fatalf("%s: %v", id, err)
 		}
-		if err := validator.MatchConstraints(capability, copyFields(capability.Constraints)); err != nil {
+		arguments := copyFields(capability.Constraints)
+		if id == heatingSetpointCapability {
+			key := semreg.Value{Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{
+				Number: semreg.Decimal{Coefficient: "2"}, Unit: "unit.one",
+			}}
+			arguments = append(arguments, semreg.TypedField{ID: heatingSetpointSelector, Value: key})
+		}
+		if err := validator.MatchConstraints(capability, arguments); err != nil {
 			t.Fatalf("constraints %s: %v", id, err)
 		}
 		capability.Qualification = semreg.QualificationCandidate
@@ -317,7 +324,7 @@ func TestOverrunStatusesOnTheSystemDimension(t *testing.T) {
 		prefix := string(id) + "."
 		requireThermalField(t, fieldSpec{id: id, kind: semreg.ValueSymbol, dimension: systemDimension, symbols: []string{prefix + "active", prefix + "finished", prefix + "inactive", prefix + "running"}})
 	}
-	if len(overrunTypes) != 10 || len(capabilities) != 87 || len(operations) != 74 {
+	if len(overrunTypes) != 10 || len(capabilities) != 88 || len(operations) != 75 {
 		t.Fatalf("overrun types %d, capabilities %d, operations %d", len(overrunTypes), len(capabilities), len(operations))
 	}
 }

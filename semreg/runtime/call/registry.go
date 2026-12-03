@@ -43,6 +43,14 @@ func newExecutorRegistry() *executorRegistry {
 	return &executorRegistry{entries: map[registryKey]registration{}, retired: map[uint64]bool{}}
 }
 
+func scopedSetting(ref semreg.DefinitionRef) bool {
+	if isRoomHeatingSetpointOperation(ref) {
+		return true
+	}
+	op, ok := findOperation(ref)
+	return ok && op.EffectFact != (semreg.DefinitionRef{})
+}
+
 func routeKey(route driver.SettingRoute) registryKey {
 	key := registryKey{
 		binding: route.Route.BindingID,
@@ -54,7 +62,7 @@ func routeKey(route driver.SettingRoute) registryKey {
 		// Several phase capability instances can share a binding and operation.
 		key.scopedCapability = route.Route.CapabilityInstance
 	}
-	if op, ok := findOperation(route.Operation); ok && op.EffectFact != (semreg.DefinitionRef{}) {
+	if scopedSetting(route.Operation) {
 		key.scopedCapability = route.Route.CapabilityInstance
 		raw, _ := semreg.CanonicalJSON(route.For.Key)
 		key.setting = string(raw)
@@ -63,7 +71,7 @@ func routeKey(route driver.SettingRoute) registryKey {
 }
 
 func (r *executorRegistry) Register(scope Scope, route driver.SettingRoute, exec driver.Executor) (func(), error) {
-	if op, ok := findOperation(route.Operation); ok && op.EffectFact != (semreg.DefinitionRef{}) {
+	if scopedSetting(route.Operation) {
 		if err := route.Validate(); err != nil {
 			return nil, err
 		}

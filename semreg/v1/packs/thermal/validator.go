@@ -116,6 +116,12 @@ func (v validator) MatchConstraints(capability semreg.CapabilityInstance, fields
 	if fields == nil {
 		return failure(semreg.MissingMember, "constraints")
 	}
+	if capability.Definition.ID == heatingSetpointCapability {
+		if _, found := argumentField(heatingSetpointSelector, fields); !found {
+			return failure(semreg.InvalidValue, "thermal missing setpoint selector")
+		}
+		return argumentsOK(v, heatingSetpointOperation, heatingSetpointValue, fields)
+	}
 	spec := capabilities[capability.Definition.ID]
 	if len(fields) != len(spec.constraints) {
 		return failure(semreg.InvalidValue, "thermal capability constraints")
@@ -196,6 +202,12 @@ func (v validator) ValidateIntent(intent operation.Intent) error {
 	field, _ := findField(spec.argument)
 	if err := validateDimensions(effect.Fact.Dimensions, field); err != nil {
 		return err
+	}
+	if intent.Kind.ID == heatingSetpointOperation {
+		selector, found := argumentField(heatingSetpointSelector, intent.Arguments)
+		if !found || !equalValue(selector.Value, effect.Fact.Dimensions[0].Value) {
+			return failure(semreg.InvalidValue, "thermal expected effect setpoint selector")
+		}
 	}
 	if err := validateValue(field, effect.Expected); err != nil {
 		return err
@@ -285,6 +297,9 @@ func validateDimensions(values []semreg.Dimension, spec fieldSpec) error {
 }
 
 func dimensionShapeOK(value semreg.Dimension) bool {
+	if value.ID == heatingSetpointDimension {
+		return validHeatingSetpointID(value.Value)
+	}
 	if kind, ok := qualifierKinds[value.ID]; ok {
 		if kind == semreg.ValueSymbol {
 			symbols := qualifierSymbols[value.ID]
@@ -314,7 +329,15 @@ func (v validator) validateConstraints(values []semreg.TypedField, expected []se
 	}
 	return nil
 }
+func validHeatingSetpointID(value semreg.Value) bool {
+	return value.Kind == semreg.ValueQuantity && value.Quantity != nil && value.Quantity.Unit == "unit.one" &&
+		value.Quantity.Number.Exponent10 >= 0 && !strings.HasPrefix(value.Quantity.Number.Coefficient, "-")
+}
+
 func validateValue(spec fieldSpec, value semreg.Value) error {
+	if spec.id == heatingSetpointSelector && !validHeatingSetpointID(value) {
+		return failure(semreg.InvalidValue, "thermal heating setpoint selector")
+	}
 	if value.Kind != spec.kind {
 		return failure(semreg.InvalidValue, "thermal value kind")
 	}

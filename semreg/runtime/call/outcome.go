@@ -107,3 +107,27 @@ func sideEffect(steps []driver.CompoundStep) bool {
 	}
 	return false
 }
+
+func (r *Router) recordCompletion(kernel *operation.Kernel, admission *operation.Admission, intent operation.Intent,
+	completion driver.Completion, result driver.OperationResult, relation operation.ReadbackRelation, qualified bool,
+) driver.OperationResult {
+	recorded := completion
+	storedRelation := relation
+	if result.KernelOutcome == operation.OutcomeAcknowledgedUnverified && (completion.Readback == nil || !qualified || relation != operation.ReadbackInconclusive) {
+		recorded.Readback = nil
+		recorded.ReadbackSnapshot = nil
+		storedRelation = ""
+	}
+	if completion.Readback != nil && completion.Readback.NoCandidate() && result.KernelOutcome != operation.OutcomeConflict {
+		recorded.Readback = nil
+		recorded.ReadbackSnapshot = nil
+		storedRelation = ""
+	}
+	if recordErr := r.record(kernel, admission, intent, result.KernelOutcome, recorded, storedRelation); recordErr != nil && possibleSend(completion) {
+		if result.KernelOutcome == operation.OutcomeApplied || result.KernelOutcome == operation.OutcomeConflict {
+			result.Status = StatusUnknown
+			result.KernelOutcome = operation.OutcomeIndeterminate
+		}
+	}
+	return result
+}

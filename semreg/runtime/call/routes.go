@@ -2,6 +2,7 @@ package call
 
 import (
 	"reflect"
+	"time"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -34,6 +35,15 @@ func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Sel
 			return nil
 		}
 	}
+	heatingSetpoint := isRoomHeatingSetpointOperation(req.Operation)
+	var scopedEffect operation.ExpectedEffect
+	if heatingSetpoint {
+		var selected bool
+		scopedEffect, selected = heatingSetpointEffect(sel, resource, req.Arguments)
+		if !selected {
+			return nil
+		}
+	}
 	var matched []driver.SettingRoute
 	for _, route := range cut.SettingRoutes {
 		if route.Operation != req.Operation || route.Route.CapabilityInstance != req.CapabilityInstanceID || route.Route.BindingID != req.BindingID {
@@ -50,6 +60,9 @@ func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Sel
 		if vehicle && (route.For.Subject.ID != resource || !reflect.DeepEqual(route.For.Key, vehicleKey) || route.Validate() != nil) {
 			continue
 		}
+		if heatingSetpoint && !validHeatingSetpointRoute(route, resource, scopedEffect) {
+			continue
+		}
 		matched = append(matched, route)
 	}
 	return matched
@@ -63,6 +76,31 @@ func scopedRouteStillCurrent(chosen driver.SettingRoute, cut driver.SemanticCut,
 	}
 	currentRoute, refusal := chooseRoute(matchingRoutes(cut, req, sel, resource), snap)
 	return refusal == nil && reflect.DeepEqual(chosen, currentRoute)
+}
+
+func scopedDispatchCurrent(chosen driver.SettingRoute, before semreg.Snapshot, cut driver.SemanticCut,
+	request driver.OperationRequest, selection Selection, resource semreg.ResourceID,
+	thermalEffect, vehicleEffect operation.ExpectedEffect, now func() time.Time,
+) bool {
+	phase := isEVSEPhaseCurrentOperation(selection.Operation.Ref)
+	vehicle := selection.Operation.EffectFact != (semreg.DefinitionRef{})
+	setpoint := isRoomHeatingSetpointOperation(selection.Operation.Ref)
+	if !phase && !vehicle && !setpoint {
+		return true
+	}
+	if !scopedRouteStillCurrent(chosen, cut, request, selection, resource) {
+		return false
+	}
+	later := cut.Snapshots[0]
+	current := semreg.EvaluationContext{EvaluatedAt: timePoint(now()), EvaluateMonotonic: semreg.MonotonicPoint{
+		ClockEpochID: "clock-epoch:call", Nanoseconds: "1",
+	}}
+	if vehicle {
+		return vehicleTopology(before, request.Operation, resource) == vehicleTopology(later, request.Operation, resource) &&
+			vehicleGrantCurrent(later, chosen.Route, selection, resource) &&
+			vehicleSettingCurrent(later, chosen, vehicleEffect, request.Arguments, current)
+	}
+	return !setpoint || heatingSetpointCurrent(later, chosen, thermalEffect, current)
 }
 
 func admittedEVSEPhase(snap semreg.Snapshot, operation semreg.DefinitionRef, phase semreg.ResourceID) bool {
