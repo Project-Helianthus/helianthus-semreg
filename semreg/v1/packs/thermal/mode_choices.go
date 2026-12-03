@@ -1,6 +1,10 @@
 package thermal
 
-import semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+import (
+	"strings"
+
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+)
 
 var modeChoices = map[semreg.DefinitionID]struct{ argument, choices semreg.DefinitionID }{
 	"thermal.room.capability_set_zone_mode":         {"thermal.room.mode_zone", "thermal.room.mode_zone_supported"},
@@ -15,10 +19,15 @@ func matchModeChoice(v validator, argument semreg.DefinitionID, choices []semreg
 	if err := v.ValidateField(definition(argument), fields[0]); err != nil {
 		return err
 	}
+	request := localModeToken(*fields[0].Value.Symbol)
 	for _, choice := range choices {
-		if choice.Token == fields[0].Value.Symbol.Token {
+		if localModeToken(choice) == request {
 			return nil
 		}
 	}
 	return failure(semreg.InvalidValue, "thermal mode is outside the supported choices")
+}
+
+func localModeToken(symbol semreg.Symbol) string {
+	return strings.TrimPrefix(symbol.Token, string(symbol.Namespace)+".")
 }

@@ -1,6 +1,7 @@
 package call
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
@@ -16,13 +17,16 @@ func TestHVACModeUsesCurrentChoicesOfTheExactCircuit(t *testing.T) {
 	const mode = "thermal.mode.dhw"
 	const supported = mode + "_supported"
 	for _, tc := range []struct {
-		name, token string
-		loseChoices bool
-		want        operation.Outcome
+		name, token  string
+		loseChoices  bool
+		wrongService bool
+		want         operation.Outcome
 	}{
-		{"observed supported choice", "auto", false, operation.OutcomeAcknowledgedUnverified},
-		{"outside declared choices", "off", false, operation.OutcomeRejected},
-		{"relation withdrawn before dispatch", "auto", true, operation.OutcomeRejected},
+		{"observed supported choice", "auto", false, false, operation.OutcomeAcknowledgedUnverified},
+		{"qualified request confirms from local readback", mode + ".auto", false, false, operation.OutcomeApplied},
+		{"outside declared choices", "off", false, false, operation.OutcomeRejected},
+		{"relation withdrawn before dispatch", "auto", true, false, operation.OutcomeRejected},
+		{"capability on a different service", "auto", false, true, operation.OutcomeRejected},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			choices := semreg.Value{Kind: semreg.ValueSymbols, Symbols: []semreg.Symbol{
@@ -41,6 +45,12 @@ func TestHVACModeUsesCurrentChoicesOfTheExactCircuit(t *testing.T) {
 			})
 			routes := []driver.SettingRoute{rig.plant.settingRoute(nil)}
 			rig.use(routes)
+			if tc.wrongService {
+				cut := rig.plant.snapshot
+				cut.Services = slices.Clone(cut.Services)
+				cut.Services[0].Definition.ID = "thermal.service.system"
+				rig.use(routes, cut)
+			}
 			if tc.loseChoices {
 				later := rig.plant.snapshot
 				later.Facts = slices.DeleteFunc(slices.Clone(later.Facts), func(envelope semreg.FactEnvelope) bool {
@@ -51,10 +61,19 @@ func TestHVACModeUsesCurrentChoicesOfTheExactCircuit(t *testing.T) {
 			args := []semreg.TypedField{{ID: mode, Value: semreg.Value{
 				Kind: semreg.ValueSymbol, Symbol: &semreg.Symbol{Namespace: mode, Token: tc.token, Known: true},
 			}}}
-			result := rig.invoke(nil, rig.plant.request(args, 20*time.Second))
+			request := rig.plant.request(args, 20*time.Second)
+			if tc.want == operation.OutcomeApplied {
+				observed := semreg.Value{Kind: semreg.ValueSymbol, Symbol: &semreg.Symbol{Namespace: mode, Token: "auto", Known: true}}
+				later := rig.plant.laterFactReplacing(rig.plant.argumentFact, observed, rig.now.Add(3*time.Second),
+					"candidate:mode-readback", "2", []semreg.CandidateID{"candidate:primary"})
+				rig.exec.complete = func(_ context.Context, dispatch driver.Dispatch) (driver.Completion, error) {
+					return readbackCompletion(dispatch, later, "candidate:mode-readback", "2", rig.now.Add(4*time.Second), operation.OutcomeApplied), nil
+				}
+			}
+			result := rig.invoke(nil, request)
 			calls, sends := rig.exec.counts()
 			wantCalls := 0
-			if tc.want == operation.OutcomeAcknowledgedUnverified {
+			if tc.want != operation.OutcomeRejected {
 				wantCalls = 1
 			}
 			if result.KernelOutcome != tc.want || calls != wantCalls || sends != wantCalls {

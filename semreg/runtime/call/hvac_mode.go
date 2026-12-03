@@ -3,6 +3,7 @@ package call
 import (
 	"reflect"
 	"slices"
+	"strings"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -30,6 +31,7 @@ func hvacModeCurrent(snap semreg.Snapshot, setting driver.SettingRoute, value se
 	}
 	key := setting.For.Key
 	key.FactID += "_supported"
+	request := strings.TrimPrefix(value.Symbol.Token, string(value.Symbol.Namespace)+".")
 	for _, envelope := range snap.Facts {
 		if !reflect.DeepEqual(envelope.Key, key) {
 			continue
@@ -50,7 +52,8 @@ func hvacModeCurrent(snap semreg.Snapshot, setting driver.SettingRoute, value se
 			}
 			count++
 			listed = slices.ContainsFunc(candidate.Value.Symbols, func(choice semreg.Symbol) bool {
-				return choice.Known && choice.Namespace == key.FactID && choice.Token == value.Symbol.Token
+				return choice.Known && choice.Namespace == key.FactID &&
+					strings.TrimPrefix(choice.Token, string(key.FactID)+".") == request
 			})
 		}
 		return count == 1 && listed

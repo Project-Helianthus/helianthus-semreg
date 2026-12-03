@@ -29,6 +29,15 @@ func TestModeCapabilitiesAdmitSupportedChoices(t *testing.T) {
 					t.Fatalf("supported %s: %v", token, err)
 				}
 			}
+			request[0].Value.Symbol.Token = string(tc.argument) + ".auto"
+			capability.Constraints[0].Value.Symbols[0].Token = string(tc.choices) + ".auto"
+			capability.Constraints[0].Value.Symbols[1].Token = string(tc.choices) + ".on"
+			if err := validator.MatchConstraints(capability, request); err != nil {
+				t.Fatalf("qualified supported auto: %v", err)
+			}
+			request[0].Value.Symbol.Namespace = tc.choices
+			requireID(t, validator.MatchConstraints(capability, request), semreg.InvalidValue)
+			request[0].Value.Symbol.Namespace = tc.argument
 			request[0].Value.Symbol.Token = "off"
 			requireID(t, validator.MatchConstraints(capability, request), semreg.InvalidValue)
 			capability.Constraints = request
