@@ -16,14 +16,16 @@ func TestHVACModeUsesCurrentChoicesOfTheExactCircuit(t *testing.T) {
 	const mode = "thermal.mode.dhw"
 	const supported = mode + "_supported"
 	for _, tc := range []struct {
-		name, token string
-		loseChoices bool
-		want        operation.Outcome
+		name, token  string
+		loseChoices  bool
+		wrongService bool
+		want         operation.Outcome
 	}{
-		{"observed supported choice", "auto", false, operation.OutcomeAcknowledgedUnverified},
-		{"qualified request with observed supported choice", mode + ".auto", false, operation.OutcomeAcknowledgedUnverified},
-		{"outside declared choices", "off", false, operation.OutcomeRejected},
-		{"relation withdrawn before dispatch", "auto", true, operation.OutcomeRejected},
+		{"observed supported choice", "auto", false, false, operation.OutcomeAcknowledgedUnverified},
+		{"qualified request with observed supported choice", mode + ".auto", false, false, operation.OutcomeAcknowledgedUnverified},
+		{"outside declared choices", "off", false, false, operation.OutcomeRejected},
+		{"relation withdrawn before dispatch", "auto", true, false, operation.OutcomeRejected},
+		{"capability on a different service", "auto", false, true, operation.OutcomeRejected},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			choices := semreg.Value{Kind: semreg.ValueSymbols, Symbols: []semreg.Symbol{
@@ -42,6 +44,12 @@ func TestHVACModeUsesCurrentChoicesOfTheExactCircuit(t *testing.T) {
 			})
 			routes := []driver.SettingRoute{rig.plant.settingRoute(nil)}
 			rig.use(routes)
+			if tc.wrongService {
+				cut := rig.plant.snapshot
+				cut.Services = slices.Clone(cut.Services)
+				cut.Services[0].Definition.ID = "thermal.service.system"
+				rig.use(routes, cut)
+			}
 			if tc.loseChoices {
 				later := rig.plant.snapshot
 				later.Facts = slices.DeleteFunc(slices.Clone(later.Facts), func(envelope semreg.FactEnvelope) bool {
