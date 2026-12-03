@@ -34,7 +34,9 @@ func TestHostSessionPublishesDHWOverrunForExactCircuits(t *testing.T) {
 	}
 	observation := func(index int, token, revision string, receipt uint64) v1.FactCandidate {
 		id := string(circuits[index])
-		fact := keepFresh(observedFact(spec, "candidate:"+id, bindings[index], revision, "0", clock.Now(), receipt))
+		fact := observedFact(spec, "candidate:"+id, bindings[index], revision, "0", clock.Now(), receipt)
+		fact.FreshnessPolicy.FreshForNS = "5000"
+		fact.FreshnessPolicy.RetainForNS = "9000"
 		fact.Key.FactID = element
 		fact.Key.Dimensions = []v1.Dimension{{ID: "thermal.dimension.dhw", Value: v1.Value{Kind: v1.ValueText, Text: &id}}}
 		fact.Value = &v1.Value{Kind: v1.ValueSymbol, Symbol: &v1.Symbol{Namespace: element, Token: token, Known: true}}
@@ -100,8 +102,9 @@ func assertDHWOverrunObservations(t *testing.T, session *Session, asset v1.Asset
 		actual := envelope.Candidates[0]
 		expected, ok := want[actual.CandidateID]
 		if !ok || !reflect.DeepEqual(actual.Key, expected.Key) || !reflect.DeepEqual(actual.Value, expected.Value) ||
-			!reflect.DeepEqual(actual.Times.SourceAt, expected.Times.SourceAt) || !reflect.DeepEqual(actual.BindingID, expected.BindingID) ||
-			!reflect.DeepEqual(actual.Evidence, expected.Evidence) {
+			!reflect.DeepEqual(actual.Times, expected.Times) || !reflect.DeepEqual(actual.BindingID, expected.BindingID) ||
+			!reflect.DeepEqual(actual.Evidence, expected.Evidence) || !reflect.DeepEqual(actual.Origin, expected.Origin) ||
+			!reflect.DeepEqual(actual.Quality, expected.Quality) {
 			t.Fatalf("DHW overrun observation = %+v, want %+v", actual, expected)
 		}
 	}
