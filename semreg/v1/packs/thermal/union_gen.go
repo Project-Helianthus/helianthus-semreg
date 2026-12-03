@@ -547,6 +547,7 @@ var unionQualifierKinds = map[semreg.DefinitionID]semreg.ValueKind{
 }
 
 var operationParameters = map[semreg.DefinitionID][]semreg.DefinitionID{
+	heatingSetpointOperation:              {heatingSetpointSelector},
 	"thermal.operation.set_dhw_boost":     []semreg.DefinitionID{"thermal.dhw.boost_duration", "thermal.dhw.boost_emergency", "thermal.dhw.boost_one_shot", "thermal.dhw.boost_target_ratio", "thermal.dhw.boost_target_reheat_ratio", "thermal.dhw.boost_temporary_setpoint"},
 	"thermal.operation.set_hold":          []semreg.DefinitionID{"thermal.hold.duration", "thermal.hold.setpoint"},
 	"thermal.operation.set_preset":        []semreg.DefinitionID{"thermal.preset.cooling_setpoint", "thermal.preset.name", "thermal.preset.scenario"},
@@ -557,6 +558,12 @@ var operationParameters = map[semreg.DefinitionID][]semreg.DefinitionID{
 
 var unionEvents = []semreg.DefinitionID{"thermal.event.active_preset_changed", "thermal.event.active_program_changed", "thermal.event.detector_alarms_changed", "thermal.event.detector_sensor_fault", "thermal.event.freeze_changed", "thermal.event.leak_changed", "thermal.event.local_temperature_changed", "thermal.event.maintenance_due", "thermal.event.occupancy_changed", "thermal.event.running_mode_changed", "thermal.event.running_state_changed", "thermal.event.setpoint_changed", "thermal.event.system_mode_changed", "thermal.event.valve_fault", "thermal.event.valve_state_changed"}
 
-var fieldQualifiers = map[semreg.DefinitionID][]semreg.DefinitionID{}
+var fieldQualifiers = map[semreg.DefinitionID][]semreg.DefinitionID{
+	heatingSetpointValue:   {heatingSetpointDimension},
+	heatingSetpointMinimum: {heatingSetpointDimension},
+	heatingSetpointMaximum: {heatingSetpointDimension},
+	heatingSetpointStep:    {heatingSetpointDimension},
+	heatingSetpointModes:   {heatingSetpointDimension},
+}
 var qualifierSymbols = map[semreg.DefinitionID][]string{}
-var qualifierKinds = map[semreg.DefinitionID]semreg.ValueKind{}
+var qualifierKinds = map[semreg.DefinitionID]semreg.ValueKind{heatingSetpointDimension: semreg.ValueQuantity}

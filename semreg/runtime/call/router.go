@@ -162,11 +162,21 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		}
 		vehicleEffect = effect
 	}
+	heatingSetpoint := isRoomHeatingSetpointOperation(request.Operation)
+	var scopedEffect operation.ExpectedEffect
+	if heatingSetpoint {
+		var selected bool
+		scopedEffect, selected = heatingSetpointEffect(selection, resource, request.Arguments)
+		if !selected {
+			return failed(ReasonInvalidArgument).result(), nil
+		}
+	}
 	intent, err := r.owner.Complete(ctx, Draft{Request: request, Selection: selection, Resource: resource, CallBound: callBound, Now: r.now()})
 	if err != nil {
 		return failed("semantic.operation.reason.owner:" + string(semreg.ErrorIdentifier(err))).result(), nil
 	}
-	if altered(request, intent) || (vehicle && !reflect.DeepEqual(intent.ExpectedEffect, vehicleEffect)) {
+	if altered(request, intent) || (vehicle && !reflect.DeepEqual(intent.ExpectedEffect, vehicleEffect)) ||
+		(heatingSetpoint && !reflect.DeepEqual(intent.ExpectedEffect, scopedEffect)) {
 		return failed(ReasonOwnerAltered).result(), nil
 	}
 	qualification := ""
@@ -201,6 +211,9 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if vehicle && !vehicleSettingCurrent(snap, chosen, vehicleEffect, request.Arguments, current) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}
+	if heatingSetpoint && !heatingSetpointCurrent(snap, chosen, scopedEffect, current) {
+		return failed(ReasonRouteMismatch).result(), nil
+	}
 	limitSelection := selection
 	phase := isEVSEPhaseCurrentOperation(selection.Operation.Ref)
 	if vehicleEffect.Fact.FactID == "evse.coordination.curve.slot_record" {
@@ -220,17 +233,8 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if refusal := guardRecheck(guard, admittedRoute, recheck.Snapshots[0]); refusal != nil {
 		return refusal.result(), nil
 	}
-	if (phase || vehicle) && !scopedRouteStillCurrent(chosen, recheck, request, selection, resource) {
+	if !scopedDispatchCurrent(chosen, snap, recheck, request, selection, resource, scopedEffect, vehicleEffect, r.now) {
 		return failed(ReasonGuardChanged).result(), nil
-	}
-	if vehicle {
-		current.EvaluatedAt = timePoint(r.now())
-		later := recheck.Snapshots[0]
-		if vehicleTopology(snap, request.Operation, resource) != vehicleTopology(later, request.Operation, resource) ||
-			!vehicleGrantCurrent(later, admittedRoute, selection, resource) ||
-			!vehicleSettingCurrent(later, chosen, vehicleEffect, request.Arguments, current) {
-			return failed(ReasonGuardChanged).result(), nil
-		}
 	}
 	exec, found, exact := r.registry.Lookup(chosen)
 	if !found {
@@ -273,24 +277,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	}
 	result = project(completion, relation, qualified)
 	if !callBound {
-		recorded := completion
-		storedRelation := relation
-		if result.KernelOutcome == operation.OutcomeAcknowledgedUnverified && (completion.Readback == nil || !qualified || relation != operation.ReadbackInconclusive) {
-			recorded.Readback = nil
-			recorded.ReadbackSnapshot = nil
-			storedRelation = ""
-		}
-		if completion.Readback != nil && completion.Readback.NoCandidate() && result.KernelOutcome != operation.OutcomeConflict {
-			recorded.Readback = nil
-			recorded.ReadbackSnapshot = nil
-			storedRelation = ""
-		}
-		if recordErr := r.record(kernel, admission, intent, result.KernelOutcome, recorded, storedRelation); recordErr != nil && possibleSend(completion) {
-			if result.KernelOutcome == operation.OutcomeApplied || result.KernelOutcome == operation.OutcomeConflict {
-				result.Status = StatusUnknown
-				result.KernelOutcome = operation.OutcomeIndeterminate
-			}
-		}
+		result = r.recordCompletion(kernel, admission, intent, completion, result, relation, qualified)
 	}
 	return result, nil
 }
@@ -539,6 +526,10 @@ func resourceOf(snap semreg.Snapshot, request driver.OperationRequest, selection
 			if selection.Operation.EffectFact != (semreg.DefinitionRef{}) &&
 				(snap.AssetID != request.AssetID || service.Definition != selection.Operation.Service ||
 					vehicleTopology(snap, request.Operation, *service.Resource) == (vehiclePath{})) {
+				return "", failed(ReasonRouteMismatch)
+			}
+			if isRoomHeatingSetpointOperation(selection.Operation.Ref) &&
+				(snap.AssetID != request.AssetID || service.Definition != selection.Operation.Service) {
 				return "", failed(ReasonRouteMismatch)
 			}
 			return *service.Resource, nil
