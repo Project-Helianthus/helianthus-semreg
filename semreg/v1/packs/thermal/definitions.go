@@ -73,6 +73,17 @@ const (
 	heatingSetpointCapability       semreg.DefinitionID = "thermal.room.capability_set_heating_setpoint"
 	heatingSetpointOperation        semreg.DefinitionID = "thermal.room.operation_set_heating_setpoint"
 	heatingSetpointEffect           semreg.DefinitionID = "thermal.room.effect_set_heating_setpoint"
+	dhwSetpointDimension            semreg.DefinitionID = "thermal.dimension.dhw_setpoint"
+	dhwSetpointValue                semreg.DefinitionID = "thermal.dhw.setpoint_temperature_value"
+	dhwSetpointMinimum              semreg.DefinitionID = "thermal.dhw.setpoint_temperature_minimum"
+	dhwSetpointMaximum              semreg.DefinitionID = "thermal.dhw.setpoint_temperature_maximum"
+	dhwSetpointStep                 semreg.DefinitionID = "thermal.dhw.setpoint_temperature_step"
+	dhwSetpointModes                semreg.DefinitionID = "thermal.dhw.setpoint_temperature_modes"
+	dhwSetpointRelationComplete     semreg.DefinitionID = "thermal.dhw.setpoint_temperature_relation_complete"
+	dhwSetpointSelector             semreg.DefinitionID = "thermal.dhw.key_temperature_setpoint"
+	dhwSetpointCapability           semreg.DefinitionID = "thermal.dhw.capability_set_temperature_setpoint"
+	dhwSetpointOperation            semreg.DefinitionID = "thermal.dhw.operation_set_temperature_setpoint"
+	dhwSetpointEffect               semreg.DefinitionID = "thermal.dhw.effect_set_temperature_setpoint"
 	coolingSetpointDimension        semreg.DefinitionID = "thermal.dimension.cooling_setpoint"
 	coolingSetpointValue            semreg.DefinitionID = "thermal.room.setpoint_cooling_value"
 	coolingSetpointMinimum          semreg.DefinitionID = "thermal.room.setpoint_cooling_minimum"
@@ -106,6 +117,18 @@ var fields = []fieldSpec{
 	}},
 	{heatingSetpointRelationComplete, semreg.ValueBoolean, "", roomDimension, nil, nil, nil},
 	{heatingSetpointSelector, semreg.ValueQuantity, "unit.one", roomDimension, nil, nil, nil},
+	{dhwSetpointValue, semreg.ValueQuantity, kelvin, dhwDimension, nil, nil, nil},
+	{dhwSetpointMinimum, semreg.ValueQuantity, kelvin, dhwDimension, nil, nil, nil},
+	{dhwSetpointMaximum, semreg.ValueQuantity, kelvin, dhwDimension, nil, nil, nil},
+	{dhwSetpointStep, semreg.ValueQuantity, kelvin, dhwDimension, nil, nil, nil},
+	{dhwSetpointModes, semreg.ValueSymbols, "", dhwDimension, nil, nil, []string{
+		"thermal.dhw.setpoint_temperature_modes.auto",
+		"thermal.dhw.setpoint_temperature_modes.eco",
+		"thermal.dhw.setpoint_temperature_modes.off",
+		"thermal.dhw.setpoint_temperature_modes.on",
+	}},
+	{dhwSetpointRelationComplete, semreg.ValueBoolean, "", dhwDimension, nil, nil, nil},
+	{dhwSetpointSelector, semreg.ValueQuantity, "unit.one", dhwDimension, nil, nil, nil},
 	{coolingSetpointValue, semreg.ValueQuantity, kelvin, roomDimension, nil, nil, nil},
 	{coolingSetpointMinimum, semreg.ValueQuantity, kelvin, roomDimension, nil, nil, nil},
 	{coolingSetpointMaximum, semreg.ValueQuantity, kelvin, roomDimension, nil, nil, nil},
@@ -204,6 +227,7 @@ type capabilitySpec struct {
 
 var capabilities = map[semreg.DefinitionID]capabilitySpec{
 	heatingSetpointCapability:        {"thermal.service.room", []semreg.DefinitionID{heatingSetpointValue}},
+	dhwSetpointCapability:            {"thermal.service.dhw", []semreg.DefinitionID{dhwSetpointValue}},
 	coolingSetpointCapability:        {"thermal.service.room", []semreg.DefinitionID{coolingSetpointValue}},
 	"thermal.capability.read.system": {"thermal.service.system", nil}, "thermal.capability.read.zone": {"thermal.service.zone", nil},
 	"thermal.capability.read.circuit": {"thermal.service.circuit", nil}, "thermal.capability.read.dhw": {"thermal.service.dhw", nil},
@@ -221,6 +245,7 @@ type operationSpec struct{ capability, argument, effect semreg.DefinitionID }
 
 var operations = map[semreg.DefinitionID]operationSpec{
 	heatingSetpointOperation:            {heatingSetpointCapability, heatingSetpointValue, heatingSetpointEffect},
+	dhwSetpointOperation:                {dhwSetpointCapability, dhwSetpointValue, dhwSetpointEffect},
 	coolingSetpointOperation:            {coolingSetpointCapability, coolingSetpointValue, coolingSetpointEffect},
 	"thermal.operation.set_temperature": {"thermal.capability.set_temperature", "thermal.setpoint.temperature_setpoint", "thermal.effect.set_temperature"},
 	"thermal.operation.set_mode":        {"thermal.capability.set_mode", "thermal.mode.system", "thermal.effect.set_mode"},

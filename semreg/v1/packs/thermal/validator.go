@@ -118,9 +118,11 @@ func (v validator) MatchConstraints(capability semreg.CapabilityInstance, fields
 	}
 	switch capability.Definition.ID {
 	case heatingSetpointCapability:
-		return matchRoomSetpointConstraints(v, heatingSetpointSelector, heatingSetpointOperation, heatingSetpointValue, fields)
+		return matchAddressedSetpointConstraints(v, heatingSetpointSelector, heatingSetpointOperation, heatingSetpointValue, fields)
 	case coolingSetpointCapability:
-		return matchRoomSetpointConstraints(v, coolingSetpointSelector, coolingSetpointOperation, coolingSetpointValue, fields)
+		return matchAddressedSetpointConstraints(v, coolingSetpointSelector, coolingSetpointOperation, coolingSetpointValue, fields)
+	case dhwSetpointCapability:
+		return matchAddressedSetpointConstraints(v, dhwSetpointSelector, dhwSetpointOperation, dhwSetpointValue, fields)
 	}
 	spec := capabilities[capability.Definition.ID]
 	if len(fields) != len(spec.constraints) {
@@ -204,10 +206,18 @@ func (v validator) ValidateIntent(intent operation.Intent) error {
 		return err
 	}
 	switch intent.Kind.ID {
-	case heatingSetpointOperation, coolingSetpointOperation:
+	case heatingSetpointOperation, coolingSetpointOperation, dhwSetpointOperation:
 		parameters := operationParameters[intent.Kind.ID]
 		selector, found := argumentField(parameters[0], intent.Arguments)
-		if !found || !equalValue(selector.Value, effect.Fact.Dimensions[0].Value) {
+		qualifier := fieldQualifiers[spec.argument][0]
+		var selected semreg.Value
+		for _, dimension := range effect.Fact.Dimensions {
+			if dimension.ID == qualifier {
+				selected = dimension.Value
+				break
+			}
+		}
+		if !found || !equalValue(selector.Value, selected) {
 			return failure(semreg.InvalidValue, "thermal expected effect setpoint selector")
 		}
 	}
@@ -299,8 +309,8 @@ func validateDimensions(values []semreg.Dimension, spec fieldSpec) error {
 }
 
 func dimensionShapeOK(value semreg.Dimension) bool {
-	if value.ID == heatingSetpointDimension || value.ID == coolingSetpointDimension {
-		return validRoomSetpointID(value.Value)
+	if value.ID == heatingSetpointDimension || value.ID == coolingSetpointDimension || value.ID == dhwSetpointDimension {
+		return validAddressedSetpointID(value.Value)
 	}
 	if kind, ok := qualifierKinds[value.ID]; ok {
 		if kind == semreg.ValueSymbol {
@@ -331,21 +341,21 @@ func (v validator) validateConstraints(values []semreg.TypedField, expected []se
 	}
 	return nil
 }
-func matchRoomSetpointConstraints(v validator, selector, operation, value semreg.DefinitionID, fields []semreg.TypedField) error {
+func matchAddressedSetpointConstraints(v validator, selector, operation, value semreg.DefinitionID, fields []semreg.TypedField) error {
 	if _, found := argumentField(selector, fields); !found {
 		return failure(semreg.InvalidValue, "thermal missing setpoint selector")
 	}
 	return argumentsOK(v, operation, value, fields)
 }
 
-func validRoomSetpointID(value semreg.Value) bool {
+func validAddressedSetpointID(value semreg.Value) bool {
 	return value.Kind == semreg.ValueQuantity && value.Quantity != nil && value.Quantity.Unit == "unit.one" &&
 		value.Quantity.Number.Exponent10 >= 0 && !strings.HasPrefix(value.Quantity.Number.Coefficient, "-")
 }
 
 func validateValue(spec fieldSpec, value semreg.Value) error {
-	if (spec.id == heatingSetpointSelector || spec.id == coolingSetpointSelector) && !validRoomSetpointID(value) {
-		return failure(semreg.InvalidValue, "thermal room setpoint selector")
+	if (spec.id == heatingSetpointSelector || spec.id == coolingSetpointSelector || spec.id == dhwSetpointSelector) && !validAddressedSetpointID(value) {
+		return failure(semreg.InvalidValue, "thermal addressed setpoint selector")
 	}
 	if value.Kind != spec.kind {
 		return failure(semreg.InvalidValue, "thermal value kind")

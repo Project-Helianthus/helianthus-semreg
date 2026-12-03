@@ -44,7 +44,7 @@ func newExecutorRegistry() *executorRegistry {
 }
 
 func scopedSetting(ref semreg.DefinitionRef) bool {
-	if isAddressedRoomSetpointOperation(ref) {
+	if isAddressedSetpointOperation(ref) {
 		return true
 	}
 	op, ok := findOperation(ref)
