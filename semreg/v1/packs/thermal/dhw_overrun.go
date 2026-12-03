@@ -1,6 +1,10 @@
 package thermal
 
-import semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+import (
+	"strings"
+
+	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+)
 
 type dhwOverrunControl struct {
 	capability, effect semreg.DefinitionID
@@ -27,4 +31,8 @@ func DHWOverrunReadback(ref semreg.DefinitionRef) (semreg.Value, bool) {
 	return semreg.Value{Kind: semreg.ValueSymbol, Symbol: &semreg.Symbol{
 		Namespace: dhwOverrunFact, Token: control.readback, Known: true,
 	}}, true
+}
+
+func dhwOverrunToken(symbol *semreg.Symbol) string {
+	return strings.TrimPrefix(symbol.Token, dhwOverrunFact+".")
 }

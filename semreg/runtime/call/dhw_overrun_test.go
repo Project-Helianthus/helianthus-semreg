@@ -18,6 +18,7 @@ func TestDHWOverrunCommandsUseIndependentCircuitRoutes(t *testing.T) {
 		want                          operation.Outcome
 	}{
 		{"start", "active", "running", operation.OutcomeAcknowledgedUnverified},
+		{"start", dhwOverrunState + ".active", "running", operation.OutcomeAcknowledgedUnverified},
 		{"stop", "inactive", "inactive", operation.OutcomeAcknowledgedUnverified},
 		{"start", "running", "", operation.OutcomeRejected},
 		{"stop", "finished", "", operation.OutcomeRejected},
@@ -75,6 +76,7 @@ func TestDHWOverrunStopRequiresFreshInactiveStateFromExactOwner(t *testing.T) {
 		want            operation.Outcome
 	}{
 		{"fresh inactive state", "inactive", 3 * time.Second, false, false, operation.OutcomeApplied},
+		{"qualified inactive state", dhwOverrunState + ".inactive", 3 * time.Second, false, false, operation.OutcomeApplied},
 		{"natural completion", "finished", 3 * time.Second, false, false, operation.OutcomeAcknowledgedUnverified},
 		{"retained receipt", "inactive", 0, false, false, operation.OutcomeAcknowledgedUnverified},
 		{"other circuit", "inactive", 3 * time.Second, true, false, operation.OutcomeAcknowledgedUnverified},
