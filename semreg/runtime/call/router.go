@@ -211,6 +211,9 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if vehicle && !vehicleSettingCurrent(snap, chosen, vehicleEffect, request.Arguments, current) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}
+	if isHVACModeOperation(selection.Operation.Ref) && !hvacModeCurrent(snap, chosen, selection.Value, current) {
+		return failed(ReasonRouteMismatch).result(), nil
+	}
 	if addressedSetpoint && !addressedSetpointCurrent(snap, chosen, scopedEffect, current) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}

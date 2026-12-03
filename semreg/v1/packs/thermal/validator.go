@@ -124,6 +124,9 @@ func (v validator) MatchConstraints(capability semreg.CapabilityInstance, fields
 	case dhwSetpointCapability:
 		return matchAddressedSetpointConstraints(v, dhwSetpointSelector, dhwSetpointOperation, dhwSetpointValue, fields)
 	}
+	if mode, ok := modeChoices[capability.Definition.ID]; ok {
+		return matchModeChoice(v, mode.argument, capability.Constraints[0].Value.Symbols, fields)
+	}
 	spec := capabilities[capability.Definition.ID]
 	if len(fields) != len(spec.constraints) {
 		return failure(semreg.InvalidValue, "thermal capability constraints")

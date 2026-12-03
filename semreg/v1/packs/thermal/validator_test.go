@@ -126,6 +126,11 @@ func TestServicesCapabilitiesAndConcurrentAccess(t *testing.T) {
 			t.Fatalf("%s: %v", id, err)
 		}
 		arguments := copyFields(capability.Constraints)
+		if mode, ok := modeChoices[id]; ok {
+			symbol := capability.Constraints[0].Value.Symbols[0]
+			symbol.Namespace = mode.argument
+			arguments = []semreg.TypedField{{ID: mode.argument, Value: semreg.Value{Kind: semreg.ValueSymbol, Symbol: &symbol}}}
+		}
 		if selector := selectors[id]; selector != "" {
 			key := semreg.Value{Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{
 				Number: semreg.Decimal{Coefficient: "2"}, Unit: "unit.one",

@@ -90,10 +90,10 @@ senders, routes, consumer APIs, persistence, or live authority.
 byte-for-byte copy of `api/v1/packs/thermal-hvac-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the
 accepted thermal placement and [room supported modes](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/343) and [circuit-scoped one-time DHW overrun](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/347)
-and [addressed room heating setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/351), [addressed room cooling setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/355), and [addressed DHW temperature setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/357). The thermal fixture is pinned at
-[`4d861bab30902a526e76848022596a60e8179428`](https://github.com/Project-Helianthus/helianthus-docs-semantic/tree/4d861bab30902a526e76848022596a60e8179428).
+and [addressed room heating setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/351), [addressed room cooling setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/355), [addressed DHW temperature setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/357), and [supported HVAC mode capability choices](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/361). The thermal fixture is pinned at
+[`64e4c7206cff03e73dff7f045ac1a58583397af0`](https://github.com/Project-Helianthus/helianthus-docs-semantic/tree/64e4c7206cff03e73dff7f045ac1a58583397af0).
 Its SHA-256 is
-`e4a2083cd83a1d16c37cfd5c3954e88d8305ba5dda49b41a3bcbe1f51b366c20`;
+`6de5062551e630f3a8e37f496dc604748d6499de88e6107a7a96efbff00ba992`;
 `TestThermalMachineFixtureVectors` compares the digest of the copy with the
 digest of the approved preimage it holds. The fixture declares 293 fields, twenty-one
 resource dimensions, twenty-one services, ninety capabilities and fifteen relation

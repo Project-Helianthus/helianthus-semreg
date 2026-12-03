@@ -43,7 +43,11 @@ func mergeUnion() {
 	for _, spec := range operations {
 		current := capabilities[spec.capability]
 		if len(current.constraints) == 0 {
-			current.constraints = []semreg.DefinitionID{spec.argument}
+			constraint := spec.argument
+			if mode, ok := modeChoices[spec.capability]; ok {
+				constraint = mode.choices
+			}
+			current.constraints = []semreg.DefinitionID{constraint}
 			capabilities[spec.capability] = current
 		}
 	}
