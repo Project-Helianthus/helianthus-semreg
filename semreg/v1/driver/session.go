@@ -20,6 +20,8 @@ type PublicationTransaction interface {
 	AdmitManufacturerSerial(ManufacturerSerialClaim) error
 	// Stage adds a kernel publication batch (facts, sources, bindings, identity
 	// links, services, capabilities and their withdrawals) to this transaction.
+	// Each declared fact stages its own lineage through the evidence in that
+	// candidate's declared origin.
 	Stage(v1.PublicationBatch) error
 	// DeclareSource stages the declaration of a source of one element, with its
 	// driver-supplied priority, in this transaction.
@@ -29,6 +31,8 @@ type PublicationTransaction interface {
 	DeclareSettingRoute(SettingRoute) error
 	// StageSample stages one sample of a declared source with the batch, so the
 	// source, its candidate and its sample commit together.
+	// For a declared fact, supply the same candidate ID and revision as in the
+	// batch, before any host stamping.
 	StageSample(Sample) error
 	// StageLink stages one publisher link claim. It commits with the staged
 	// batch under this transaction's ownership stamp; an abort or a rejected
