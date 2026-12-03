@@ -52,7 +52,7 @@ func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Sel
 		if route.For.Key.FactID != setting.ID || !dimensionText(route.For.Key, sel.Dimension, string(resource)) {
 			continue
 		}
-		if phase && (route.For.Subject.ID != resource || route.For.Key.PackID != setting.Pack.ID ||
+		if (phase || isHVACModeOperation(req.Operation)) && (route.For.Subject.ID != resource || route.For.Key.PackID != setting.Pack.ID ||
 			route.For.Key.PackVersion != setting.Pack.Version || len(route.For.Key.Dimensions) != 1 ||
 			route.Validate() != nil) {
 			continue
@@ -85,7 +85,8 @@ func scopedDispatchCurrent(chosen driver.SettingRoute, before semreg.Snapshot, c
 	phase := isEVSEPhaseCurrentOperation(selection.Operation.Ref)
 	vehicle := selection.Operation.EffectFact != (semreg.DefinitionRef{})
 	setpoint := isAddressedSetpointOperation(selection.Operation.Ref)
-	if !phase && !vehicle && !setpoint {
+	mode := isHVACModeOperation(selection.Operation.Ref)
+	if !phase && !vehicle && !setpoint && !mode {
 		return true
 	}
 	if !scopedRouteStillCurrent(chosen, cut, request, selection, resource) {
@@ -99,6 +100,9 @@ func scopedDispatchCurrent(chosen driver.SettingRoute, before semreg.Snapshot, c
 		return vehicleTopology(before, request.Operation, resource) == vehicleTopology(later, request.Operation, resource) &&
 			vehicleGrantCurrent(later, chosen.Route, selection, resource) &&
 			vehicleSettingCurrent(later, chosen, vehicleEffect, request.Arguments, current)
+	}
+	if mode {
+		return hvacModeCurrent(later, chosen, selection.Value, current)
 	}
 	return !setpoint || addressedSetpointCurrent(later, chosen, thermalEffect, current)
 }
