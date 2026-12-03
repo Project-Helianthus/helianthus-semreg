@@ -75170,6 +75170,36 @@
             "version": "1.0.0"
           }
         },
+        "id": "thermal.dimension.cooling_setpoint",
+        "version": "1.0.0"
+      },
+      "element_kind": "dimension",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/350"
+        ]
+      },
+      "attributes": {
+        "role": "qualifier",
+        "value_kind": "quantity",
+        "unit": "unit.one"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
         "id": "thermal.dimension.detector",
         "version": "1.0.0"
       },
@@ -93542,6 +93572,55 @@
             "version": "1.0.0"
           }
         },
+        "id": "thermal.room.capability_set_cooling_setpoint",
+        "version": "1.0.0"
+      },
+      "element_kind": "capability",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/350"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.service.room",
+          "version": "1.0.0"
+        },
+        "operation": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.room.operation_set_cooling_setpoint",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
         "id": "thermal.room.capability_set_heating_setpoint",
         "version": "1.0.0"
       },
@@ -93823,6 +93902,55 @@
             }
           },
           "id": "thermal.room.operation_set_zone_mode",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.room.effect_set_cooling_setpoint",
+        "version": "1.0.0"
+      },
+      "element_kind": "effect_rule",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/350"
+        ]
+      },
+      "attributes": {
+        "operation": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.room.operation_set_cooling_setpoint",
+          "version": "1.0.0"
+        },
+        "fact": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.room.setpoint_cooling_value",
           "version": "1.0.0"
         }
       }
@@ -94119,6 +94247,51 @@
           "id": "thermal.room.mode_zone",
           "version": "1.0.0"
         }
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.room.key_cooling_setpoint",
+        "version": "1.0.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/350"
+        ]
+      },
+      "attributes": {
+        "value_kind": "quantity",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.room",
+            "version": "1.0.0"
+          },
+          "kind": "resource.room"
+        },
+        "aggregation": "not_applicable",
+        "direction": "not_applicable"
       }
     },
     {
@@ -94806,6 +94979,79 @@
             "version": "1.0.0"
           }
         },
+        "id": "thermal.room.operation_set_cooling_setpoint",
+        "version": "1.0.0"
+      },
+      "element_kind": "operation",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/350"
+        ]
+      },
+      "attributes": {
+        "capability": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.room.capability_set_cooling_setpoint",
+          "version": "1.0.0"
+        },
+        "argument": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.room.setpoint_cooling_value",
+          "version": "1.0.0"
+        },
+        "effect_rule": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.room.effect_set_cooling_setpoint",
+          "version": "1.0.0"
+        },
+        "parameters": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.room.key_cooling_setpoint",
+            "version": "1.0.0"
+          }
+        ]
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
         "id": "thermal.room.operation_set_heating_setpoint",
         "version": "1.0.0"
       },
@@ -95168,6 +95414,341 @@
           "id": "thermal.room.effect_set_zone_mode",
           "version": "1.0.0"
         }
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.room.setpoint_cooling_maximum",
+        "version": "1.0.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/350"
+        ]
+      },
+      "attributes": {
+        "value_kind": "quantity",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.room",
+            "version": "1.0.0"
+          },
+          "kind": "resource.room"
+        },
+        "aggregation": "not_applicable",
+        "direction": "not_applicable",
+        "qualifiers": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.cooling_setpoint",
+            "version": "1.0.0"
+          }
+        ]
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.room.setpoint_cooling_minimum",
+        "version": "1.0.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/350"
+        ]
+      },
+      "attributes": {
+        "value_kind": "quantity",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.room",
+            "version": "1.0.0"
+          },
+          "kind": "resource.room"
+        },
+        "aggregation": "not_applicable",
+        "direction": "not_applicable",
+        "qualifiers": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.cooling_setpoint",
+            "version": "1.0.0"
+          }
+        ]
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.room.setpoint_cooling_modes",
+        "version": "1.0.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/350"
+        ]
+      },
+      "attributes": {
+        "value_kind": "symbols",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.room",
+            "version": "1.0.0"
+          },
+          "kind": "resource.room"
+        },
+        "aggregation": "not_applicable",
+        "direction": "not_applicable",
+        "qualifiers": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.cooling_setpoint",
+            "version": "1.0.0"
+          }
+        ]
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.room.setpoint_cooling_relation_complete",
+        "version": "1.0.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/350"
+        ]
+      },
+      "attributes": {
+        "value_kind": "boolean",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.room",
+            "version": "1.0.0"
+          },
+          "kind": "resource.room"
+        },
+        "aggregation": "not_applicable",
+        "direction": "not_applicable"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.room.setpoint_cooling_step",
+        "version": "1.0.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/350"
+        ]
+      },
+      "attributes": {
+        "value_kind": "quantity",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.room",
+            "version": "1.0.0"
+          },
+          "kind": "resource.room"
+        },
+        "aggregation": "not_applicable",
+        "direction": "not_applicable",
+        "qualifiers": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.cooling_setpoint",
+            "version": "1.0.0"
+          }
+        ]
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.room.setpoint_cooling_value",
+        "version": "1.0.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/350"
+        ]
+      },
+      "attributes": {
+        "value_kind": "quantity",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.room",
+            "version": "1.0.0"
+          },
+          "kind": "resource.room"
+        },
+        "aggregation": "not_applicable",
+        "direction": "not_applicable",
+        "qualifiers": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.cooling_setpoint",
+            "version": "1.0.0"
+          }
+        ]
       }
     },
     {

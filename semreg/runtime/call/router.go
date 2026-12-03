@@ -162,11 +162,11 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		}
 		vehicleEffect = effect
 	}
-	heatingSetpoint := isRoomHeatingSetpointOperation(request.Operation)
+	addressedSetpoint := isAddressedRoomSetpointOperation(request.Operation)
 	var scopedEffect operation.ExpectedEffect
-	if heatingSetpoint {
+	if addressedSetpoint {
 		var selected bool
-		scopedEffect, selected = heatingSetpointEffect(selection, resource, request.Arguments)
+		scopedEffect, selected = roomSetpointEffect(selection, resource, request.Arguments)
 		if !selected {
 			return failed(ReasonInvalidArgument).result(), nil
 		}
@@ -176,7 +176,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		return failed("semantic.operation.reason.owner:" + string(semreg.ErrorIdentifier(err))).result(), nil
 	}
 	if altered(request, intent) || (vehicle && !reflect.DeepEqual(intent.ExpectedEffect, vehicleEffect)) ||
-		(heatingSetpoint && !reflect.DeepEqual(intent.ExpectedEffect, scopedEffect)) {
+		(addressedSetpoint && !reflect.DeepEqual(intent.ExpectedEffect, scopedEffect)) {
 		return failed(ReasonOwnerAltered).result(), nil
 	}
 	qualification := ""
@@ -211,7 +211,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if vehicle && !vehicleSettingCurrent(snap, chosen, vehicleEffect, request.Arguments, current) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}
-	if heatingSetpoint && !heatingSetpointCurrent(snap, chosen, scopedEffect, current) {
+	if addressedSetpoint && !roomSetpointCurrent(snap, chosen, scopedEffect, current) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}
 	limitSelection := selection
@@ -528,7 +528,7 @@ func resourceOf(snap semreg.Snapshot, request driver.OperationRequest, selection
 					vehicleTopology(snap, request.Operation, *service.Resource) == (vehiclePath{})) {
 				return "", failed(ReasonRouteMismatch)
 			}
-			if isRoomHeatingSetpointOperation(selection.Operation.Ref) &&
+			if isAddressedRoomSetpointOperation(selection.Operation.Ref) &&
 				(snap.AssetID != request.AssetID || service.Definition != selection.Operation.Service) {
 				return "", failed(ReasonRouteMismatch)
 			}

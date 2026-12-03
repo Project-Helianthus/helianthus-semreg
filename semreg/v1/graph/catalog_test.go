@@ -87,8 +87,8 @@ func TestCommittedCatalogIsAccepted(t *testing.T) {
 		counts[element.ElementKind]++
 	}
 	want := map[graph.ElementKind]int{
-		graph.KindResourceKind: 47, graph.KindRelation: 47, graph.KindDimension: 99, graph.KindService: 53,
-		graph.KindFact: 1264, graph.KindCapability: 172, graph.KindOperation: 129, graph.KindEffectRule: 129,
+		graph.KindResourceKind: 47, graph.KindRelation: 47, graph.KindDimension: 100, graph.KindService: 53,
+		graph.KindFact: 1271, graph.KindCapability: 173, graph.KindOperation: 130, graph.KindEffectRule: 130,
 		graph.KindEvidenceState: 12, graph.KindLifecycleState: 13, graph.KindPresentation: 59, graph.KindEvent: 28,
 	}
 	for kind, n := range want {
@@ -96,8 +96,8 @@ func TestCommittedCatalogIsAccepted(t *testing.T) {
 			t.Errorf("%s entries = %d, want %d", kind, counts[kind], n)
 		}
 	}
-	if n := len(catalog.Elements()); n != 2052 {
-		t.Errorf("entries = %d, want 2052", n)
+	if n := len(catalog.Elements()); n != 2063 {
+		t.Errorf("entries = %d, want 2063", n)
 	}
 	if n := len(catalog.Planes()); n != 6 {
 		t.Errorf("planes = %d, want 6", n)
@@ -236,8 +236,8 @@ func TestLookups(t *testing.T) {
 			t.Fatalf("dimension %s role %s", entry.Ref.ID, entry.Dimension.Role)
 		}
 	}
-	if qualifiers != 46 {
-		t.Errorf("qualifier dimensions = %d, want 46", qualifiers)
+	if qualifiers != 47 {
+		t.Errorf("qualifier dimensions = %d, want 47", qualifiers)
 	}
 	if kind, ok := catalog.ServiceSubjectKind(evseRef("evse.service.connector")); !ok || kind != "resource.connector" {
 		t.Fatalf("ServiceSubjectKind(connector) = %q %v", kind, ok)

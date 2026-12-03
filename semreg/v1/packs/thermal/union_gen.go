@@ -548,6 +548,7 @@ var unionQualifierKinds = map[semreg.DefinitionID]semreg.ValueKind{
 
 var operationParameters = map[semreg.DefinitionID][]semreg.DefinitionID{
 	heatingSetpointOperation:              {heatingSetpointSelector},
+	coolingSetpointOperation:              {coolingSetpointSelector},
 	"thermal.operation.set_dhw_boost":     []semreg.DefinitionID{"thermal.dhw.boost_duration", "thermal.dhw.boost_emergency", "thermal.dhw.boost_one_shot", "thermal.dhw.boost_target_ratio", "thermal.dhw.boost_target_reheat_ratio", "thermal.dhw.boost_temporary_setpoint"},
 	"thermal.operation.set_hold":          []semreg.DefinitionID{"thermal.hold.duration", "thermal.hold.setpoint"},
 	"thermal.operation.set_preset":        []semreg.DefinitionID{"thermal.preset.cooling_setpoint", "thermal.preset.name", "thermal.preset.scenario"},
@@ -560,10 +561,18 @@ var unionEvents = []semreg.DefinitionID{"thermal.event.active_preset_changed", "
 
 var fieldQualifiers = map[semreg.DefinitionID][]semreg.DefinitionID{
 	heatingSetpointValue:   {heatingSetpointDimension},
+	coolingSetpointValue:   {coolingSetpointDimension},
 	heatingSetpointMinimum: {heatingSetpointDimension},
+	coolingSetpointMinimum: {coolingSetpointDimension},
 	heatingSetpointMaximum: {heatingSetpointDimension},
+	coolingSetpointMaximum: {coolingSetpointDimension},
 	heatingSetpointStep:    {heatingSetpointDimension},
+	coolingSetpointStep:    {coolingSetpointDimension},
 	heatingSetpointModes:   {heatingSetpointDimension},
+	coolingSetpointModes:   {coolingSetpointDimension},
 }
 var qualifierSymbols = map[semreg.DefinitionID][]string{}
-var qualifierKinds = map[semreg.DefinitionID]semreg.ValueKind{heatingSetpointDimension: semreg.ValueQuantity}
+var qualifierKinds = map[semreg.DefinitionID]semreg.ValueKind{
+	heatingSetpointDimension: semreg.ValueQuantity,
+	coolingSetpointDimension: semreg.ValueQuantity,
+}

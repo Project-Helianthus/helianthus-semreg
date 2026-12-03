@@ -73,6 +73,17 @@ const (
 	heatingSetpointCapability       semreg.DefinitionID = "thermal.room.capability_set_heating_setpoint"
 	heatingSetpointOperation        semreg.DefinitionID = "thermal.room.operation_set_heating_setpoint"
 	heatingSetpointEffect           semreg.DefinitionID = "thermal.room.effect_set_heating_setpoint"
+	coolingSetpointDimension        semreg.DefinitionID = "thermal.dimension.cooling_setpoint"
+	coolingSetpointValue            semreg.DefinitionID = "thermal.room.setpoint_cooling_value"
+	coolingSetpointMinimum          semreg.DefinitionID = "thermal.room.setpoint_cooling_minimum"
+	coolingSetpointMaximum          semreg.DefinitionID = "thermal.room.setpoint_cooling_maximum"
+	coolingSetpointStep             semreg.DefinitionID = "thermal.room.setpoint_cooling_step"
+	coolingSetpointModes            semreg.DefinitionID = "thermal.room.setpoint_cooling_modes"
+	coolingSetpointRelationComplete semreg.DefinitionID = "thermal.room.setpoint_cooling_relation_complete"
+	coolingSetpointSelector         semreg.DefinitionID = "thermal.room.key_cooling_setpoint"
+	coolingSetpointCapability       semreg.DefinitionID = "thermal.room.capability_set_cooling_setpoint"
+	coolingSetpointOperation        semreg.DefinitionID = "thermal.room.operation_set_cooling_setpoint"
+	coolingSetpointEffect           semreg.DefinitionID = "thermal.room.effect_set_cooling_setpoint"
 )
 
 // Temperature bounds in kelvin: 173.15 to 473.15 for a measurement and 223.15
@@ -95,6 +106,18 @@ var fields = []fieldSpec{
 	}},
 	{heatingSetpointRelationComplete, semreg.ValueBoolean, "", roomDimension, nil, nil, nil},
 	{heatingSetpointSelector, semreg.ValueQuantity, "unit.one", roomDimension, nil, nil, nil},
+	{coolingSetpointValue, semreg.ValueQuantity, kelvin, roomDimension, nil, nil, nil},
+	{coolingSetpointMinimum, semreg.ValueQuantity, kelvin, roomDimension, nil, nil, nil},
+	{coolingSetpointMaximum, semreg.ValueQuantity, kelvin, roomDimension, nil, nil, nil},
+	{coolingSetpointStep, semreg.ValueQuantity, kelvin, roomDimension, nil, nil, nil},
+	{coolingSetpointModes, semreg.ValueSymbols, "", roomDimension, nil, nil, []string{
+		"thermal.room.setpoint_cooling_modes.auto",
+		"thermal.room.setpoint_cooling_modes.eco",
+		"thermal.room.setpoint_cooling_modes.off",
+		"thermal.room.setpoint_cooling_modes.on",
+	}},
+	{coolingSetpointRelationComplete, semreg.ValueBoolean, "", roomDimension, nil, nil, nil},
+	{coolingSetpointSelector, semreg.ValueQuantity, "unit.one", roomDimension, nil, nil, nil},
 	{"thermal.dhw.one_time_overrun", semreg.ValueSymbol, "", dhwDimension, nil, nil, []string{"thermal.dhw.one_time_overrun.active", "thermal.dhw.one_time_overrun.finished", "thermal.dhw.one_time_overrun.inactive", "thermal.dhw.one_time_overrun.running"}},
 	{"thermal.room.mode_zone_supported", semreg.ValueSymbols, "", "thermal.dimension.room", nil, nil, []string{"thermal.room.mode_zone_supported.auto", "thermal.room.mode_zone_supported.eco", "thermal.room.mode_zone_supported.off", "thermal.room.mode_zone_supported.on"}},
 	{"thermal.room.mode_zone_cooling_supported", semreg.ValueSymbols, "", "thermal.dimension.room", nil, nil, []string{"thermal.room.mode_zone_cooling_supported.auto", "thermal.room.mode_zone_cooling_supported.eco", "thermal.room.mode_zone_cooling_supported.off", "thermal.room.mode_zone_cooling_supported.on"}},
@@ -181,6 +204,7 @@ type capabilitySpec struct {
 
 var capabilities = map[semreg.DefinitionID]capabilitySpec{
 	heatingSetpointCapability:        {"thermal.service.room", []semreg.DefinitionID{heatingSetpointValue}},
+	coolingSetpointCapability:        {"thermal.service.room", []semreg.DefinitionID{coolingSetpointValue}},
 	"thermal.capability.read.system": {"thermal.service.system", nil}, "thermal.capability.read.zone": {"thermal.service.zone", nil},
 	"thermal.capability.read.circuit": {"thermal.service.circuit", nil}, "thermal.capability.read.dhw": {"thermal.service.dhw", nil},
 	"thermal.capability.read.ventilation":         {"thermal.service.ventilation", nil},
@@ -197,6 +221,7 @@ type operationSpec struct{ capability, argument, effect semreg.DefinitionID }
 
 var operations = map[semreg.DefinitionID]operationSpec{
 	heatingSetpointOperation:            {heatingSetpointCapability, heatingSetpointValue, heatingSetpointEffect},
+	coolingSetpointOperation:            {coolingSetpointCapability, coolingSetpointValue, coolingSetpointEffect},
 	"thermal.operation.set_temperature": {"thermal.capability.set_temperature", "thermal.setpoint.temperature_setpoint", "thermal.effect.set_temperature"},
 	"thermal.operation.set_mode":        {"thermal.capability.set_mode", "thermal.mode.system", "thermal.effect.set_mode"},
 }
