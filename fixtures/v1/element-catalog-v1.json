@@ -34657,6 +34657,100 @@
             "version": "1.0.0"
           }
         },
+        "id": "evse.energy.station_lifetime_charged",
+        "version": "1.0.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "energy"
+      ],
+      "admission": {
+        "arm": "two_vendors",
+        "evidence": [
+          "api/v1/packs/evse-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-modbus/blob/aff1012ca768716cfe1370a9be6e42942d2d2503/protocols/tesla/tedapi-specification.md#642-63--64-wcapigetlifetimestatsrequest--wcapigetlifetimestatsresponse",
+          "https://github.com/ks00410/sigenergy-modbus-profile/blob/fba1ef6b57ebe02013ffe088bfe6cf559edc5991/references/Sigenergy%20Modbus%20Protocol%202026-05-13%20V2.9.pdf"
+        ],
+        "research_report": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/352"
+      },
+      "attributes": {
+        "value_kind": "quantity",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.dimension.asset",
+            "version": "1.0.0"
+          },
+          "kind": "resource.charging_station"
+        },
+        "aggregation": "member",
+        "direction": "non_negative"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.evse",
+            "version": "1.0.0"
+          }
+        },
+        "id": "evse.energy.station_lifetime_discharged",
+        "version": "1.0.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "energy"
+      ],
+      "admission": {
+        "arm": "two_vendors",
+        "evidence": [
+          "api/v1/packs/evse-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-modbus/blob/aff1012ca768716cfe1370a9be6e42942d2d2503/protocols/tesla/tedapi-specification.md#642-63--64-wcapigetlifetimestatsrequest--wcapigetlifetimestatsresponse",
+          "https://github.com/ks00410/sigenergy-modbus-profile/blob/fba1ef6b57ebe02013ffe088bfe6cf559edc5991/references/Sigenergy%20Modbus%20Protocol%202026-05-13%20V2.9.pdf"
+        ],
+        "research_report": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/352"
+      },
+      "attributes": {
+        "value_kind": "quantity",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.dimension.asset",
+            "version": "1.0.0"
+          },
+          "kind": "resource.charging_station"
+        },
+        "aggregation": "member",
+        "direction": "non_negative"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.evse",
+            "version": "1.0.0"
+          }
+        },
         "id": "evse.evcc.actor",
         "version": "1.0.0"
       },
@@ -45146,6 +45240,35 @@
             "version": "1.0.0"
           }
         },
+        "id": "evse.portal.read.station",
+        "version": "1.0.0"
+      },
+      "element_kind": "presentation",
+      "disposition": "unsupported",
+      "planes": [],
+      "reason": "catalog.reason.target_presentation",
+      "admission": {
+        "arm": "two_vendors",
+        "evidence": [
+          "api/v1/packs/evse-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-modbus/blob/aff1012ca768716cfe1370a9be6e42942d2d2503/protocols/tesla/tedapi-specification.md#642-63--64-wcapigetlifetimestatsrequest--wcapigetlifetimestatsresponse",
+          "https://github.com/ks00410/sigenergy-modbus-profile/blob/fba1ef6b57ebe02013ffe088bfe6cf559edc5991/references/Sigenergy%20Modbus%20Protocol%202026-05-13%20V2.9.pdf"
+        ],
+        "research_report": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/352"
+      },
+      "attributes": {
+        "target": "portal"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.evse",
+            "version": "1.0.0"
+          }
+        },
         "id": "evse.portal.read.vehicle",
         "version": "1.0.0"
       },
@@ -45747,6 +45870,48 @@
           "version": "1.0.0"
         },
         "subject_kind": "resource.charging_session"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.evse",
+            "version": "1.0.0"
+          }
+        },
+        "id": "evse.service.station",
+        "version": "1.0.0"
+      },
+      "element_kind": "service",
+      "disposition": "member",
+      "planes": [
+        "physical",
+        "energy"
+      ],
+      "admission": {
+        "arm": "two_vendors",
+        "evidence": [
+          "api/v1/packs/evse-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-modbus/blob/aff1012ca768716cfe1370a9be6e42942d2d2503/protocols/tesla/tedapi-specification.md#642-63--64-wcapigetlifetimestatsrequest--wcapigetlifetimestatsresponse",
+          "https://github.com/ks00410/sigenergy-modbus-profile/blob/fba1ef6b57ebe02013ffe088bfe6cf559edc5991/references/Sigenergy%20Modbus%20Protocol%202026-05-13%20V2.9.pdf"
+        ],
+        "research_report": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/352"
+      },
+      "attributes": {
+        "fact_key_dimension": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.evse",
+              "version": "1.0.0"
+            }
+          },
+          "id": "evse.dimension.asset",
+          "version": "1.0.0"
+        },
+        "subject_kind": "resource.charging_station"
       }
     },
     {
