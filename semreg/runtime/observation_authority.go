@@ -13,19 +13,20 @@ import (
 type publicationOwnership struct {
 	ownerOf        map[v1.AssetID]life.InstanceID
 	observedScopes map[observationScope]SessionSpec
-	retiringOwners map[observationScope]bool
 }
 
 type observationAuthority struct {
-	owner       life.InstanceID
-	resource    v1.ResourceID
-	keys        map[string]bool
-	ownerSource v1.SourceID
-	ownerEpoch  v1.SourceEpochID
-	ownerGen    v1.Uint64
-	priority    int32
-	producer    driver.NodeRef
-	observer    observationScope
+	owner        life.InstanceID
+	resource     v1.ResourceID
+	keys         map[string]bool
+	ownerSource  v1.SourceID
+	ownerEpoch   v1.SourceEpochID
+	ownerGen     v1.Uint64
+	priority     int32
+	freshness    v1.FreshnessPolicy
+	producer     driver.NodeRef
+	observer     *Session
+	ownerSession *Session
 }
 
 func (a *observationAuthority) admits(staged stagedCommit) error {
@@ -42,25 +43,38 @@ func (a *observationAuthority) admits(staged stagedCommit) error {
 			return fmt.Errorf("runtime: an observation binding must name the granted resource")
 		}
 	}
-	for _, fact := range batch.FactUpserts {
-		if fact.Origin.Kind != v1.OriginNativeObservation || !a.admitsKey(fact.Key) {
-			return fmt.Errorf("runtime: observation fact is outside the grant")
-		}
-	}
 	for _, source := range staged.sources {
 		if !a.admitsSource(source) {
 			return fmt.Errorf("runtime: observation source is outside the grant")
 		}
 	}
+	samples := make(map[v1.CandidateID]driver.Sample, len(staged.samples))
 	for _, sample := range staged.samples {
 		fact := sample.Candidate
-		if !a.admitsSource(sample.From) || !a.admitsKey(fact.Key) || fact.Origin.SourceID == nil ||
-			*fact.Origin.SourceID != batch.SourceID || fact.SourceEpochID == nil || *fact.SourceEpochID != batch.SourceEpochID ||
-			fact.DriverGeneration == nil || *fact.DriverGeneration != batch.DriverGeneration {
+		if !a.admitsSource(sample.From) || !a.admitsFact(batch, fact) || canonicalFactKey(sample.From.For.Key) != canonicalFactKey(fact.Key) {
 			return fmt.Errorf("runtime: observation sample is outside the grant")
 		}
+		samples[fact.CandidateID] = sample
+	}
+	for _, fact := range batch.FactUpserts {
+		sample, exists := samples[fact.CandidateID]
+		if !a.admitsFact(batch, fact) || !exists || sample.Candidate.Revision != fact.Revision ||
+			canonicalFactKey(sample.Candidate.Key) != canonicalFactKey(fact.Key) {
+			return fmt.Errorf("runtime: observation fact requires a scoped source and sample")
+		}
+		delete(samples, fact.CandidateID)
+	}
+	if len(samples) != 0 {
+		return fmt.Errorf("runtime: observation sample requires a fact in the same batch")
 	}
 	return nil
+}
+
+func (a *observationAuthority) admitsFact(batch v1.PublicationBatch, fact v1.FactCandidate) bool {
+	return fact.Origin.Kind == v1.OriginNativeObservation && a.admitsKey(fact.Key) && fact.FreshnessPolicy == a.freshness &&
+		fact.Origin.SourceID != nil && *fact.Origin.SourceID == batch.SourceID &&
+		fact.SourceEpochID != nil && *fact.SourceEpochID == batch.SourceEpochID &&
+		fact.DriverGeneration != nil && *fact.DriverGeneration == batch.DriverGeneration
 }
 
 func (a *observationAuthority) admitsSource(source driver.Source) bool {
@@ -95,9 +109,8 @@ func (a *observationAuthority) admitsKey(key v1.FactKey) bool {
 // Called with the service lock held, so the owner fence and the accepted
 // publication share one ordering.
 func (s *Service) checkObservationOwner(asset v1.AssetID, snapshot v1.Snapshot, grant *observationAuthority) error {
-	scope := observationScope{asset: asset, source: grant.ownerSource, epoch: grant.ownerEpoch, generation: grant.ownerGen}
-	if s.ownerOf[asset] != grant.owner || s.failed[grant.owner] || s.retiringOwners[scope] || s.retiringOwners[grant.observer] ||
-		s.fencedGen[fenceKey(grant.ownerSource, grant.ownerEpoch, grant.ownerGen)] {
+	if s.ownerOf[asset] != grant.owner || s.failed[grant.owner] ||
+		s.observationMemberFenced(grant.ownerSession) || s.observationMemberFenced(grant.observer) {
 		return &v1.Error{ID: v1.StaleDriverGeneration, Detail: "observation resource owner changed"}
 	}
 	ownerCurrent := slices.ContainsFunc(snapshot.Cursors, func(cursor v1.PublicationCursor) bool {
@@ -116,14 +129,25 @@ func (s *Service) checkObservationOwner(asset v1.AssetID, snapshot v1.Snapshot, 
 	return nil
 }
 
+func (s *Service) observationMemberFenced(member *Session) bool {
+	if member == nil {
+		return false
+	}
+	member.mu.Lock()
+	defer member.mu.Unlock()
+	spec := member.spec
+	return member.fenced || s.failed[member.id] || s.fencedGen[fenceKey(spec.Source, spec.Epoch, spec.Generation)]
+}
+
 // ObservationGrant is a trusted installation declaration allowing an observing
 // instance to provide the named facts on a resource in its owner's home asset.
 type ObservationGrant struct {
-	Owner    life.Ref
-	Observer life.Ref
-	Resource v1.ResourceID
-	Keys     []v1.FactKey
-	Priority int32
+	Owner     life.Ref
+	Observer  life.Ref
+	Resource  v1.ResourceID
+	Keys      []v1.FactKey
+	Priority  int32
+	Freshness v1.FreshnessPolicy
 }
 
 type observationGrantKey struct {
@@ -132,9 +156,10 @@ type observationGrantKey struct {
 }
 
 type observationGrantPlan struct {
-	owner    life.Ref
-	keys     map[string]bool
-	priority int32
+	owner     life.Ref
+	keys      map[string]bool
+	priority  int32
+	freshness v1.FreshnessPolicy
 }
 
 func (rt *Runtime) setObservationGrants(grants []ObservationGrant) error {
@@ -144,7 +169,7 @@ func (rt *Runtime) setObservationGrants(grants []ObservationGrant) error {
 		if _, ok := rt.byID[owner]; !ok {
 			return fmt.Errorf("%w: observation owner is not a planned instance", life.ErrInvalidConfig)
 		}
-		if _, ok := rt.byID[observer]; !ok || owner == observer || grant.Resource.Validate() != nil || len(grant.Keys) == 0 {
+		if _, ok := rt.byID[observer]; !ok || owner == observer || grant.Resource.Validate() != nil || len(grant.Keys) == 0 || grant.Freshness.Validate() != nil {
 			return fmt.Errorf("%w: invalid observation grant", life.ErrInvalidConfig)
 		}
 		index := observationGrantKey{observer: observer, resource: grant.Resource}
@@ -166,7 +191,7 @@ func (rt *Runtime) setObservationGrants(grants []ObservationGrant) error {
 			}
 			seen[canonical] = true
 		}
-		rt.observationGrants[index] = observationGrantPlan{owner: grant.Owner, keys: seen, priority: grant.Priority}
+		rt.observationGrants[index] = observationGrantPlan{owner: grant.Owner, keys: seen, priority: grant.Priority, freshness: grant.Freshness}
 	}
 	return nil
 }

@@ -29,6 +29,10 @@ func (p hostObservationPublication) Priority() int32 {
 	return p.session.observation.priority
 }
 
+func (p hostObservationPublication) FreshnessPolicy() v1.FreshnessPolicy {
+	return p.session.observation.freshness
+}
+
 func (p hostObservationPublication) Prepare(mutate func(*v1.PublicationBatch)) (v1.PublicationBatch, error) {
 	return p.session.Prepare(mutate)
 }
@@ -59,7 +63,7 @@ func (p *hostObservations) open(resource v1.ResourceID) (driver.ObservationPubli
 		spec = p.rt.openSpec(spec)
 		authority := &observationAuthority{
 			owner: owner.id, resource: resource, keys: grant.keys, ownerSource: owner.spec.Source,
-			ownerEpoch: owner.spec.Epoch, ownerGen: owner.spec.Generation, priority: grant.priority, producer: p.producer, observer: observationScopeOf(p.primary.spec),
+			ownerEpoch: owner.spec.Epoch, ownerGen: owner.spec.Generation, priority: grant.priority, freshness: grant.freshness, producer: p.producer, observer: p.primary, ownerSession: owner,
 		}
 		opened, err = p.rt.svc.openSession(spec, authority)
 		if err != nil {
@@ -89,7 +93,7 @@ func (s *Service) observationOwner(grant observationGrantPlan, resource v1.Resou
 		current, _, _ := kernel.Current()
 		authority := observationAuthority{
 			owner: owner, resource: resource, ownerSource: session.spec.Source,
-			ownerEpoch: session.spec.Epoch, ownerGen: session.spec.Generation,
+			ownerEpoch: session.spec.Epoch, ownerGen: session.spec.Generation, ownerSession: session,
 		}
 		if err := s.checkObservationOwner(session.spec.Asset, current, &authority); err != nil {
 			return nil, err
@@ -120,12 +124,6 @@ func (rt *Runtime) retireObservations(ctx context.Context, owns func(SessionSpec
 }
 
 func (rt *Runtime) retireMemberObservations(ctx context.Context, member SessionSpec) error {
-	rt.svc.mu.Lock()
-	if rt.svc.retiringOwners == nil {
-		rt.svc.retiringOwners = map[observationScope]bool{}
-	}
-	rt.svc.retiringOwners[observationScopeOf(member)] = true
-	rt.svc.mu.Unlock()
 	return rt.retireObservations(ctx, func(spec SessionSpec) bool {
 		return spec.Asset == member.Asset || spec.Driver == member.Driver && spec.Instance == member.Instance &&
 			spec.Generation == member.Generation &&

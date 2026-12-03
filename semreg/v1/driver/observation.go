@@ -14,5 +14,6 @@ type ObservationSession interface {
 type ObservationPublication interface {
 	Publisher
 	Priority() int32
+	FreshnessPolicy() v1.FreshnessPolicy
 	Prepare(func(*v1.PublicationBatch)) (v1.PublicationBatch, error)
 }

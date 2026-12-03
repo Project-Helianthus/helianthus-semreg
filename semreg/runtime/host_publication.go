@@ -52,9 +52,10 @@ type generationKey struct {
 
 // hostAttempt is one native start attempt inside a lifecycle generation.
 type hostAttempt struct {
-	number uint64
-	ref    tree.InstanceRef
-	scoped *call.Scoped
+	number  uint64
+	ref     tree.InstanceRef
+	scoped  *call.Scoped
+	session *Session
 }
 
 // hostPublication is the life.Publication of the ordinary host: it opens each
@@ -102,7 +103,7 @@ func (p *hostPublication) OpenSession(ctx context.Context, corr life.LifecycleCo
 		return nil, err
 	}
 	p.attempts++
-	attempt := &hostAttempt{number: p.attempts, ref: tree.InstanceRef{Driver: planned.Ref.Driver, Instance: planned.Ref.Instance}}
+	attempt := &hostAttempt{number: p.attempts, session: session, ref: tree.InstanceRef{Driver: planned.Ref.Driver, Instance: planned.Ref.Instance}}
 	native, err := p.rt.tree.Registry.Bind(driver.NamespaceID(planned.Ref.Driver), planned.Ref.Instance, attempt.number)
 	if err != nil {
 		return nil, err
@@ -141,6 +142,7 @@ func (p *hostPublication) Withdraw(ctx context.Context, corr life.LifecycleCorre
 	delete(p.open, key)
 	p.mu.Unlock()
 	for _, attempt := range attempts {
+		attempt.session.Fence()
 		attempt.scoped.Retire()
 		p.rt.lifecycle.fence(tree.Fence{Instance: attempt.ref, Generation: attempt.number})
 	}
