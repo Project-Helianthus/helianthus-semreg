@@ -2,6 +2,7 @@ package call
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -107,4 +108,19 @@ func TestDHWOverrunStopRequiresFreshInactiveStateFromExactOwner(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDHWOverrunRejectsACapabilityAttachedToTheSystemService(t *testing.T) {
+	rig := dhwOverrunRig(t, "start", "resource:dhw-1")
+	route := rig.plant.settingRoute(nil)
+	cut := rig.plant.snapshot
+	cut.Services = slices.Clone(cut.Services)
+	cut.Services[0].Definition.ID = "thermal.service.system"
+	rig.use([]driver.SettingRoute{route}, cut)
+	args := []semreg.TypedField{{ID: dhwOverrunState, Value: dhwOverrunValue("active")}}
+	result := rig.invoke(nil, rig.plant.request(args, 20*time.Second))
+	if result.KernelOutcome != operation.OutcomeRejected || result.Reason != ReasonRouteMismatch {
+		t.Fatalf("wrong service reached circuit admission: %+v", result)
+	}
+	assertIdle(t, rig.exec)
 }
