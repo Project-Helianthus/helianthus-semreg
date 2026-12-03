@@ -396,14 +396,14 @@ updated operation and effect entries accepted in [QR08](https://github.com/Proje
 [QR09](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/297),
 and the vehicle peer diagnosis entries accepted in
 [QR10](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/302).
-The two supported room mode facts and the addressed room heating and cooling qualifiers and entries follow the approved thermal pack.
+The two supported room mode facts and the addressed room heating, room cooling, and DHW temperature setpoint qualifiers and entries follow the approved thermal pack.
 The six QR10 admission records cite the companion issue in place of a
 mutable evidence URL. This preserves strict catalog admission.
 The constant `graph.PinnedDigest` holds the fixture digest and
 `graph.Load` requires those exact bytes. Every in-place edit of the source catalog moves the copy, this
 digest, the constant, the root package's pinned catalog digest and the catalog
 bytes embedded in `semreg/v1/graph` together. The catalog lists six planes,
-seven core relation types, 2048 entries and ten lenses, and marks
+seven core relation types, 2074 entries and ten lenses, and marks
 `resource.site` as the installation root. It lists the identification schemes
 `scheme.ieee.eui48` and `scheme.ieee.eui64`, both with issuer `none`. It has
 no entry of disposition `unknown`; a test that needs an unknown entry sets one
