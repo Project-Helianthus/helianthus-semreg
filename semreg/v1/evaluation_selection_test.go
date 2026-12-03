@@ -95,12 +95,41 @@ func TestEvaluationContractMatrix(t *testing.T) {
 	}
 }
 
+func TestEvaluationCertifiedDeclaredFreshness(t *testing.T) {
+	candidate := declaredCandidate()
+	candidate.Times.ReceivedAt.UnixNanoseconds = "200"
+	candidate.Times.EvaluatedAt.UnixNanoseconds = "201"
+	snapshot := evaluationSnapshot(t, candidate)
+	for _, tc := range []struct {
+		name         string
+		context      EvaluationContext
+		freshness    Freshness
+		availability Availability
+	}{
+		{"current", evaluationContext("229", "clock:a", "34", "0"), FreshnessFresh, AvailabilityAvailable},
+		{"stale", evaluationContext("230", "clock:a", "35", "0"), FreshnessStale, AvailabilityDegraded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view, err := EvaluateSnapshot(snapshot, tc.context)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fact := factResult(t, view, candidate.CandidateID)
+			if fact.Freshness != tc.freshness || fact.EffectiveAvailability != tc.availability {
+				t.Fatalf("got %s/%s, want %s/%s", fact.Freshness, fact.EffectiveAvailability, tc.freshness, tc.availability)
+			}
+		})
+	}
+}
+
 func TestEvaluationRejectsTimeFailuresAndCombinesDeepInputs(t *testing.T) {
 	leaf := evaluationCandidate("candidate:evaluation:leaf", "fact.leaf", "1000", "100")
 	middle := publicationDerivedCandidate("candidate:evaluation:middle", "fact.middle", []FactCandidate{leaf})
 	middle.Times, middle.FreshnessPolicy = leaf.Times, leaf.FreshnessPolicy
+	// The derived facts' own policies are still fresh when the leaf expires.
+	middle.FreshnessPolicy.FreshForNS, middle.FreshnessPolicy.RetainForNS = "240", "300"
 	root := publicationDerivedCandidate("candidate:evaluation:root", "fact.root", []FactCandidate{middle})
-	root.Times, root.FreshnessPolicy = leaf.Times, leaf.FreshnessPolicy
+	root.Times, root.FreshnessPolicy = middle.Times, middle.FreshnessPolicy
 	snapshot := evaluationSnapshot(t, leaf, middle, root)
 	view, err := EvaluateSnapshot(snapshot, evaluationContext("1120", "clock-epoch:evaluation", "220", "0"))
 	if err != nil {

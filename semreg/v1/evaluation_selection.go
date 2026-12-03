@@ -148,7 +148,7 @@ func EvaluateSnapshot(snapshot Snapshot, context EvaluationContext) (EvaluationV
 		}
 		visiting[id] = true
 		freshness, err := evaluateFreshness(candidate.Times, candidate.FreshnessPolicy, context)
-		if err == nil && candidate.Quality.Assertion == AssertionInferred {
+		if err == nil && candidate.Derivation != nil {
 			for _, input := range candidate.Derivation.Inputs {
 				inputResult, inputErr := evaluate(input.CandidateID)
 				if inputErr != nil {
