@@ -734,15 +734,6 @@
             "storage.dimension.measurement_type"
           ],
           "unit": "unit.watt"
-        },
-        {
-          "dimension": "storage.dimension.interface",
-          "id": "storage.status.interlock",
-          "kind": "symbol",
-          "symbols": [
-            "storage.status.interlock.active",
-            "storage.status.interlock.clear"
-          ]
         }
       ],
       "operations": [
@@ -957,8 +948,8 @@
         "mutations": [
           {
             "op": "set",
-            "path": "definitions.fields.105.symbols.1",
-            "value": "storage.status.interlock.active"
+            "path": "definitions.fields.21.symbols.1",
+            "value": "storage.status.alarm.clear"
           }
         ]
       },

@@ -565,25 +565,6 @@
           "order": 190
         },
         {
-          "id": "infrastructure.status.interlock",
-          "ref": {
-            "pack": {
-              "id": "helianthus.pack.infrastructure",
-              "version": "1.0.0"
-            },
-            "id": "infrastructure.status.interlock",
-            "version": "1.0.0"
-          },
-          "kind": "symbol",
-          "dimension": "infrastructure.dimension.circuit",
-          "symbols": [
-            "infrastructure.status.interlock.active",
-            "infrastructure.status.interlock.clear"
-          ],
-          "optional": true,
-          "order": 200
-        },
-        {
           "id": "infrastructure.ac.voltage_line_line",
           "ref": {
             "pack": {
@@ -2226,8 +2207,7 @@
           "service": "infrastructure.service.circuit",
           "fields": [
             "infrastructure.ac.neutral_current",
-            "infrastructure.status.breaker",
-            "infrastructure.status.interlock"
+            "infrastructure.status.breaker"
           ],
           "order": 40
         },

@@ -49,7 +49,6 @@ var fields = []fieldSpec{
 	{"evse.status.charging", semreg.ValueSymbol, "", "evse.dimension.connector", nil, nil, []string{"evse.status.charging.charging", "evse.status.charging.complete", "evse.status.charging.idle"}},
 	{"evse.status.connection", semreg.ValueSymbol, "", "evse.dimension.connector", nil, nil, []string{"evse.status.connection.connected", "evse.status.connection.disconnected"}},
 	{"evse.status.fault", semreg.ValueSymbol, "", "evse.dimension.evse", nil, nil, []string{"evse.status.fault.clear", "evse.status.fault.present"}},
-	{"evse.status.interlock", semreg.ValueSymbol, "", "evse.dimension.connector", nil, nil, []string{"evse.status.interlock.active", "evse.status.interlock.clear"}},
 	{"evse.status.readiness", semreg.ValueSymbol, "", "evse.dimension.evse", nil, nil, []string{"evse.status.readiness.not_ready", "evse.status.readiness.ready"}},
 	{"evse.accuracy.measured", semreg.ValueBoolean, "", "evse.dimension.meter", nil, nil, nil},
 	{"evse.accuracy.ratio_maximum", semreg.ValueQuantity, "unit.ratio", "evse.dimension.meter", nil, nil, nil},

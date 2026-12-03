@@ -18,10 +18,10 @@ import (
 // infrastructureFixtureSHA256 is the SHA-256 of
 // fixtures/v1/infrastructure-pack-vectors.json.
 var infrastructureFixtureSHA256 = [sha256.Size]byte{
-	0xdd, 0x0e, 0x71, 0x8c, 0xcd, 0x2d, 0x51, 0x6e,
-	0x46, 0x73, 0x58, 0x69, 0xab, 0x9c, 0x24, 0xcc,
-	0xaf, 0xb5, 0xc1, 0xbe, 0x22, 0xc6, 0x5e, 0xae,
-	0x21, 0x9b, 0xaf, 0x97, 0x1e, 0xca, 0xfc, 0xbc,
+	0xba, 0x6a, 0xb6, 0xc6, 0xce, 0x02, 0x42, 0x4c,
+	0xc6, 0x3d, 0xf1, 0x26, 0xf2, 0x23, 0xab, 0x00,
+	0xd2, 0x7d, 0xcf, 0xdc, 0x89, 0x3c, 0xcc, 0x78,
+	0x31, 0xdc, 0x3b, 0x24, 0xb9, 0x83, 0xd7, 0x17,
 }
 
 type machineVector struct {
@@ -135,7 +135,7 @@ func TestStaticRelationAndPortalMetadata(t *testing.T) {
 		"infrastructure.portal.read.site":            {"infrastructure.service.site", []string{"infrastructure.status.fault"}},
 		"infrastructure.portal.read.grid_connection": {"infrastructure.service.grid_connection", []string{"infrastructure.ac.frequency", "infrastructure.ac.power_factor", "infrastructure.limit.fallback_power", "infrastructure.limit.pv_curtailment_factor", "infrastructure.mgcp.ac_current", "infrastructure.mgcp.actor", "infrastructure.mgcp.committed_power_plan", "infrastructure.mgcp.per", "infrastructure.mgcp.slots", "infrastructure.mgcp.use_case_name", "infrastructure.mgcp.use_case_version", "infrastructure.mgcp.value_range_min", "infrastructure.mgcp.value_source", "infrastructure.power.apparent", "infrastructure.power.export_active", "infrastructure.power.export_reactive", "infrastructure.power.import_active", "infrastructure.power.import_reactive", "infrastructure.power.pcc", "infrastructure.status.connection", "infrastructure.status.readiness", "infrastructure.status.supply_condition"}},
 		"infrastructure.portal.read.feeder":          {"infrastructure.service.feeder", []string{}},
-		"infrastructure.portal.read.circuit":         {"infrastructure.service.circuit", []string{"infrastructure.ac.neutral_current", "infrastructure.status.breaker", "infrastructure.status.interlock"}},
+		"infrastructure.portal.read.circuit":         {"infrastructure.service.circuit", []string{"infrastructure.ac.neutral_current", "infrastructure.status.breaker"}},
 		"infrastructure.portal.read.phase":           {"infrastructure.service.phase", []string{"infrastructure.ac.active_power", "infrastructure.ac.apparent_current", "infrastructure.ac.apparent_power", "infrastructure.ac.current", "infrastructure.ac.harmonic_current", "infrastructure.ac.harmonic_phase", "infrastructure.ac.phase_power_factor", "infrastructure.ac.reactive_current", "infrastructure.ac.reactive_power", "infrastructure.ac.voltage", "infrastructure.energy.phase_export", "infrastructure.energy.phase_import", "infrastructure.load.phase_active_power"}},
 		"infrastructure.portal.read.meter":           {"infrastructure.service.meter", []string{"infrastructure.accuracy.measured", "infrastructure.accuracy.measured_maximum_active_current", "infrastructure.accuracy.measured_maximum_active_power", "infrastructure.accuracy.measured_minimum_active_current", "infrastructure.accuracy.measured_minimum_active_power", "infrastructure.accuracy.range_maximum_active_current", "infrastructure.accuracy.range_maximum_active_power", "infrastructure.accuracy.range_minimum_active_current", "infrastructure.accuracy.range_minimum_active_power", "infrastructure.accuracy.ratio_maximum", "infrastructure.energy.apparent_export", "infrastructure.energy.apparent_import", "infrastructure.energy.export", "infrastructure.energy.import", "infrastructure.energy.reactive_export", "infrastructure.energy.reactive_import", "infrastructure.energy.self_consumption", "infrastructure.meter.apparent_power_threshold", "infrastructure.meter.kind", "infrastructure.meter.point_of_delivery", "infrastructure.meter.power_threshold", "infrastructure.meter.power_threshold_source", "infrastructure.meter.protocol_version"}},
 		"infrastructure.portal.read.line_pair":       {"infrastructure.service.line_pair", []string{"infrastructure.ac.voltage_line_line"}},

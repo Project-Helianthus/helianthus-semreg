@@ -71,7 +71,6 @@ var fields = []fieldSpec{
 	{id: "infrastructure.status.breaker", kind: semreg.ValueSymbol, dimension: "infrastructure.dimension.circuit", symbols: []string{"infrastructure.status.breaker.closed", "infrastructure.status.breaker.open"}},
 	{id: "infrastructure.status.connection", kind: semreg.ValueSymbol, dimension: "infrastructure.dimension.grid_connection", symbols: []string{"infrastructure.status.connection.connected", "infrastructure.status.connection.disconnected"}},
 	{id: "infrastructure.status.fault", kind: semreg.ValueSymbol, dimension: "infrastructure.dimension.site", symbols: []string{"infrastructure.status.fault.clear", "infrastructure.status.fault.present"}},
-	{id: "infrastructure.status.interlock", kind: semreg.ValueSymbol, dimension: "infrastructure.dimension.circuit", symbols: []string{"infrastructure.status.interlock.active", "infrastructure.status.interlock.clear"}},
 	{id: "infrastructure.status.readiness", kind: semreg.ValueSymbol, dimension: "infrastructure.dimension.grid_connection", symbols: []string{"infrastructure.status.readiness.not_ready", "infrastructure.status.readiness.ready"}},
 }
 
