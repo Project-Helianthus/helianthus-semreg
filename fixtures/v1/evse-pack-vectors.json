@@ -17,7 +17,7 @@
       {"id":"semreg","revision":"cc9b324225e945598128eeabe977e7fa0af6dc93"},
       {"id":"tesla_docs_modbus","revision":"d16ff91ff808803fa31c67a6a10eb2a4faa70937"},
       {"id":"tesla_modbusreg","revision":"75e4e3988a7682068c02d8ac24f737b7f24a029f"},
-      {"id":"eebus_ledger","revision":"81cd647c834e88c88a3c82ef9fbc5a0194f6b0f1"},
+      {"id":"eebus_ledger","revision":"28199bfebed14935fef4cbcf3c4f425fb15213ea"},
       {"id":"eebus_m625_donor","revision":"cedf238e34f879815ba773e9cd76b2b31c2822a3"},
       {"id":"matter_draft","revision":"29b4768a513cf566011ab8cd60df1bc495204953"}
     ],
@@ -523,9 +523,9 @@
       ]
     },
     "candidate_mappings":[
-      {"id":"evse.mapping.tesla.legacy_fbe0_fde0","native_owner":"helianthus-docs-modbus","source_refs":["tesla_docs_modbus","tesla_modbusreg"],"state":"candidate","qualification":"offline_family_compatible_only","provenance":["legacy_fbe0","legacy_fde0"],"allocated_current":"native_candidate","actual_current":"native_candidate_separate","relative_or_unknown_state":"native_only_no_absolute_allocation","sender":"none","control_route":"none","live_authority":false,"loss":"unknown"},
-      {"id":"evse.mapping.eebus","native_owner":"helianthus-docs-eebus","source_refs":["eebus_ledger","eebus_m625_donor"],"state":"unknown_pending_normative_source","qualification":"unresolved","loss":"unknown"},
-      {"id":"evse.mapping.matter","native_owner":"matter_draft","source_refs":["matter_draft"],"state":"candidate_design_input_only","qualification":"not_conformance","loss":"unknown"}
+      {"id":"evse.mapping.tesla.legacy_fbe0_fde0","native_owner":"helianthus-docs-modbus","source_refs":["tesla_docs_modbus","tesla_modbusreg"],"state":"candidate","qualification":"absolute_allocation_unknown_for_relative_or_unknown_state","provenance":["legacy_fbe0","legacy_fde0"],"allocated_current":"native_candidate","actual_current":"native_candidate_separate","relative_or_unknown_state":"native_only_no_absolute_allocation","sender":"none","control_route":"none","live_authority":false,"loss":"unknown"},
+      {"id":"evse.mapping.eebus","native_owner":"helianthus-docs-eebus","source_refs":["eebus_ledger","eebus_m625_donor"],"state":"qualified","qualification":"declared_by_specification","loss":"unknown"},
+      {"id":"evse.mapping.matter","native_owner":"matter_draft","source_refs":["matter_draft"],"state":"candidate_design_input_only","qualification":"runtime_mapping_not_selected","loss":"unknown"}
     ]
   },
   "vectors":[
@@ -538,7 +538,7 @@
     {"id":"portal_drift","polarity":"negative","input":{"mutations":[{"op":"set","path":"definitions.portal_contributions.5.admission","value":"always"}]},"expect":{"error":"Portal operation"}},
     {"id":"tesla_live_authority","polarity":"negative","input":{"mutations":[{"op":"set","path":"candidate_mappings.0.live_authority","value":true}]},"expect":{"error":"native mapping boundary"}},
     {"id":"tesla_sender","polarity":"negative","input":{"mutations":[{"op":"set","path":"candidate_mappings.0.sender","value":"native"}]},"expect":{"error":"native mapping boundary"}},
-    {"id":"eebus_normative","polarity":"negative","input":{"mutations":[{"op":"set","path":"candidate_mappings.1.state","value":"qualified"}]},"expect":{"error":"native mapping boundary"}},
+    {"id":"eebus_normative","polarity":"negative","input":{"mutations":[{"op":"set","path":"candidate_mappings.1.qualification","value":"conformant"}]},"expect":{"error":"native mapping boundary"}},
     {"id":"matter_conformance","polarity":"negative","input":{"mutations":[{"op":"set","path":"candidate_mappings.2.qualification","value":"conformant"}]},"expect":{"error":"native mapping boundary"}},
     {"id":"counter_policy_weakened","polarity":"negative","input":{"mutations":[{"op":"set","path":"counter_policy.decrease","value":"infer_reset"}]},"expect":{"error":"counter policy"}}
   ],

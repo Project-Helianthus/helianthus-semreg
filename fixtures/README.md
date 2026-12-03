@@ -3,11 +3,15 @@
 This directory contains versioned, public compatibility fixtures
 for protocol-neutral semantic contracts.
 
+The declarations in the PV, storage, EVSE, thermal and infrastructure fixtures
+are byte copies from the
+[declared native mapping revision](https://github.com/Project-Helianthus/helianthus-docs-semantic/commit/a122f5120c0c028ac98571c43c4733be8ea88dd7).
+
 [`v1/pv-inverter-pack-vectors.json`](v1/pv-inverter-pack-vectors.json) is a
 byte-for-byte copy of `api/v1/packs/pv-inverter-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units; its SHA-256 is
-`9d9e8ad698080d202a2addb8478f5163dd320c31b00f23c409f06c91d077c807`.
+`4496929add2a0288cefb377158803e0004619bede18f43c48bc0d76fe4c8ec5f`.
 The generated energy is in `unit.joule` with a maximum of 3.6 × 10^18 and the
 inverter temperature in `unit.kelvin` from 223.15 to 473.15. Per-phase
 apparent power and reactive power, and per-string `pv.dc.energy` in
@@ -27,8 +31,8 @@ compare every field of the copy (identifier, kind, unit, dimension, bounds and
 symbols) with the validator table.
 Its five relation definitions use the shared encoding (`from`, `to`,
 `cardinality`, `order`) and each declares `one_to_many`.
-It defines static semantic evidence only and does not create a native mapping,
-route, authority, or live operation.
+The static eeBUS row records declared inbound data qualification.
+The fixture creates no route, authority, or live operation.
 
 [`v1/storage-bms-pack-vectors.json`](v1/storage-bms-pack-vectors.json) and
 [`v1/storage-bms-contract-tables.json`](v1/storage-bms-contract-tables.json)
@@ -37,7 +41,7 @@ and `api/v1/packs/storage-bms-contract-tables.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units, for `helianthus.pack.storage@1.1.0`; their SHA-256 values are
 respectively
-`cdea0fe6653cc9e71a2cefdea7716854e25d652faf9e088f973fc1fd97822409` and
+`57e2bc323d25156828bcca161a1f7ee13b91e6039f2f3524b9e0bf48befc7ccd` and
 `764fa0f757f3aea45751e02fc6b6e24ed8a6663f9f8db8de914a39fec7cb9c0e`.
 [The storage owner bounds](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/320)
 add six routing vectors. The runtime executes them with owner-advertised limits
@@ -54,8 +58,8 @@ tests compare every field of both copies
 with the validator table.
 The six relation definitions of the contract tables use the shared encoding
 (`from`, `to`, `cardinality`, `order`).
-They define semantic evidence only and do not create native qualification,
-mapping, a route, authority, or live operation.
+The static rows record declared inbound eeBUS and Growatt CAN V1.04 data
+qualification. These files create no route, authority, or live operation.
 
 [`v1/evse-pack-vectors.json`](v1/evse-pack-vectors.json) is a byte-for-byte
 copy of `api/v1/packs/evse-acceptance-vectors.json` from the merged
@@ -78,15 +82,15 @@ including role-specific heartbeat timeouts, separate vehicle and role selectors,
 and omitted, explicitly empty and supplied error text.
 The EVSE pack tests execute all twelve static catalog vectors, including the
 five-domain catalog, relation and Portal metadata, operation safety, Tesla,
-eeBUS, Matter, and counter-policy boundaries. The fixture does not create a
-relation instance, native mapping or sender, route, consumer API, persistence,
-or live authority.
+eeBUS, Matter, and counter-policy boundaries. The static eeBUS row records
+declared inbound data qualification. The fixture creates no relation instances,
+senders, routes, consumer APIs, persistence, or live authority.
 
 [`v1/thermal-hvac-pack-vectors.json`](v1/thermal-hvac-pack-vectors.json) is a
 byte-for-byte copy of `api/v1/packs/thermal-hvac-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the
 accepted thermal placement and [room supported modes](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/343). Its SHA-256 is
-`715789d6bd6dd44ce608a1b7e09cbe2c5e6b6a6dbbabbed5d94cd1f36a00d62a`;
+`da2219529b217775d49ce261c9c18f8eb0ccbdb0c378fa71b9efa7a305febe2a`;
 `TestThermalMachineFixtureVectors` compares the digest of the copy with the
 digest of the approved preimage it holds. The fixture declares 271 fields, twenty-one
 resource dimensions, twenty-one services, eighty-seven capabilities and fifteen relation
@@ -102,16 +106,16 @@ capability reads the pump service, and the set-temperature and set-mode
 operations keep their single arguments.
 The thermal pack tests execute all nineteen static catalog vectors and compare
 every field, dimension, service, relation and capability with the validator
-tables. The fixture does not create a native mapping, topology instance,
-relation instance, Portal implementation, route, consumer API, or live
-authority.
+tables. The static eeBUS row records declared inbound data qualification. The
+fixture creates no topology or relation instances, Portal implementation,
+routes, consumer APIs, or live authority.
 
 [`v1/infrastructure-pack-vectors.json`](v1/infrastructure-pack-vectors.json)
 is a byte-for-byte copy of
 `api/v1/packs/infrastructure-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units. Its SHA-256 is
-`948d6a747399db19cfdff8265a8f7cca4931888e0316de2f98f6f94c9089b33a`.
+`dd0e718ccd2d516e46735869ab9c24ccafb5c1be22c65eae219baf971ecafcbc`.
 The import and export energy are in `unit.joule` with a maximum of
 3.6 × 10^18. Line-to-line voltage is `infrastructure.ac.voltage_line_line`
 on `infrastructure.dimension.line_pair`, with that dimension, its service
@@ -125,9 +129,9 @@ quantity in `unit.watt` from -10^7 to 10^7 and
 on `infrastructure.dimension.grid_connection` and listed by its read
 descriptor. No capability, operation or effect rule is added.
 The infrastructure pack tests pin its source and execute every accepted static
-catalog vector. The fixture is documentation-derived contract metadata only;
-it does not create relation instances, Portal composition, routes, native
-mappings, qualifications, or operations.
+catalog vector. The static eeBUS row records declared inbound data
+qualification. The fixture creates no relation instances, Portal composition,
+routes, or operations.
 
 [`v1/equipment-pack-vectors.json`](v1/equipment-pack-vectors.json) is a
 byte-for-byte copy of `api/v1/packs/equipment-acceptance-vectors.json` from

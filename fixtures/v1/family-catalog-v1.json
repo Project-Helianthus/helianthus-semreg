@@ -19,16 +19,16 @@
       "reason": "no_producer",
       "evidence": [
         {
-          "owner": "Project-Helianthus/helianthus-docs-semantic@30f5e5c",
+          "owner": "Project-Helianthus/helianthus-docs-semantic@a122f5120c0c028ac98571c43c4733be8ea88dd7",
           "kind": "semantic_contract",
           "locator": "api/v1/packs/infrastructure-v1.md",
-          "statement": "read-only pack; no pin proves a universal site/grid/feeder/circuit/phase/meter mapping; eBUS is identity-only unknown evidence, Modbus a profile-specific candidate, eeBUS unknown_pending_normative_source"
+          "statement": "Read-only pack. The eeBUS inbound factory owns the declared mapping. The generic infrastructure family has no universal site, grid, feeder, circuit, phase or meter producer. eBUS has identity evidence only. Modbus still requires an exact profile."
         },
         {
           "owner": "Project-Helianthus/helianthus-semreg@7c56095",
           "kind": "semreg_fixture",
           "locator": "fixtures/v1/infrastructure-pack-vectors.json",
-          "statement": "accepted static pack vectors only; no producer, topology instance or mapping exists"
+          "statement": "The referenced static pack fixture supplied no producer or topology instance."
         }
       ],
       "composition_verified": false,

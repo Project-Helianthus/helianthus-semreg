@@ -18,10 +18,10 @@ import (
 // infrastructureFixtureSHA256 is the SHA-256 of
 // fixtures/v1/infrastructure-pack-vectors.json.
 var infrastructureFixtureSHA256 = [sha256.Size]byte{
-	0x94, 0x8d, 0x6a, 0x74, 0x73, 0x99, 0xdb, 0x19,
-	0xcf, 0xdf, 0xf8, 0x26, 0x5a, 0x8f, 0x7c, 0xca,
-	0x49, 0x31, 0x88, 0x8e, 0x03, 0x16, 0xde, 0x2f,
-	0x98, 0xf6, 0xf9, 0x4c, 0x90, 0x89, 0xb3, 0x3a,
+	0xdd, 0x0e, 0x71, 0x8c, 0xcd, 0x2d, 0x51, 0x6e,
+	0x46, 0x73, 0x58, 0x69, 0xab, 0x9c, 0x24, 0xcc,
+	0xaf, 0xb5, 0xc1, 0xbe, 0x22, 0xc6, 0x5e, 0xae,
+	0x21, 0x9b, 0xaf, 0x97, 0x1e, 0xca, 0xfc, 0xbc,
 }
 
 type machineVector struct {
@@ -186,7 +186,7 @@ func validateMachineCatalog(document map[string]any) error {
 		return fmt.Errorf("read-only operation boundary")
 	}
 	mappings, ok := catalog["candidate_mappings"].([]any)
-	if !ok || len(mappings) != 4 || mapValueNoPanic(mappings[0])["live_authority"] != false || mapValueNoPanic(mappings[2])["state"] != "unknown_pending_normative_source" || mapValueNoPanic(mappings[3])["qualification"] != "not_conformance" {
+	if !ok || len(mappings) != 4 || mapValueNoPanic(mappings[0])["live_authority"] != false || mapValueNoPanic(mappings[2])["state"] != "qualified" || mapValueNoPanic(mappings[2])["qualification"] != "declared_by_specification" || mapValueNoPanic(mappings[3])["qualification"] != "runtime_mapping_not_selected" {
 		return fmt.Errorf("native mapping boundary")
 	}
 	counter, ok := catalog["counter_policy"].(map[string]any)
