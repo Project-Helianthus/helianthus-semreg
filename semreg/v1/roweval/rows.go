@@ -90,13 +90,22 @@ type BindingRow struct {
 	Write       *WriteRow
 }
 
-// ReadRow states the fact a native value becomes.
+// ReadRow states the fact a native value becomes. Product selects an exact
+// multiplication of two native observation facts in place of ToRegistry.
 type ReadRow struct {
 	Fact       v1.DefinitionRef
 	Dimensions map[v1.DefinitionID]string
 	Unit       v1.DefinitionID
 	Policy     v1.PolicyID
 	ToRegistry Convert
+	Product    *[2]ProductOperand
+}
+
+// ProductOperand names a native observation fact and the exact engineering
+// unit it supplies to a product.
+type ProductOperand struct {
+	Fact v1.DefinitionRef
+	Unit v1.DefinitionID
 }
 
 // WriteRow states the native write of an operation argument.

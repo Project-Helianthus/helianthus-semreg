@@ -21,9 +21,10 @@ type Evaluation struct {
 
 // Evaluate matches the observation to exactly one native row, evaluates it, and
 // when exactly one applicable binding has a ReadRow turns it into a candidate
-// that is the caller's template with only the fact key and the transformed
-// value written. The typed error is an InputError; the Evaluation returned with
-// it keeps the native evaluation computed so far.
+// from the caller's template. A product read also fills the template's
+// derivation with its operand references and shared observation evidence.
+// The typed error is an InputError; the Evaluation returned with it keeps the
+// native evaluation computed so far.
 func Evaluate[S any](t Table[S], a Acquired[S]) (Evaluation, error) {
 	rows, missing := matchNative(t, a.Selector, a.Qualifiers)
 	switch len(rows) {
@@ -63,9 +64,25 @@ func Evaluate[S any](t Table[S], a Acquired[S]) (Evaluation, error) {
 	if err != nil {
 		return ev, err
 	}
-	env.row, env.dir = RowID(row.ID), Forward
-	value, reason, detail := env.apply(b.Read.ToRegistry, *native.Value, b.Read.Unit)
-	ev.Citations = env.citations
+	var key v1.FactKey
+	var value v1.Value
+	var reason Reason
+	var detail string
+	var productDerivation *v1.Derivation
+	if b.Read.Product != nil {
+		key, err = factKey(a, b)
+		if err != nil {
+			return ev, err
+		}
+		value, productDerivation, reason, detail, err = evaluateProduct(*b.Read, a, key)
+		if err != nil {
+			return ev, err
+		}
+	} else {
+		env.row, env.dir = RowID(row.ID), Forward
+		value, reason, detail = env.apply(b.Read.ToRegistry, *native.Value, b.Read.Unit)
+		ev.Citations = env.citations
+	}
 	if reason != "" {
 		ev.Reason, ev.Detail = reason, detail
 		return ev, nil
@@ -74,15 +91,20 @@ func Evaluate[S any](t Table[S], a Acquired[S]) (Evaluation, error) {
 		ev.Reason, ev.Detail = ReasonRegistry, err.Error()
 		return ev, nil
 	}
-	key, err := factKey(a, b)
-	if err != nil {
-		return ev, err
+	if b.Read.Product == nil {
+		key, err = factKey(a, b)
+		if err != nil {
+			return ev, err
+		}
 	}
 	if a.Template.FreshnessPolicy.PolicyID != b.Read.Policy {
 		return ev, &InputError{Kind: InputPolicyMismatch, Detail: fmt.Sprintf("template policy %q, read row policy %q", a.Template.FreshnessPolicy.PolicyID, b.Read.Policy)}
 	}
 	cand := cloneCandidate(a.Template)
 	cand.Key = key
+	if productDerivation != nil {
+		cand.Derivation = productDerivation
+	}
 	cand.Value = nil
 	q := cand.Quality
 	if !(q.Qualification == v1.QualificationUnsupported || q.Qualification == v1.QualificationRejected || q.Availability == v1.AvailabilityWithdrawn) {

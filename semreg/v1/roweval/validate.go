@@ -42,6 +42,11 @@ func ValidateTable[S any](t Table[S], d Descriptors[S], r Roles) error {
 		if _, err := resolve(r, b); err != nil {
 			return reject(ReasonUnresolvedRole, b.NativeID, "%v", err)
 		}
+		if b.Read != nil && b.Read.Product != nil {
+			if reason, detail := checkProduct(*b.Read, r.Catalog); reason != "" {
+				return reject(reason, b.NativeID, "%s", detail)
+			}
+		}
 		for _, c := range convertsOf(b) {
 			if err := checkConvert(t, b.NativeID, c); err != nil {
 				return err

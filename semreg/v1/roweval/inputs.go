@@ -112,7 +112,8 @@ func detach(inputs []Input, q Qualifiers, coordinates map[string]string) Detache
 // Acquired is what an acquired observation supplies to Evaluate: the selector,
 // payload, qualifiers, receipt and instance coordinates, with the complete
 // caller-owned candidate template, the resolved subject roles and the driver's
-// native descriptors. Inputs are further payloads a hook may use.
+// native descriptors. Inputs are further payloads a hook may use. A product
+// read takes its operands only from ProductInputs.
 type Acquired[S any] struct {
 	Selector    S
 	Payload     []byte
@@ -123,6 +124,13 @@ type Acquired[S any] struct {
 	Template    v1.FactCandidate
 	Roles       Roles
 	Descriptors Descriptors[S]
+
+	// Observation identifies this individual acquisition, even when two
+	// payloads have identical contents. Both product inputs cite it.
+	Observation v1.EvidenceRef
+	// ProductInputs are the native observation candidates in the order
+	// declared by the product read row.
+	ProductInputs [2]*v1.FactCandidate
 }
 
 // Writing is what Invert is given: the binding to write, the admitted argument,
