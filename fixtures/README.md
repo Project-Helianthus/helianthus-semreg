@@ -3,6 +3,10 @@
 This directory contains versioned, public compatibility fixtures
 for protocol-neutral semantic contracts.
 
+The declarations in the PV, storage, EVSE, thermal and infrastructure fixtures
+are byte copies from the
+[declared native mapping revision](https://github.com/Project-Helianthus/helianthus-docs-semantic/commit/a122f5120c0c028ac98571c43c4733be8ea88dd7).
+
 [`v1/pv-inverter-pack-vectors.json`](v1/pv-inverter-pack-vectors.json) is a
 byte-for-byte copy of `api/v1/packs/pv-inverter-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
