@@ -255,6 +255,11 @@ func validCapability(id semreg.DefinitionID) semreg.CapabilityInstance {
 		detail, _ := findField(field)
 		constraints[i] = semreg.TypedField{ID: field, Value: validValue(detail)}
 	}
+	for _, control := range dhwOverrunControls {
+		if id == control.capability {
+			constraints[0].Value.Symbol.Token = control.command
+		}
+	}
 	return semreg.CapabilityInstance{InstanceID: "capability:1", AssetID: "asset:1", ServiceInstance: "service:1", Definition: definition(id), BindingID: "binding:1", SourceEpochID: "epoch:1", DriverGeneration: "1", Qualification: semreg.QualificationQualified, Availability: semreg.AvailabilityAvailable, Constraints: constraints, ActivationEvidence: []semreg.EvidenceRef{evidence()}, Revision: "1"}
 }
 func evidence() semreg.EvidenceRef {

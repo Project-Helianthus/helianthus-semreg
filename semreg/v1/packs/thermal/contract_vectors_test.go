@@ -14,10 +14,10 @@ import (
 
 // thermalFixtureSHA256 is the SHA-256 of fixtures/v1/thermal-hvac-pack-vectors.json.
 var thermalFixtureSHA256 = [sha256.Size]byte{
-	0x6d, 0xe5, 0x06, 0x25, 0x51, 0xe6, 0x30, 0xf3,
-	0xa8, 0xe3, 0x7f, 0x49, 0x6d, 0xc6, 0x04, 0x74,
-	0x8d, 0x64, 0x99, 0xde, 0x88, 0xe6, 0x10, 0x7a,
-	0x7a, 0x96, 0xef, 0xbf, 0xf0, 0x0b, 0xa9, 0x92,
+	0x89, 0x19, 0x79, 0x2f, 0xeb, 0x83, 0x49, 0xf2,
+	0xb8, 0x1e, 0x64, 0x22, 0x84, 0xe5, 0x89, 0x80,
+	0x01, 0xb7, 0x36, 0xb6, 0xa9, 0xbd, 0xed, 0xde,
+	0x60, 0x18, 0x9f, 0xfd, 0x63, 0x88, 0xf4, 0xfb,
 }
 
 type machineVector struct {
@@ -132,7 +132,7 @@ func validateBaseline(t *testing.T, document map[string]any) {
 	for _, count := range []struct {
 		value any
 		want  int
-	}{{definitions["fields"], 293}, {definitions["fact_dimensions"], 21}, {definitions["qualifier_dimensions"], 12}, {definitions["services"], 21}, {definitions["relations"], 15}, {definitions["capabilities"], 90}, {definitions["operations"], 77}, {definitions["effect_rules"], 77}, {definitions["portal_contributions"], 23}, {definitions["events"], 15}} {
+	}{{definitions["fields"], 293}, {definitions["fact_dimensions"], 21}, {definitions["qualifier_dimensions"], 12}, {definitions["services"], 21}, {definitions["relations"], 15}, {definitions["capabilities"], 92}, {definitions["operations"], 79}, {definitions["effect_rules"], 79}, {definitions["portal_contributions"], 23}, {definitions["events"], 15}} {
 		if len(array(t, count.value)) != count.want {
 			t.Fatalf("catalog count %d", count.want)
 		}

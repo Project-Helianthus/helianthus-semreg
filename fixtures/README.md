@@ -90,13 +90,13 @@ senders, routes, consumer APIs, persistence, or live authority.
 byte-for-byte copy of `api/v1/packs/thermal-hvac-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the
 accepted thermal placement and [room supported modes](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/343) and [circuit-scoped one-time DHW overrun](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/347)
-and [addressed room heating setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/351), [addressed room cooling setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/355), [addressed DHW temperature setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/357), and [supported HVAC mode capability choices](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/361). The thermal fixture is pinned at
-[`64e4c7206cff03e73dff7f045ac1a58583397af0`](https://github.com/Project-Helianthus/helianthus-docs-semantic/tree/64e4c7206cff03e73dff7f045ac1a58583397af0).
+and [addressed room heating setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/351), [addressed room cooling setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/355), [addressed DHW temperature setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/357), [supported HVAC mode capability choices](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/361), and [independent DHW circuit one-time loading commands](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/364). The thermal fixture is pinned at
+[`b81fcae5d1501f63eed682fc101c8a8e45f6925f`](https://github.com/Project-Helianthus/helianthus-docs-semantic/tree/b81fcae5d1501f63eed682fc101c8a8e45f6925f).
 Its SHA-256 is
-`6de5062551e630f3a8e37f496dc604748d6499de88e6107a7a96efbff00ba992`;
+`8919792feb8349f2b81e642284e5898001b736b6a9bdedde60189ffd6388f4fb`;
 `TestThermalMachineFixtureVectors` compares the digest of the copy with the
 digest of the approved preimage it holds. The fixture declares 293 fields, twenty-one
-resource dimensions, twenty-one services, ninety capabilities and fifteen relation
+resource dimensions, twenty-one services, ninety-two capabilities and fifteen relation
 definitions. The ten overrun statuses `thermal.overrun.<type>` are symbols on
 `thermal.dimension.system` with the statuses `active`, `finished`, `inactive`
 and `running`. The occupied and unoccupied heating and cooling setpoints are
@@ -397,13 +397,14 @@ updated operation and effect entries accepted in [QR08](https://github.com/Proje
 and the vehicle peer diagnosis entries accepted in
 [QR10](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/302).
 The two supported room mode facts and the addressed room heating, room cooling, and DHW temperature setpoint qualifiers and entries follow the approved thermal pack.
+The circuit one-time overrun start and stop capabilities and their effects follow the approved thermal pack.
 The six QR10 admission records cite the companion issue in place of a
 mutable evidence URL. This preserves strict catalog admission.
 The constant `graph.PinnedDigest` holds the fixture digest and
 `graph.Load` requires those exact bytes. Every in-place edit of the source catalog moves the copy, this
 digest, the constant, the root package's pinned catalog digest and the catalog
 bytes embedded in `semreg/v1/graph` together. The catalog lists six planes,
-seven core relation types, 2074 entries and ten lenses, and marks
+seven core relation types, 2080 entries and ten lenses, and marks
 `resource.site` as the installation root. It lists the identification schemes
 `scheme.ieee.eui48` and `scheme.ieee.eui64`, both with issuer `none`. It has
 no entry of disposition `unknown`; a test that needs an unknown entry sets one

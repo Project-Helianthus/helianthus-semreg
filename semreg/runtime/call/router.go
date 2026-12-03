@@ -176,7 +176,8 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		return failed("semantic.operation.reason.owner:" + string(semreg.ErrorIdentifier(err))).result(), nil
 	}
 	if altered(request, intent) || (vehicle && !reflect.DeepEqual(intent.ExpectedEffect, vehicleEffect)) ||
-		(addressedSetpoint && !reflect.DeepEqual(intent.ExpectedEffect, scopedEffect)) {
+		(addressedSetpoint && !reflect.DeepEqual(intent.ExpectedEffect, scopedEffect)) ||
+		(isDHWOverrunOperation(request.Operation) && !reflect.DeepEqual(intent.ExpectedEffect, expectedEffect(selection.Operation, selection, string(resource)))) {
 		return failed(ReasonOwnerAltered).result(), nil
 	}
 	qualification := ""

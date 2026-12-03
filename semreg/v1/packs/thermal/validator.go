@@ -91,7 +91,15 @@ func (v validator) ValidateCapability(capability semreg.CapabilityInstance) erro
 	if capability.Availability != semreg.AvailabilityAvailable {
 		return failure(semreg.CapabilityUnavailable, "current binding")
 	}
-	return v.validateConstraints(capability.Constraints, spec.constraints)
+	if err := v.validateConstraints(capability.Constraints, spec.constraints); err != nil {
+		return err
+	}
+	for _, control := range dhwOverrunControls {
+		if capability.Definition.ID == control.capability && capability.Constraints[0].Value.Symbol.Token != control.command {
+			return failure(semreg.InvalidValue, "DHW overrun capability command")
+		}
+	}
+	return nil
 }
 func (validator) ValidateField(ref semreg.DefinitionRef, field semreg.TypedField) error {
 	if err := ref.Validate(); err != nil {
@@ -227,7 +235,14 @@ func (v validator) ValidateIntent(intent operation.Intent) error {
 	if err := validateValue(field, effect.Expected); err != nil {
 		return err
 	}
-	if !equalValue(argument.Value, effect.Expected) {
+	expected := argument.Value
+	if control, ok := dhwOverrunControls[intent.Kind.ID]; ok {
+		if argument.Value.Symbol.Token != control.command {
+			return failure(semreg.InvalidValue, "DHW overrun command")
+		}
+		expected, _ = DHWOverrunReadback(intent.Kind)
+	}
+	if !equalValue(expected, effect.Expected) {
 		return failure(semreg.InvalidValue, "thermal expected effect value")
 	}
 	return nil
@@ -240,6 +255,9 @@ func (v validator) EvaluateReadback(intent operation.Intent, candidate semreg.Fa
 		return operation.ReadbackInconclusive, nil
 	}
 	if err := v.ValidateFact(candidate.Key, candidate.Value); err != nil {
+		return operation.ReadbackInconclusive, nil
+	}
+	if _, ok := dhwOverrunControls[intent.Kind.ID]; ok && candidate.Value.Symbol.Token == "finished" {
 		return operation.ReadbackInconclusive, nil
 	}
 	if _, mode := modeChoices[intent.RequiredCapability.DefinitionID]; mode {
