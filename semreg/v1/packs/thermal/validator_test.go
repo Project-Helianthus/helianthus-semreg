@@ -21,7 +21,7 @@ func TestDefinitionIndexRegistryAndImmutability(t *testing.T) {
 	if err := first.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if first.Pack != pack || len(first.Fields) != 269 || len(first.Services) != 21 || len(first.Capabilities) != 87 || len(first.Operations) != 74 || len(first.EffectRules) != 74 {
+	if first.Pack != pack || len(first.Fields) != 271 || len(first.Services) != 21 || len(first.Capabilities) != 87 || len(first.Operations) != 74 || len(first.EffectRules) != 74 {
 		t.Fatalf("index: %+v", first)
 	}
 	first.Fields[0].ID = "thermal.mutated.field"

@@ -68,6 +68,8 @@ var (
 )
 
 var fields = []fieldSpec{
+	{"thermal.room.mode_zone_supported", semreg.ValueSymbols, "", "thermal.dimension.room", nil, nil, []string{"thermal.room.mode_zone_supported.auto", "thermal.room.mode_zone_supported.eco", "thermal.room.mode_zone_supported.off", "thermal.room.mode_zone_supported.on"}},
+	{"thermal.room.mode_zone_cooling_supported", semreg.ValueSymbols, "", "thermal.dimension.room", nil, nil, []string{"thermal.room.mode_zone_cooling_supported.auto", "thermal.room.mode_zone_cooling_supported.eco", "thermal.room.mode_zone_cooling_supported.off", "thermal.room.mode_zone_cooling_supported.on"}},
 	{"thermal.action.state", semreg.ValueSymbol, "", systemDimension, nil, nil, []string{"thermal.action.state.cooling", "thermal.action.state.dhw", "thermal.action.state.heating", "thermal.action.state.idle", "thermal.action.state.ventilating"}},
 	{"thermal.demand.level", semreg.ValueQuantity, ratio, ventilationDimension, bound("0", 0), bound("1", 0), nil},
 	{"thermal.energy.heat_output", semreg.ValueQuantity, joule, generatorDimension, bound("0", 0), bound("36", 17), nil},
