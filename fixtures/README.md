@@ -89,10 +89,10 @@ senders, routes, consumer APIs, persistence, or live authority.
 [`v1/thermal-hvac-pack-vectors.json`](v1/thermal-hvac-pack-vectors.json) is a
 byte-for-byte copy of `api/v1/packs/thermal-hvac-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the
-accepted thermal placement and [room supported modes](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/343). Its SHA-256 is
-`da2219529b217775d49ce261c9c18f8eb0ccbdb0c378fa71b9efa7a305febe2a`;
+accepted thermal placement and [room supported modes](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/343) and [circuit-scoped one-time DHW overrun](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/347). Its SHA-256 is
+`1cf19e9117e96d1c8597f6788d1b5efbab5640e0bc8c323cbca55fbbe6bce470`;
 `TestThermalMachineFixtureVectors` compares the digest of the copy with the
-digest of the approved preimage it holds. The fixture declares 271 fields, twenty-one
+digest of the approved preimage it holds. The fixture declares 272 fields, twenty-one
 resource dimensions, twenty-one services, eighty-seven capabilities and fifteen relation
 definitions. The ten overrun statuses `thermal.overrun.<type>` are symbols on
 `thermal.dimension.system` with the statuses `active`, `finished`, `inactive`

@@ -21,7 +21,7 @@ func TestDefinitionIndexRegistryAndImmutability(t *testing.T) {
 	if err := first.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if first.Pack != pack || len(first.Fields) != 271 || len(first.Services) != 21 || len(first.Capabilities) != 87 || len(first.Operations) != 74 || len(first.EffectRules) != 74 {
+	if first.Pack != pack || len(first.Fields) != 272 || len(first.Services) != 21 || len(first.Capabilities) != 87 || len(first.Operations) != 74 || len(first.EffectRules) != 74 {
 		t.Fatalf("index: %+v", first)
 	}
 	first.Fields[0].ID = "thermal.mutated.field"
@@ -320,6 +320,14 @@ func TestOverrunStatusesOnTheSystemDimension(t *testing.T) {
 	if len(overrunTypes) != 10 || len(capabilities) != 87 || len(operations) != 74 {
 		t.Fatalf("overrun types %d, capabilities %d, operations %d", len(overrunTypes), len(capabilities), len(operations))
 	}
+}
+
+func TestOneTimeDHWOverrunUsesTheCircuitDimension(t *testing.T) {
+	const id = semreg.DefinitionID("thermal.dhw.one_time_overrun")
+	prefix := string(id) + "."
+	requireThermalField(t, fieldSpec{id: id, kind: semreg.ValueSymbol, dimension: dhwDimension, symbols: []string{
+		prefix + "active", prefix + "finished", prefix + "inactive", prefix + "running",
+	}})
 }
 
 // requireThermalField requires want to be in the field table exactly (kind,

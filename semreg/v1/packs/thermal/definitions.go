@@ -68,6 +68,7 @@ var (
 )
 
 var fields = []fieldSpec{
+	{"thermal.dhw.one_time_overrun", semreg.ValueSymbol, "", dhwDimension, nil, nil, []string{"thermal.dhw.one_time_overrun.active", "thermal.dhw.one_time_overrun.finished", "thermal.dhw.one_time_overrun.inactive", "thermal.dhw.one_time_overrun.running"}},
 	{"thermal.room.mode_zone_supported", semreg.ValueSymbols, "", "thermal.dimension.room", nil, nil, []string{"thermal.room.mode_zone_supported.auto", "thermal.room.mode_zone_supported.eco", "thermal.room.mode_zone_supported.off", "thermal.room.mode_zone_supported.on"}},
 	{"thermal.room.mode_zone_cooling_supported", semreg.ValueSymbols, "", "thermal.dimension.room", nil, nil, []string{"thermal.room.mode_zone_cooling_supported.auto", "thermal.room.mode_zone_cooling_supported.eco", "thermal.room.mode_zone_cooling_supported.off", "thermal.room.mode_zone_cooling_supported.on"}},
 	{"thermal.action.state", semreg.ValueSymbol, "", systemDimension, nil, nil, []string{"thermal.action.state.cooling", "thermal.action.state.dhw", "thermal.action.state.heating", "thermal.action.state.idle", "thermal.action.state.ventilating"}},
