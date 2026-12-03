@@ -370,6 +370,14 @@ func TestPublishMirrorStopAndGenerationWithdrawal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	primaryView := before.Evals[sources.KeyOf(driver.SourceRef{For: primarySource.For, Producer: primarySource.Producer, PathKey: primarySource.PathKey})]
+	mirrorView := before.Evals[sources.KeyOf(driver.SourceRef{For: mirrorSource.For, Producer: mirrorSource.Producer, PathKey: mirrorSource.PathKey})]
+	if primaryView.View.SnapshotID == "" || primaryView.View.SnapshotID != mirrorView.View.SnapshotID ||
+		primaryView.View.EvaluationDigest != mirrorView.View.EvaluationDigest ||
+		len(primaryView.View.Facts) == 0 || len(mirrorView.View.Facts) == 0 ||
+		&primaryView.View.Facts[0] == &mirrorView.View.Facts[0] {
+		t.Fatal("sources on the same captured member must have equal, independently addressable evaluations")
+	}
 	receipt := receiptNS(svc, before, primarySource)
 	beforeID := assetSnap(t, svc, "asset:heat").SnapshotID
 	clock.advance(time.Millisecond)
