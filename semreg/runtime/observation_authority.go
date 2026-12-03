@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -35,7 +36,7 @@ func (a *observationAuthority) admits(staged stagedCommit) error {
 		len(batch.ResourceUpserts)+len(batch.RelationUpserts)+len(batch.RelationWithdrawals)+
 		len(batch.AbsenceUpserts)+len(batch.AbsenceWithdrawals)+len(batch.ServiceUpserts)+
 		len(batch.ServiceWithdrawals)+len(batch.CapabilityUpserts)+len(batch.CapabilityWithdrawals)+
-		len(staged.routes)+len(staged.links)+len(staged.serials)+len(staged.drop) != 0 || staged.hasLine {
+		len(staged.routes)+len(staged.links)+len(staged.serials)+len(staged.drop)+len(staged.ops) != 0 || staged.hasLine {
 		return fmt.Errorf("runtime: an observation source can publish only its observations")
 	}
 	for _, link := range batch.IdentityLinkUpserts {
@@ -54,12 +55,14 @@ func (a *observationAuthority) admits(staged stagedCommit) error {
 		if !a.admitsSource(sample.From) || !a.admitsFact(batch, fact) || canonicalFactKey(sample.From.For.Key) != canonicalFactKey(fact.Key) {
 			return fmt.Errorf("runtime: observation sample is outside the grant")
 		}
+		if _, duplicate := samples[fact.CandidateID]; duplicate {
+			return fmt.Errorf("runtime: observation requires one sample per fact")
+		}
 		samples[fact.CandidateID] = sample
 	}
 	for _, fact := range batch.FactUpserts {
 		sample, exists := samples[fact.CandidateID]
-		if !a.admitsFact(batch, fact) || !exists || sample.Candidate.Revision != fact.Revision ||
-			canonicalFactKey(sample.Candidate.Key) != canonicalFactKey(fact.Key) {
+		if !a.admitsFact(batch, fact) || !exists || !reflect.DeepEqual(sample.Candidate, fact) {
 			return fmt.Errorf("runtime: observation fact requires a scoped source and sample")
 		}
 		delete(samples, fact.CandidateID)
@@ -133,10 +136,8 @@ func (s *Service) observationMemberFenced(member *Session) bool {
 	if member == nil {
 		return false
 	}
-	member.mu.Lock()
-	defer member.mu.Unlock()
 	spec := member.spec
-	return member.fenced || s.failed[member.id] || s.fencedGen[fenceKey(spec.Source, spec.Epoch, spec.Generation)]
+	return s.failed[member.id] || s.fencedGen[fenceKey(spec.Source, spec.Epoch, spec.Generation)]
 }
 
 // ObservationGrant is a trusted installation declaration allowing an observing

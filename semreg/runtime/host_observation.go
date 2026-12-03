@@ -59,7 +59,9 @@ func (p *hostObservations) open(resource v1.ResourceID) (driver.ObservationPubli
 	if opened == nil || opened.observation.ownerEpoch != owner.spec.Epoch || opened.observation.ownerGen != owner.spec.Generation {
 		spec := p.primary.spec
 		spec.Asset = owner.spec.Asset
-		spec.Source = v1.SourceID("source:observation:" + instanceDigest(p.primary.id+"\x00"+life.InstanceID(spec.Asset)))
+		spec.Source = v1.SourceID("source:observation:" + instanceDigest(life.InstanceID(strings.Join([]string{
+			string(p.primary.id), string(spec.Asset), string(resource), string(owner.spec.Epoch), string(owner.spec.Generation),
+		}, "\x00"))))
 		spec = p.rt.openSpec(spec)
 		authority := &observationAuthority{
 			owner: owner.id, resource: resource, keys: grant.keys, ownerSource: owner.spec.Source,

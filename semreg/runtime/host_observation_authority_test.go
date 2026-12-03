@@ -44,10 +44,10 @@ func TestObservedForeignVehicleNeedsPublicationAuthority(t *testing.T) {
 		t.Fatalf("read of the owner's committed vehicles: %+v, %v", cut.Snapshots, err)
 	}
 
-	const binding = "binding:peer"
+	binding := v1.NativeBindingID("binding:peer")
 	const roleDimension = "evse.dimension.coordination_peer_role"
 	received := time.Unix(0, 1)
-	candidate := observedFact(observer.spec, "candidate:peer", binding, "1", "1", received, 1)
+	candidate := observedFact(observer.spec, "candidate:peer", string(binding), "1", "1", received, 1)
 	subject := string(first)
 	candidate.Key = v1.FactKey{PackID: "helianthus.pack.evse", PackVersion: "1.0.0", FactID: "evse.coordination.peer.counter", Dimensions: []v1.Dimension{
 		{ID: roleDimension, Value: v1.Value{Kind: v1.ValueSymbol, Symbol: &v1.Symbol{Namespace: roleDimension, Token: "energy_guard", Known: true}}},
@@ -57,6 +57,7 @@ func TestObservedForeignVehicleNeedsPublicationAuthority(t *testing.T) {
 	producer := driver.NodeRef{Bridge: "bridge.test", ID: "native.observer"}
 	publish := func(session *Session, priority *int32) error {
 		candidate := candidate
+		candidate.BindingID, candidate.Origin.BindingID = &binding, &binding
 		if session.spec.Source != observer.spec.Source {
 			candidate.Origin.SourceID = &session.spec.Source
 			candidate.Origin.SourceEpochID = &session.spec.Epoch
@@ -80,8 +81,8 @@ func TestObservedForeignVehicleNeedsPublicationAuthority(t *testing.T) {
 		}
 		return commitErr(session, func(batch *v1.PublicationBatch) {
 			batch.SourceUpserts = []v1.SourceDescriptor{descriptorOf(session.spec, "peer")}
-			batch.BindingUpserts = []v1.NativeBinding{bindingOf(session.spec, binding, "peer")}
-			batch.IdentityLinkUpserts = []v1.IdentityLink{linkOf(session.spec, binding, "peer", &first)}
+			batch.BindingUpserts = []v1.NativeBinding{bindingOf(session.spec, string(binding), "peer")}
+			batch.IdentityLinkUpserts = []v1.IdentityLink{linkOf(session.spec, string(binding), "peer", &first)}
 			batch.FactUpserts = []v1.FactCandidate{candidate}
 		}, stage)
 	}
@@ -167,8 +168,39 @@ func TestObservedForeignVehicleNeedsPublicationAuthority(t *testing.T) {
 	if err := authority.admits(stagedCommit{batch: v1.PublicationBatch{ResourceUpserts: cut.Snapshots[0].Resources}}); err == nil {
 		t.Fatal("grant admitted resource mutation")
 	}
-	observer.Fence()
+	commit(t, owner, func(batch *v1.PublicationBatch) {
+		batch.SourceRetirements = []v1.SourceEpochID{owner.spec.Epoch}
+	}, nil)
+	owner.Fence()
 	if err := publish(sameHome, &priority); err == nil {
+		t.Fatal("an observer committed after the owner generation was fenced")
+	}
+	if err := rt.retireMemberObservations(context.Background(), owner.spec); err != nil {
+		t.Fatalf("retire ended home generation: %v", err)
+	}
+	successorSpec := owner.spec
+	successorSpec.Epoch, successorSpec.Generation = "epoch:successor", "2"
+	successor, err := svc.OpenSession(successorSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit(t, successor, func(batch *v1.PublicationBatch) {
+		batch.SourceUpserts = []v1.SourceDescriptor{descriptorOf(successor.spec, "successor")}
+	}, nil)
+	newPublication, err := port.OpenObservation(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newHome := newPublication.(*hostObservationPublication).session
+	if newHome.spec.Source == sameHome.spec.Source {
+		t.Fatal("successor reused the retired observation source")
+	}
+	binding = "binding:successor-peer"
+	if err := publish(newHome, &priority); err != nil {
+		t.Fatalf("healthy observer could not use replacement owner: %v", err)
+	}
+	observer.Fence()
+	if err := publish(newHome, &priority); err == nil {
 		t.Fatal("an already opened observation survived its primary session fence")
 	}
 	if err := rt.retireMemberObservations(context.Background(), observer.spec); err != nil {
