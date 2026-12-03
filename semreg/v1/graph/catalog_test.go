@@ -96,8 +96,8 @@ func TestCommittedCatalogIsAccepted(t *testing.T) {
 			t.Errorf("%s entries = %d, want %d", kind, counts[kind], n)
 		}
 	}
-	if n := len(catalog.Elements()); n != 2052 {
-		t.Errorf("entries = %d, want 2052", n)
+	if n := len(catalog.Elements()); n != 2063 {
+		t.Errorf("entries = %d, want 2063", n)
 	}
 	if n := len(catalog.Planes()); n != 6 {
 		t.Errorf("planes = %d, want 6", n)

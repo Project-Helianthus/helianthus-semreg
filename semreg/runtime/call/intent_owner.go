@@ -48,9 +48,9 @@ func (o intentOwner) Complete(ctx context.Context, draft Draft) (operation.Inten
 	op := draft.Selection.Operation
 	instance := draft.Request.CapabilityInstanceID
 	effect := expectedEffect(op, draft.Selection, string(draft.Resource))
-	if isRoomHeatingSetpointOperation(op.Ref) {
+	if isAddressedRoomSetpointOperation(op.Ref) {
 		var selected bool
-		effect, selected = heatingSetpointEffect(draft.Selection, draft.Resource, draft.Request.Arguments)
+		effect, selected = roomSetpointEffect(draft.Selection, draft.Resource, draft.Request.Arguments)
 		if !selected {
 			return operation.Intent{}, &semreg.Error{ID: semreg.InvalidValue, Detail: "missing room heating setpoint selector"}
 		}

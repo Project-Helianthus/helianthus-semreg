@@ -35,11 +35,11 @@ func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Sel
 			return nil
 		}
 	}
-	heatingSetpoint := isRoomHeatingSetpointOperation(req.Operation)
+	addressedSetpoint := isAddressedRoomSetpointOperation(req.Operation)
 	var scopedEffect operation.ExpectedEffect
-	if heatingSetpoint {
+	if addressedSetpoint {
 		var selected bool
-		scopedEffect, selected = heatingSetpointEffect(sel, resource, req.Arguments)
+		scopedEffect, selected = roomSetpointEffect(sel, resource, req.Arguments)
 		if !selected {
 			return nil
 		}
@@ -60,7 +60,7 @@ func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Sel
 		if vehicle && (route.For.Subject.ID != resource || !reflect.DeepEqual(route.For.Key, vehicleKey) || route.Validate() != nil) {
 			continue
 		}
-		if heatingSetpoint && !validHeatingSetpointRoute(route, resource, scopedEffect) {
+		if addressedSetpoint && !validRoomSetpointRoute(route, resource, scopedEffect) {
 			continue
 		}
 		matched = append(matched, route)
@@ -84,7 +84,7 @@ func scopedDispatchCurrent(chosen driver.SettingRoute, before semreg.Snapshot, c
 ) bool {
 	phase := isEVSEPhaseCurrentOperation(selection.Operation.Ref)
 	vehicle := selection.Operation.EffectFact != (semreg.DefinitionRef{})
-	setpoint := isRoomHeatingSetpointOperation(selection.Operation.Ref)
+	setpoint := isAddressedRoomSetpointOperation(selection.Operation.Ref)
 	if !phase && !vehicle && !setpoint {
 		return true
 	}
@@ -100,7 +100,7 @@ func scopedDispatchCurrent(chosen driver.SettingRoute, before semreg.Snapshot, c
 			vehicleGrantCurrent(later, chosen.Route, selection, resource) &&
 			vehicleSettingCurrent(later, chosen, vehicleEffect, request.Arguments, current)
 	}
-	return !setpoint || heatingSetpointCurrent(later, chosen, thermalEffect, current)
+	return !setpoint || roomSetpointCurrent(later, chosen, thermalEffect, current)
 }
 
 func admittedEVSEPhase(snap semreg.Snapshot, operation semreg.DefinitionRef, phase semreg.ResourceID) bool {
