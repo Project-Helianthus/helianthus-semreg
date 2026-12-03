@@ -162,11 +162,11 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		}
 		vehicleEffect = effect
 	}
-	addressedSetpoint := isAddressedRoomSetpointOperation(request.Operation)
+	addressedSetpoint := isAddressedSetpointOperation(request.Operation)
 	var scopedEffect operation.ExpectedEffect
 	if addressedSetpoint {
 		var selected bool
-		scopedEffect, selected = roomSetpointEffect(selection, resource, request.Arguments)
+		scopedEffect, selected = addressedSetpointEffect(selection, resource, request.Arguments)
 		if !selected {
 			return failed(ReasonInvalidArgument).result(), nil
 		}
@@ -211,7 +211,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if vehicle && !vehicleSettingCurrent(snap, chosen, vehicleEffect, request.Arguments, current) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}
-	if addressedSetpoint && !roomSetpointCurrent(snap, chosen, scopedEffect, current) {
+	if addressedSetpoint && !addressedSetpointCurrent(snap, chosen, scopedEffect, current) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}
 	limitSelection := selection
@@ -528,7 +528,7 @@ func resourceOf(snap semreg.Snapshot, request driver.OperationRequest, selection
 					vehicleTopology(snap, request.Operation, *service.Resource) == (vehiclePath{})) {
 				return "", failed(ReasonRouteMismatch)
 			}
-			if isAddressedRoomSetpointOperation(selection.Operation.Ref) &&
+			if isAddressedSetpointOperation(selection.Operation.Ref) &&
 				(snap.AssetID != request.AssetID || service.Definition != selection.Operation.Service) {
 				return "", failed(ReasonRouteMismatch)
 			}

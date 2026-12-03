@@ -1,8 +1,10 @@
 package call
 
 import (
+	"cmp"
 	"context"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,60 +14,74 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/thermal"
 )
 
-func roomSetpointKey(direction string, room semreg.ResourceID, id semreg.Value) semreg.FactKey {
-	return semreg.FactKey{
-		PackID: "helianthus.pack.thermal", PackVersion: "1.0.0", FactID: semreg.DefinitionID("thermal.room.setpoint_" + direction + "_value"),
-		Dimensions: []semreg.Dimension{
-			{ID: semreg.DefinitionID("thermal.dimension." + direction + "_setpoint"), Value: id},
-			textDim("thermal.dimension.room", string(room)),
-		},
+func setpointFixtureScope(direction string) (subject, qualifier, kind string) {
+	if direction == "temperature" {
+		return "dhw", "dhw_setpoint", "resource.domestic_hot_water"
 	}
+	return "room", direction + "_setpoint", "resource.room"
 }
 
-func roomSetpointObservation(direction string, key semreg.FactKey, field string, value semreg.Value) initialFact {
-	key.FactID = semreg.DefinitionID("thermal.room.setpoint_" + direction + "_" + field)
+func addressedFixtureKey(direction string, room semreg.ResourceID, id semreg.Value) semreg.FactKey {
+	subject, qualifier, _ := setpointFixtureScope(direction)
+	key := semreg.FactKey{
+		PackID: "helianthus.pack.thermal", PackVersion: "1.0.0", FactID: semreg.DefinitionID("thermal." + subject + ".setpoint_" + direction + "_value"),
+		Dimensions: []semreg.Dimension{
+			{ID: semreg.DefinitionID("thermal.dimension." + qualifier), Value: id},
+			textDim(semreg.DefinitionID("thermal.dimension."+subject), string(room)),
+		},
+	}
+	slices.SortFunc(key.Dimensions, func(a, b semreg.Dimension) int { return cmp.Compare(a.ID, b.ID) })
+	return key
+}
+
+func addressedFixtureObservation(direction string, key semreg.FactKey, field string, value semreg.Value) initialFact {
+	subject, _, _ := setpointFixtureScope(direction)
+	key.FactID = semreg.DefinitionID("thermal." + subject + ".setpoint_" + direction + "_" + field)
 	if field == "relation_complete" {
-		key.Dimensions = key.Dimensions[1:]
+		key.Dimensions = slices.DeleteFunc(slices.Clone(key.Dimensions), func(dimension semreg.Dimension) bool {
+			return dimension.ID != semreg.DefinitionID("thermal.dimension."+subject)
+		})
 	}
 	return initialFact{key: key, value: value}
 }
 
-func roomSetpointSpec(direction string, includeRelation bool) (publishSpec, driver.ValueLimits, []semreg.TypedField) {
-	room := semreg.ResourceID("resource:room-1")
+func addressedFixtureSpec(direction string, includeRelation bool) (publishSpec, driver.ValueLimits, []semreg.TypedField) {
+	subject, _, kind := setpointFixtureScope(direction)
+	room := semreg.ResourceID("resource:" + subject + "-1")
 	id := qtyExp("2", 0, "unit.one")
-	key := roomSetpointKey(direction, room, id)
+	key := addressedFixtureKey(direction, room, id)
 	minimum := qtyExp("28315", -2, "unit.kelvin")
 	maximum := qtyExp("30315", -2, "unit.kelvin")
 	step := qtyExp("5", -1, "unit.kelvin")
-	modeFact := semreg.DefinitionID("thermal.room.setpoint_" + direction + "_modes")
+	modeFact := semreg.DefinitionID("thermal." + subject + ".setpoint_" + direction + "_modes")
 	modes := semreg.Value{Kind: semreg.ValueSymbols, Symbols: []semreg.Symbol{
 		{Namespace: modeFact, Token: "auto", Known: true},
 		{Namespace: modeFact, Token: "on", Known: true},
 	}}
 	observations := []initialFact{
-		roomSetpointObservation(direction, key, "modes", modes),
-		roomSetpointObservation(direction, key, "minimum", minimum),
-		roomSetpointObservation(direction, key, "maximum", maximum),
-		roomSetpointObservation(direction, key, "step", step),
+		addressedFixtureObservation(direction, key, "modes", modes),
+		addressedFixtureObservation(direction, key, "minimum", minimum),
+		addressedFixtureObservation(direction, key, "maximum", maximum),
+		addressedFixtureObservation(direction, key, "step", step),
 	}
 	if includeRelation {
-		observations = append(observations, roomSetpointObservation(direction, key, "relation_complete", booleanValue(true)))
+		observations = append(observations, addressedFixtureObservation(direction, key, "relation_complete", booleanValue(true)))
 	}
 	spec := publishSpec{
-		name: "room-" + direction, validator: thermal.New(), operation: semreg.DefinitionID("thermal.room.operation_set_" + direction + "_setpoint"),
-		resource: room, resourceKind: "resource.room", asset: "asset:room", settingKey: &key,
+		name: "room-" + direction, validator: thermal.New(), operation: semreg.DefinitionID("thermal." + subject + ".operation_set_" + direction + "_setpoint"),
+		resource: room, resourceKind: semreg.DefinitionID(kind), asset: "asset:room", settingKey: &key,
 		initialFacts: observations, value: qtyExp("29", 1, "unit.kelvin"), skipRegister: true,
 	}
 	limits := driver.ValueLimits{Min: minimum.Quantity, Max: maximum.Quantity, Step: step.Quantity,
 		Origin: driver.LimitDeviceQuery, Evidence: []semreg.EvidenceRef{pubEvidence("observed room setpoint limits")}}
 	args := []semreg.TypedField{
-		{ID: semreg.DefinitionID("thermal.room.key_" + direction + "_setpoint"), Value: id},
+		{ID: semreg.DefinitionID("thermal." + subject + ".key_" + direction + "_setpoint"), Value: id},
 		{ID: key.FactID, Value: qtyExp("29415", -2, "unit.kelvin")},
 	}
 	return spec, limits, args
 }
 
-func TestRoomSetpointChecksExactRoomRecordAndCurrentQualification(t *testing.T) {
+func TestAddressedSetpointChecksExactRecordAndCurrentQualification(t *testing.T) {
 	tests := []struct {
 		name      string
 		relation  bool
@@ -97,16 +113,17 @@ func TestRoomSetpointChecksExactRoomRecordAndCurrentQualification(t *testing.T) 
 			route.Limits = &limits
 		}},
 	}
-	for _, direction := range []string{"heating", "cooling"} {
+	for _, direction := range []string{"heating", "cooling", "temperature"} {
 		for _, test := range tests {
 			t.Run(direction+"/"+test.name, func(t *testing.T) {
-				spec, limits, args := roomSetpointSpec(direction, test.relation)
+				spec, limits, args := addressedFixtureSpec(direction, test.relation)
 				rig := newRig(t, spec)
 				plant := rig.plant
 				route := plant.settingRoute(&limits)
 				wrong := route
-				wrong.For.Subject.ID = "resource:room-2"
-				wrong.For.Key = roomSetpointKey(direction, wrong.For.Subject.ID, args[0].Value)
+				subject, _, _ := setpointFixtureScope(direction)
+				wrong.For.Subject.ID = semreg.ResourceID("resource:" + subject + "-2")
+				wrong.For.Key = addressedFixtureKey(direction, wrong.For.Subject.ID, args[0].Value)
 				wrong.Owner.For = wrong.For
 				otherExec := &scriptExec{}
 				for _, candidate := range []struct {
@@ -147,7 +164,7 @@ func TestRoomSetpointChecksExactRoomRecordAndCurrentQualification(t *testing.T) 
 	}
 }
 
-func TestRoomSetpointReadbackConfirmsOnlyTheSelectedRecord(t *testing.T) {
+func TestAddressedSetpointReadbackConfirmsOnlyTheSelectedRecord(t *testing.T) {
 	tests := []struct {
 		name          string
 		id            string
@@ -161,10 +178,13 @@ func TestRoomSetpointReadbackConfirmsOnlyTheSelectedRecord(t *testing.T) {
 		{"opposite room function with the requested value", "2", true, qtyExp("29415", -2, "unit.kelvin"), operation.OutcomeAcknowledgedUnverified, nil},
 		{"same record rounded by owner", "2", false, qtyExp("294", 0, "unit.kelvin"), operation.OutcomeConflict, []semreg.CandidateID{"candidate:primary"}},
 	}
-	for _, direction := range []string{"heating", "cooling"} {
+	for _, direction := range []string{"heating", "cooling", "temperature"} {
 		for _, test := range tests {
+			if direction == "temperature" && test.otherFunction {
+				continue
+			}
 			t.Run(direction+"/"+test.name, func(t *testing.T) {
-				spec, limits, args := roomSetpointSpec(direction, true)
+				spec, limits, args := addressedFixtureSpec(direction, true)
 				rig := newRig(t, spec)
 				plant := rig.plant
 				route := plant.settingRoute(&limits)
@@ -174,7 +194,7 @@ func TestRoomSetpointReadbackConfirmsOnlyTheSelectedRecord(t *testing.T) {
 				if test.otherFunction {
 					observedDirection = map[string]string{"heating": "cooling", "cooling": "heating"}[direction]
 				}
-				key := roomSetpointKey(observedDirection, plant.resource, qtyExp(test.id, 0, "unit.one"))
+				key := addressedFixtureKey(observedDirection, plant.resource, qtyExp(test.id, 0, "unit.one"))
 				later := plant.laterFactReplacing(key, test.value, rig.now.Add(3*time.Second), "candidate:effect", "2", test.withdraw)
 				rig.exec.complete = func(_ context.Context, dispatch driver.Dispatch) (driver.Completion, error) {
 					return readbackCompletion(dispatch, later, "candidate:effect", "2", rig.now.Add(4*time.Second), operation.OutcomeAcknowledgedUnverified), nil

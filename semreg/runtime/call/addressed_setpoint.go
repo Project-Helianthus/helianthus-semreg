@@ -1,56 +1,60 @@
 package call
 
 import (
+	"cmp"
 	"reflect"
+	"slices"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
 )
 
-type roomSetpointFields struct {
+type addressedSetpointFields struct {
 	selector, qualifier, minimum, maximum, step, modes, complete semreg.DefinitionID
 }
 
-func setpointFields(direction string) roomSetpointFields {
-	prefix := "thermal.room.setpoint_" + direction + "_"
-	return roomSetpointFields{
-		selector:  semreg.DefinitionID("thermal.room.key_" + direction + "_setpoint"),
-		qualifier: semreg.DefinitionID("thermal.dimension." + direction + "_setpoint"),
+func setpointFields(subject, direction, dimension string) addressedSetpointFields {
+	prefix := "thermal." + subject + ".setpoint_" + direction + "_"
+	return addressedSetpointFields{
+		selector:  semreg.DefinitionID("thermal." + subject + ".key_" + direction + "_setpoint"),
+		qualifier: semreg.DefinitionID("thermal.dimension." + dimension),
 		minimum:   semreg.DefinitionID(prefix + "minimum"), maximum: semreg.DefinitionID(prefix + "maximum"),
 		step: semreg.DefinitionID(prefix + "step"), modes: semreg.DefinitionID(prefix + "modes"),
 		complete: semreg.DefinitionID(prefix + "relation_complete"),
 	}
 }
 
-var addressedRoomSetpoints = map[semreg.DefinitionID]roomSetpointFields{
-	"thermal.room.operation_set_heating_setpoint": setpointFields("heating"),
-	"thermal.room.operation_set_cooling_setpoint": setpointFields("cooling"),
+var addressedSetpoints = map[semreg.DefinitionID]addressedSetpointFields{
+	"thermal.room.operation_set_heating_setpoint":    setpointFields("room", "heating", "heating_setpoint"),
+	"thermal.room.operation_set_cooling_setpoint":    setpointFields("room", "cooling", "cooling_setpoint"),
+	"thermal.dhw.operation_set_temperature_setpoint": setpointFields("dhw", "temperature", "dhw_setpoint"),
 }
 
-func isAddressedRoomSetpointOperation(ref semreg.DefinitionRef) bool {
-	_, ok := addressedRoomSetpoints[ref.ID]
+func isAddressedSetpointOperation(ref semreg.DefinitionRef) bool {
+	_, ok := addressedSetpoints[ref.ID]
 	return ok && ref.Pack.ID == "helianthus.pack.thermal" && ref.Pack.Version == "1.0.0" && ref.Version == "1.0.0"
 }
 
-func roomSetpointEffect(selection Selection, resource semreg.ResourceID, args []semreg.TypedField) (operation.ExpectedEffect, bool) {
+func addressedSetpointEffect(selection Selection, resource semreg.ResourceID, args []semreg.TypedField) (operation.ExpectedEffect, bool) {
 	effect := expectedEffect(selection.Operation, selection, string(resource))
-	fields := addressedRoomSetpoints[selection.Operation.Ref.ID]
+	fields := addressedSetpoints[selection.Operation.Ref.ID]
 	selector, ok := indexArgs(args)[fields.selector]
 	if !ok {
 		return operation.ExpectedEffect{}, false
 	}
 	dimension := semreg.Dimension{ID: fields.qualifier, Value: selector.Value}
 	effect.Fact.Dimensions = append([]semreg.Dimension{dimension}, effect.Fact.Dimensions...)
+	slices.SortFunc(effect.Fact.Dimensions, func(a, b semreg.Dimension) int { return cmp.Compare(a.ID, b.ID) })
 	return effect, true
 }
 
-func validRoomSetpointRoute(route driver.SettingRoute, resource semreg.ResourceID, effect operation.ExpectedEffect) bool {
+func validAddressedSetpointRoute(route driver.SettingRoute, resource semreg.ResourceID, effect operation.ExpectedEffect) bool {
 	return route.For.Subject.ID == resource && reflect.DeepEqual(route.For.Key, effect.Fact) && route.Validate() == nil
 }
 
-func roomSetpointCurrent(snap semreg.Snapshot, setting driver.SettingRoute, effect operation.ExpectedEffect, current semreg.EvaluationContext) bool {
-	fields := addressedRoomSetpoints[setting.Operation.ID]
+func addressedSetpointCurrent(snap semreg.Snapshot, setting driver.SettingRoute, effect operation.ExpectedEffect, current semreg.EvaluationContext) bool {
+	fields := addressedSetpoints[setting.Operation.ID]
 	limits := setting.Limits
 	if limits == nil || limits.Min == nil || limits.Max == nil || limits.Origin != driver.LimitDeviceQuery {
 		return false
@@ -95,13 +99,16 @@ func roomSetpointCurrent(snap semreg.Snapshot, setting driver.SettingRoute, effe
 		(step == nil || compareDecimal(step.Number, semreg.Decimal{Coefficient: "0"}) > 0)
 }
 
-func (fields roomSetpointFields) observationKey(observed, addressed semreg.FactKey) bool {
+func (fields addressedSetpointFields) observationKey(observed, addressed semreg.FactKey) bool {
 	if observed.PackID != addressed.PackID || observed.PackVersion != addressed.PackVersion {
 		return false
 	}
 	switch observed.FactID {
 	case fields.complete:
-		return reflect.DeepEqual(observed.Dimensions, addressed.Dimensions[1:])
+		subject := slices.DeleteFunc(slices.Clone(addressed.Dimensions), func(dimension semreg.Dimension) bool {
+			return dimension.ID == fields.qualifier
+		})
+		return reflect.DeepEqual(observed.Dimensions, subject)
 	case addressed.FactID, fields.minimum, fields.maximum, fields.step, fields.modes:
 		return reflect.DeepEqual(observed.Dimensions, addressed.Dimensions)
 	default:

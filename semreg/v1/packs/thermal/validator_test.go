@@ -21,7 +21,7 @@ func TestDefinitionIndexRegistryAndImmutability(t *testing.T) {
 	if err := first.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if first.Pack != pack || len(first.Fields) != 286 || len(first.Services) != 21 || len(first.Capabilities) != 89 || len(first.Operations) != 76 || len(first.EffectRules) != 76 {
+	if first.Pack != pack || len(first.Fields) != 293 || len(first.Services) != 21 || len(first.Capabilities) != 90 || len(first.Operations) != 77 || len(first.EffectRules) != 77 {
 		t.Fatalf("index: %+v", first)
 	}
 	first.Fields[0].ID = "thermal.mutated.field"
@@ -115,6 +115,7 @@ func TestServicesCapabilitiesAndConcurrentAccess(t *testing.T) {
 	selectors := map[semreg.DefinitionID]semreg.DefinitionID{
 		heatingSetpointCapability: heatingSetpointSelector,
 		coolingSetpointCapability: coolingSetpointSelector,
+		dhwSetpointCapability:     dhwSetpointSelector,
 	}
 	for id, spec := range capabilities {
 		if _, ok := services[spec.service]; !ok {
@@ -328,7 +329,7 @@ func TestOverrunStatusesOnTheSystemDimension(t *testing.T) {
 		prefix := string(id) + "."
 		requireThermalField(t, fieldSpec{id: id, kind: semreg.ValueSymbol, dimension: systemDimension, symbols: []string{prefix + "active", prefix + "finished", prefix + "inactive", prefix + "running"}})
 	}
-	if len(overrunTypes) != 10 || len(capabilities) != 89 || len(operations) != 76 {
+	if len(overrunTypes) != 10 || len(capabilities) != 90 || len(operations) != 77 {
 		t.Fatalf("overrun types %d, capabilities %d, operations %d", len(overrunTypes), len(capabilities), len(operations))
 	}
 }

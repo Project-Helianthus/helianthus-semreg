@@ -90,13 +90,13 @@ senders, routes, consumer APIs, persistence, or live authority.
 byte-for-byte copy of `api/v1/packs/thermal-hvac-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the
 accepted thermal placement and [room supported modes](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/343) and [circuit-scoped one-time DHW overrun](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/347)
-and [addressed room heating setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/351) and [addressed room cooling setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/355). The thermal fixture is pinned at
-[`50c05caddddac00a39c204af3766cce67521d4b0`](https://github.com/Project-Helianthus/helianthus-docs-semantic/tree/50c05caddddac00a39c204af3766cce67521d4b0).
+and [addressed room heating setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/351), [addressed room cooling setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/355), and [addressed DHW temperature setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/357). The thermal fixture is pinned at
+[`4d861bab30902a526e76848022596a60e8179428`](https://github.com/Project-Helianthus/helianthus-docs-semantic/tree/4d861bab30902a526e76848022596a60e8179428).
 Its SHA-256 is
-`3d9c0c84b7d370e9b60fc11de5ec531425d1771eb643cf9c30ef194bd429f0cd`;
+`e4a2083cd83a1d16c37cfd5c3954e88d8305ba5dda49b41a3bcbe1f51b366c20`;
 `TestThermalMachineFixtureVectors` compares the digest of the copy with the
-digest of the approved preimage it holds. The fixture declares 286 fields, twenty-one
-resource dimensions, twenty-one services, eighty-nine capabilities and fifteen relation
+digest of the approved preimage it holds. The fixture declares 293 fields, twenty-one
+resource dimensions, twenty-one services, ninety capabilities and fifteen relation
 definitions. The ten overrun statuses `thermal.overrun.<type>` are symbols on
 `thermal.dimension.system` with the statuses `active`, `finished`, `inactive`
 and `running`. The occupied and unoccupied heating and cooling setpoints are
@@ -107,6 +107,8 @@ in `unit.kelvin` on `thermal.dimension.zone` with the setpoint bounds, and
 position is a 0 to 1 `unit.ratio` on `thermal.dimension.terminal_unit`. No
 capability reads the pump service, and the set-temperature and set-mode
 operations keep their single arguments.
+Addressed DHW temperature adds the exact `thermal.dimension.dhw_setpoint`
+qualifier to the current DHW circuit.
 The thermal pack tests execute all nineteen static catalog vectors and compare
 every field, dimension, service, relation and capability with the validator
 tables. The static eeBUS row records declared inbound data qualification. The
