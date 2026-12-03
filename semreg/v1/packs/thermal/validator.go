@@ -242,7 +242,11 @@ func (v validator) EvaluateReadback(intent operation.Intent, candidate semreg.Fa
 	if err := v.ValidateFact(candidate.Key, candidate.Value); err != nil {
 		return operation.ReadbackInconclusive, nil
 	}
-	if equalValue(*candidate.Value, intent.ExpectedEffect.Expected) {
+	if _, mode := modeChoices[intent.RequiredCapability.DefinitionID]; mode {
+		if localModeToken(*candidate.Value.Symbol) == localModeToken(*intent.ExpectedEffect.Expected.Symbol) {
+			return operation.ReadbackConfirms, nil
+		}
+	} else if equalValue(*candidate.Value, intent.ExpectedEffect.Expected) {
 		return operation.ReadbackConfirms, nil
 	}
 	return operation.ReadbackContradicts, nil

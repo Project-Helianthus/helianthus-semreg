@@ -19,11 +19,15 @@ func matchModeChoice(v validator, argument semreg.DefinitionID, choices []semreg
 	if err := v.ValidateField(definition(argument), fields[0]); err != nil {
 		return err
 	}
-	request := strings.TrimPrefix(fields[0].Value.Symbol.Token, string(argument)+".")
+	request := localModeToken(*fields[0].Value.Symbol)
 	for _, choice := range choices {
-		if strings.TrimPrefix(choice.Token, string(choice.Namespace)+".") == request {
+		if localModeToken(choice) == request {
 			return nil
 		}
 	}
 	return failure(semreg.InvalidValue, "thermal mode is outside the supported choices")
+}
+
+func localModeToken(symbol semreg.Symbol) string {
+	return strings.TrimPrefix(symbol.Token, string(symbol.Namespace)+".")
 }

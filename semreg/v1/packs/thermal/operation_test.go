@@ -488,3 +488,35 @@ func TestZoneModeOnAndRoomOperations(t *testing.T) {
 		t.Fatal("zone argument accepted for the room operation")
 	}
 }
+
+func TestQualifiedModeRequestsConfirmWithLocalReadback(t *testing.T) {
+	validator := New().(operation.OperationPackValidator)
+	for _, id := range []semreg.DefinitionID{
+		"thermal.room.operation_set_zone_mode", "thermal.room.operation_set_zone_cooling_mode", "thermal.operation.set_dhw_mode",
+	} {
+		t.Run(string(id), func(t *testing.T) {
+			intent := validIntent(id)
+			field := intent.Arguments[0].ID
+			qualified := semreg.Value{Kind: semreg.ValueSymbol, Symbol: &semreg.Symbol{
+				Namespace: field, Token: string(field) + ".auto", Known: true,
+			}}
+			intent.Arguments[0].Value = qualified
+			intent.ExpectedEffect.Expected = qualified
+			for _, tc := range []struct {
+				namespace semreg.DefinitionID
+				token     string
+				want      operation.ReadbackRelation
+			}{
+				{field, "auto", operation.ReadbackConfirms},
+				{field, "off", operation.ReadbackContradicts},
+				{"thermal.mode.system", "auto", operation.ReadbackInconclusive},
+			} {
+				observed := semreg.Value{Kind: semreg.ValueSymbol, Symbol: &semreg.Symbol{Namespace: tc.namespace, Token: tc.token, Known: true}}
+				got, err := validator.EvaluateReadback(intent, validCandidate(intent.ExpectedEffect.Fact, observed))
+				if err != nil || got != tc.want {
+					t.Fatalf("readback %s/%s = %s (%v), want %s", tc.namespace, tc.token, got, err, tc.want)
+				}
+			}
+		})
+	}
+}
