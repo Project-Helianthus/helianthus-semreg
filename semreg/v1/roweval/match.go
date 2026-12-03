@@ -31,6 +31,7 @@ const (
 	ReasonUnresolvedDef  Reason = "unresolved_definition"
 	ReasonBadAffine      Reason = "invalid_affine"
 	ReasonBadRound       Reason = "unknown_rounding"
+	ReasonProductOperand Reason = "invalid_product_operand"
 )
 
 // whenResult is the outcome of checking a When against what the driver supplied.
