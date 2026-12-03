@@ -110,7 +110,6 @@ var unionFields = []fieldSpec{
 	{"infrastructure.status.breaker", semreg.ValueSymbol, "", "infrastructure.dimension.circuit", nil, nil, []string{"infrastructure.status.breaker.closed", "infrastructure.status.breaker.open"}},
 	{"infrastructure.status.connection", semreg.ValueSymbol, "", "infrastructure.dimension.grid_connection", nil, nil, []string{"infrastructure.status.connection.connected", "infrastructure.status.connection.disconnected"}},
 	{"infrastructure.status.fault", semreg.ValueSymbol, "", "infrastructure.dimension.site", nil, nil, []string{"infrastructure.status.fault.clear", "infrastructure.status.fault.present"}},
-	{"infrastructure.status.interlock", semreg.ValueSymbol, "", "infrastructure.dimension.circuit", nil, nil, []string{"infrastructure.status.interlock.active", "infrastructure.status.interlock.clear"}},
 	{"infrastructure.status.readiness", semreg.ValueSymbol, "", "infrastructure.dimension.grid_connection", nil, nil, []string{"infrastructure.status.readiness.not_ready", "infrastructure.status.readiness.ready"}},
 	{"infrastructure.status.supply_condition", semreg.ValueSymbol, "", "infrastructure.dimension.grid_connection", nil, nil, []string{"normal", "over_voltage", "under_voltage", "over_frequency", "under_frequency", "outage"}},
 }

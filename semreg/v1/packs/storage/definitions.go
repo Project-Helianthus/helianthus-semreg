@@ -57,7 +57,6 @@ var fields = []fieldSpec{
 	{"storage.status.alarm", semreg.ValueSymbol, "", "storage.dimension.pack", nil, nil, []string{"storage.status.alarm.clear", "storage.status.alarm.present"}},
 	{"storage.status.protection", semreg.ValueSymbol, "", "storage.dimension.pack", nil, nil, []string{"storage.status.protection.active", "storage.status.protection.clear"}},
 	{"storage.status.warning", semreg.ValueSymbol, "", "storage.dimension.pack", nil, nil, []string{"storage.status.warning.clear", "storage.status.warning.present"}},
-	{"storage.status.interlock", semreg.ValueSymbol, "", "storage.dimension.interface", nil, nil, []string{"storage.status.interlock.active", "storage.status.interlock.clear"}},
 	{"storage.accuracy.measured", semreg.ValueBoolean, "", "storage.dimension.pack", nil, nil, nil},
 	{"storage.accuracy.ratio_maximum", semreg.ValueQuantity, "unit.ratio", "storage.dimension.pack", nil, nil, nil},
 	{"storage.accuracy.measured_minimum_active_current", semreg.ValueQuantity, "unit.ampere", "storage.dimension.pack", nil, nil, nil},

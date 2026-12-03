@@ -41,8 +41,8 @@ and `api/v1/packs/storage-bms-contract-tables.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units, for `helianthus.pack.storage@1.1.0`; their SHA-256 values are
 respectively
-`57e2bc323d25156828bcca161a1f7ee13b91e6039f2f3524b9e0bf48befc7ccd` and
-`764fa0f757f3aea45751e02fc6b6e24ed8a6663f9f8db8de914a39fec7cb9c0e`.
+`539d046e26ae54620f68f4c43e877860eb67e70e07ee44a9268097e8ee2e18f5` and
+`b3031f7fc3a044f7bdece53341a513b767dc7c44bd38116eae1d6d705de5d95a`.
 [The storage owner bounds](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/320)
 add six routing vectors. The runtime executes them with owner-advertised limits
 for both charge and discharge, and confirms that a fixed constraint keeps
@@ -120,7 +120,7 @@ is a byte-for-byte copy of
 `api/v1/packs/infrastructure-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units. Its SHA-256 is
-`dd0e718ccd2d516e46735869ab9c24ccafb5c1be22c65eae219baf971ecafcbc`.
+`ba6ab6c6ce02424cc63df126f223ab00d27dcfdc893ccc7831dc3b24b983d717`.
 The import and export energy are in `unit.joule` with a maximum of
 3.6 × 10^18. Line-to-line voltage is `infrastructure.ac.voltage_line_line`
 on `infrastructure.dimension.line_pair`, with that dimension, its service
@@ -399,12 +399,15 @@ and the vehicle peer diagnosis entries accepted in
 The two supported room mode facts and the addressed room heating, room cooling, and DHW temperature setpoint qualifiers and entries follow the approved thermal pack.
 The circuit one-time overrun start and stop capabilities and their effects follow the approved thermal pack.
 The six QR10 admission records cite the companion issue in place of a
-mutable evidence URL. This preserves strict catalog admission.
+mutable evidence URL. This preserves strict catalog admission. The catalog
+and affected pack fixtures reflect the removal of the storage, EVSE and
+infrastructure interlock fields.
+[Semantic contract update](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/376)
 The constant `graph.PinnedDigest` holds the fixture digest and
 `graph.Load` requires those exact bytes. Every in-place edit of the source catalog moves the copy, this
 digest, the constant, the root package's pinned catalog digest and the catalog
 bytes embedded in `semreg/v1/graph` together. The catalog lists six planes,
-seven core relation types, 2080 entries and ten lenses, and marks
+seven core relation types, 2077 entries and ten lenses, and marks
 `resource.site` as the installation root. It lists the identification schemes
 `scheme.ieee.eui48` and `scheme.ieee.eui64`, both with issuer `none`. It has
 no entry of disposition `unknown`; a test that needs an unknown entry sets one
@@ -419,7 +422,7 @@ authority.
 `helianthus.semantic.graph.acceptance/v1` document exercised by this module.
 `TestGraphAcceptanceVectorsPin` in `semreg/v1/graph` checks the fixture
 digest. The document records the catalog digest of the pinned catalog copy.
-The QR10 graph vectors use the synchronized digest in the header and lens
+The active graph vectors use the synchronized digest in the header and lens
 expectations.
 The element catalog copy and `graph.PinnedDigest` are that pin. The document holds
 92 vectors over 25 prior states, the coverage areas it lists and the operations

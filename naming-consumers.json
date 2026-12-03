@@ -185847,24 +185847,6 @@
       "docs-semantic/api/v1/packs/evse-acceptance-vectors.json",
       "docs-semantic/scripts/validate_evse_pack_v1.py"
     ],
-    "semreg/v1/packs/evse/definitions.go::definition_literal::evse.status.interlock": [
-      "docs-semantic/api/v1/pack-metadata-v1.json",
-      "docs-semantic/api/v1/packs/evse-acceptance-vectors.json",
-      "docs-semantic/api/v1/packs/evse-v1.md",
-      "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
-      "docs-semantic/api/v1/targets/matter-1.7-ballot-0.9-v1.json",
-      "docs-semantic/scripts/validate_evse_pack_v1.py",
-      "ebusgateway/cmd/gateway/testdata/characterization/consumers/matter_feed.json",
-      "matter-binding/docs/target-profile/evse.md"
-    ],
-    "semreg/v1/packs/evse/definitions.go::definition_literal::evse.status.interlock.active": [
-      "docs-semantic/api/v1/packs/evse-acceptance-vectors.json",
-      "docs-semantic/scripts/validate_evse_pack_v1.py"
-    ],
-    "semreg/v1/packs/evse/definitions.go::definition_literal::evse.status.interlock.clear": [
-      "docs-semantic/api/v1/packs/evse-acceptance-vectors.json",
-      "docs-semantic/scripts/validate_evse_pack_v1.py"
-    ],
     "semreg/v1/packs/evse/definitions.go::definition_literal::evse.status.readiness": [
       "docs-semantic/api/v1/pack-metadata-v1.json",
       "docs-semantic/api/v1/packs/evse-acceptance-vectors.json",
@@ -198149,33 +198131,6 @@
       "docs-semantic/scripts/validate_infrastructure_pack_v1.py"
     ],
     "semreg/v1/packs/infrastructure/definitions.go::definition_literal::infrastructure.status.fault.present": [
-      "docs-semantic/api/v1/packs/infrastructure-acceptance-vectors.json",
-      "docs-semantic/scripts/validate_infrastructure_pack_v1.py"
-    ],
-    "semreg/v1/packs/infrastructure/definitions.go::definition_literal::infrastructure.status.interlock": [
-      "docs-ebus/deployment/prometheus-semantic-coverage.md",
-      "docs-ebus/scripts/validate_prometheus_semantic_coverage.py",
-      "docs-semantic/api/v1/pack-metadata-v1.json",
-      "docs-semantic/api/v1/packs/infrastructure-acceptance-vectors.json",
-      "docs-semantic/api/v1/packs/infrastructure-v1.md",
-      "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
-      "docs-semantic/api/v1/targets/matter-1.7-ballot-0.9-v1.json",
-      "docs-semantic/mappings/infrastructure/gateway-runtime.md",
-      "docs-semantic/scripts/validate_infrastructure_pack_v1.py",
-      "ebusgateway/cmd/gateway/semantic_metrics_runtime_test.go",
-      "ebusgateway/cmd/gateway/testdata/characterization/consumers/matter_feed.json",
-      "ebusgateway/docs/metrics-inventory.json",
-      "ebusgateway/docs/observability/semantic-prometheus-coverage.md",
-      "ebusgateway/internal/semanticmetrics/metrics.go",
-      "ebusgateway/internal/semanticmetrics/metrics_test.go",
-      "ha-integration/custom_components/helianthus/semantic_snapshot_sensors.py",
-      "matter-binding/docs/target-profile/metering.md"
-    ],
-    "semreg/v1/packs/infrastructure/definitions.go::definition_literal::infrastructure.status.interlock.active": [
-      "docs-semantic/api/v1/packs/infrastructure-acceptance-vectors.json",
-      "docs-semantic/scripts/validate_infrastructure_pack_v1.py"
-    ],
-    "semreg/v1/packs/infrastructure/definitions.go::definition_literal::infrastructure.status.interlock.clear": [
       "docs-semantic/api/v1/packs/infrastructure-acceptance-vectors.json",
       "docs-semantic/scripts/validate_infrastructure_pack_v1.py"
     ],
@@ -213374,33 +213329,6 @@
     "semreg/v1/packs/storage/definitions.go::definition_literal::storage.status.alarm.present": [
       "docs-semantic/api/v1/packs/storage-bms-acceptance-vectors.json",
       "docs-semantic/api/v1/packs/storage-bms-contract-tables.json"
-    ],
-    "semreg/v1/packs/storage/definitions.go::definition_literal::storage.status.interlock": [
-      "docs-semantic/api/v1/mappings/huawei-luna2000-storage-v1.json",
-      "docs-semantic/api/v1/mappings/huawei-luna2000-storage-v1.md",
-      "docs-semantic/api/v1/pack-metadata-v1.json",
-      "docs-semantic/api/v1/packs/storage-bms-acceptance-vectors.json",
-      "docs-semantic/api/v1/packs/storage-bms-contract-tables.json",
-      "docs-semantic/api/v1/packs/storage-bms-v1.md",
-      "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
-      "docs-semantic/api/v1/targets/matter-1.7-ballot-0.9-v1.json",
-      "docs-semantic/scripts/test_validate_huawei_luna2000_storage_mapping.py",
-      "docs-semantic/scripts/validate_huawei_luna2000_storage_mapping.py",
-      "docs-semantic/scripts/validate_storage_bms_pack_v1.py",
-      "ebusgateway/cmd/gateway/testdata/characterization/consumers/matter_feed.json",
-      "ha-integration/custom_components/helianthus/semantic_snapshot_sensors.py"
-    ],
-    "semreg/v1/packs/storage/definitions.go::definition_literal::storage.status.interlock.active": [
-      "docs-semantic/api/v1/packs/storage-bms-acceptance-vectors.json",
-      "docs-semantic/api/v1/packs/storage-bms-contract-tables.json",
-      "docs-semantic/api/v1/packs/storage-bms-v1.md",
-      "docs-semantic/scripts/validate_storage_bms_pack_v1.py"
-    ],
-    "semreg/v1/packs/storage/definitions.go::definition_literal::storage.status.interlock.clear": [
-      "docs-semantic/api/v1/packs/storage-bms-acceptance-vectors.json",
-      "docs-semantic/api/v1/packs/storage-bms-contract-tables.json",
-      "docs-semantic/api/v1/packs/storage-bms-v1.md",
-      "docs-semantic/scripts/validate_storage_bms_pack_v1.py"
     ],
     "semreg/v1/packs/storage/definitions.go::definition_literal::storage.status.operating": [
       "docs-semantic/api/v1/mappings/growatt-bms-rs485-v202-storage-v1.json",

@@ -55,7 +55,7 @@ func TestStorageFixturesAreAcceptedByteExactContracts(t *testing.T) {
 	if err := json.Unmarshal(raw, &tables); err != nil {
 		t.Fatal(err)
 	}
-	for key, want := range map[string]int{"field_specs": 106, "services": 7, "capabilities": 20, "relations": 7, "operations": 17, "effects": 17, "portal_contributions": 5} {
+	for key, want := range map[string]int{"field_specs": 105, "services": 7, "capabilities": 20, "relations": 7, "operations": 17, "effects": 17, "portal_contributions": 5} {
 		if got := len(tables[key].([]any)); got != want {
 			t.Fatalf("%s=%d", key, got)
 		}
@@ -73,16 +73,16 @@ func TestStorageFixturesAreAcceptedByteExactContracts(t *testing.T) {
 // fixtures/v1/storage-bms-contract-tables.json.
 var (
 	storageVectorFixtureSHA256 = [sha256.Size]byte{
-		0x57, 0xe2, 0xbc, 0x32, 0x3d, 0x25, 0x15, 0x68,
-		0x28, 0xbc, 0xca, 0x16, 0x1a, 0x1f, 0x7e, 0xe1,
-		0x3b, 0x91, 0xe6, 0x03, 0x9f, 0x2f, 0x35, 0x24,
-		0xb9, 0xe0, 0xbf, 0x48, 0xbe, 0xfc, 0x7c, 0xcd,
+		0x53, 0x9d, 0x04, 0x6e, 0x26, 0xae, 0x54, 0x62,
+		0x0f, 0x68, 0xf4, 0xc4, 0x3e, 0x87, 0x78, 0x60,
+		0xeb, 0x67, 0xe7, 0x0e, 0x07, 0xee, 0x44, 0xa9,
+		0x26, 0x80, 0x97, 0xe8, 0xee, 0x2e, 0x18, 0xf5,
 	}
 	storageContractTablesSHA256 = [sha256.Size]byte{
-		0x76, 0x4f, 0xa0, 0xf7, 0x57, 0xf3, 0xae, 0xa4,
-		0x57, 0x51, 0xe0, 0x2f, 0xc6, 0xb6, 0xe2, 0x4e,
-		0xd8, 0xa6, 0x66, 0x3f, 0x9f, 0x8d, 0xb8, 0xde,
-		0x91, 0x4a, 0x39, 0xfe, 0xc7, 0xcb, 0x9c, 0x0e,
+		0xb3, 0x03, 0x1f, 0x7f, 0xc3, 0xa0, 0x44, 0xf7,
+		0xbd, 0xec, 0xe5, 0x33, 0x41, 0xa5, 0x13, 0xb7,
+		0x67, 0xdc, 0x7c, 0x44, 0xbd, 0x38, 0x11, 0x6e,
+		0xae, 0x1d, 0x6d, 0x70, 0x5d, 0xe5, 0xd9, 0x5a,
 	}
 )
 
@@ -160,7 +160,7 @@ func validateStorageVectorBaseline(t *testing.T, document map[string]any) {
 	for _, count := range []struct {
 		value any
 		want  int
-	}{{definitions["fields"], 106}, {definitions["dimensions"], 7}, {definitions["relations"], 7}, {catalog["domain_catalog"], 5}, {index.Fields, 106}, {index.Services, 7}, {index.Capabilities, 20}, {index.Operations, 17}, {index.EffectRules, 17}} {
+	}{{definitions["fields"], 105}, {definitions["dimensions"], 7}, {definitions["relations"], 7}, {catalog["domain_catalog"], 5}, {index.Fields, 105}, {index.Services, 7}, {index.Capabilities, 20}, {index.Operations, 17}, {index.EffectRules, 17}} {
 		if storageVectorLen(t, count.value) != count.want {
 			t.Fatalf("catalog count = %d, want %d", storageVectorLen(t, count.value), count.want)
 		}
@@ -206,7 +206,7 @@ func storageVectorFailure(t *testing.T, id string, document map[string]any) stri
 		}
 	case "ST-NEG-004":
 		fields := storageVectorArray(t, storageVectorObject(t, catalog["definitions"])["fields"])
-		if storageVectorString(t, storageVectorArray(t, storageVectorObject(t, fields[105])["symbols"])[1]) != "storage.status.interlock.clear" {
+		if storageVectorString(t, storageVectorArray(t, storageVectorObject(t, fields[21])["symbols"])[1]) != "storage.status.alarm.present" {
 			return "field catalog"
 		}
 	default:

@@ -47,8 +47,7 @@
       "binding": "qualified_current_semantic_evidence",
       "field_ids": [
         "storage.limit.charge_power",
-        "storage.limit.discharge_power",
-        "storage.status.interlock"
+        "storage.limit.discharge_power"
       ],
       "id": "storage.capability.read.interface",
       "operation": null,
@@ -1218,14 +1217,6 @@
       },
       {
         "id": "storage.status.faults",
-        "pack": {
-          "id": "helianthus.pack.storage",
-          "version": "1.1.0"
-        },
-        "version": "1.1.0"
-      },
-      {
-        "id": "storage.status.interlock",
         "pack": {
           "id": "helianthus.pack.storage",
           "version": "1.1.0"
@@ -2864,16 +2855,6 @@
         "storage.dimension.measurement_type"
       ],
       "unit": "unit.watt"
-    },
-    {
-      "dimension": "storage.dimension.interface",
-      "id": "storage.status.interlock",
-      "kind": "symbol",
-      "optional": true,
-      "symbols": [
-        "storage.status.interlock.active",
-        "storage.status.interlock.clear"
-      ]
     }
   ],
   "operations": [
@@ -3385,8 +3366,7 @@
       "capability": "storage.capability.read.interface",
       "fields": [
         "storage.limit.charge_power",
-        "storage.limit.discharge_power",
-        "storage.status.interlock"
+        "storage.limit.discharge_power"
       ],
       "id": "storage.portal.read.interface",
       "order": 30,
