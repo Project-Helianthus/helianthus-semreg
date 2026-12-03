@@ -90,13 +90,13 @@ senders, routes, consumer APIs, persistence, or live authority.
 byte-for-byte copy of `api/v1/packs/thermal-hvac-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the
 accepted thermal placement and [room supported modes](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/343) and [circuit-scoped one-time DHW overrun](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/347)
-and [addressed room heating setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/351). The latter is pinned at
-[`fa122852825749baf12293c926984b2a2f5c840a`](https://github.com/Project-Helianthus/helianthus-docs-semantic/tree/fa122852825749baf12293c926984b2a2f5c840a).
+and [addressed room heating setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/351) and [addressed room cooling setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/355). The thermal fixture is pinned at
+[`50c05caddddac00a39c204af3766cce67521d4b0`](https://github.com/Project-Helianthus/helianthus-docs-semantic/tree/50c05caddddac00a39c204af3766cce67521d4b0).
 Its SHA-256 is
-`d6ce8f1dfdb7c5b04aaf5b8863fbed8f3525a535527adf9564d37facf4c05cd2`;
+`3d9c0c84b7d370e9b60fc11de5ec531425d1771eb643cf9c30ef194bd429f0cd`;
 `TestThermalMachineFixtureVectors` compares the digest of the copy with the
-digest of the approved preimage it holds. The fixture declares 279 fields, twenty-one
-resource dimensions, twenty-one services, eighty-eight capabilities and fifteen relation
+digest of the approved preimage it holds. The fixture declares 286 fields, twenty-one
+resource dimensions, twenty-one services, eighty-nine capabilities and fifteen relation
 definitions. The ten overrun statuses `thermal.overrun.<type>` are symbols on
 `thermal.dimension.system` with the statuses `active`, `finished`, `inactive`
 and `running`. The occupied and unoccupied heating and cooling setpoints are
@@ -394,7 +394,7 @@ updated operation and effect entries accepted in [QR08](https://github.com/Proje
 [QR09](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/297),
 and the vehicle peer diagnosis entries accepted in
 [QR10](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/302).
-The two supported room mode facts and the addressed room heating setpoint qualifier and entries follow the approved thermal pack.
+The two supported room mode facts and the addressed room heating and cooling qualifiers and entries follow the approved thermal pack.
 The six QR10 admission records cite the companion issue in place of a
 mutable evidence URL. This preserves strict catalog admission.
 The constant `graph.PinnedDigest` holds the fixture digest and

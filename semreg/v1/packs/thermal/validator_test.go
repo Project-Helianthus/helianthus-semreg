@@ -112,6 +112,10 @@ func TestAllFieldContracts(t *testing.T) {
 
 func TestServicesCapabilitiesAndConcurrentAccess(t *testing.T) {
 	validator := New()
+	selectors := map[semreg.DefinitionID]semreg.DefinitionID{
+		heatingSetpointCapability: heatingSetpointSelector,
+		coolingSetpointCapability: coolingSetpointSelector,
+	}
 	for id, spec := range capabilities {
 		if _, ok := services[spec.service]; !ok {
 			t.Fatalf("%s has unknown service", id)
@@ -121,11 +125,11 @@ func TestServicesCapabilitiesAndConcurrentAccess(t *testing.T) {
 			t.Fatalf("%s: %v", id, err)
 		}
 		arguments := copyFields(capability.Constraints)
-		if id == heatingSetpointCapability {
+		if selector := selectors[id]; selector != "" {
 			key := semreg.Value{Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{
 				Number: semreg.Decimal{Coefficient: "2"}, Unit: "unit.one",
 			}}
-			arguments = append(arguments, semreg.TypedField{ID: heatingSetpointSelector, Value: key})
+			arguments = append(arguments, semreg.TypedField{ID: selector, Value: key})
 		}
 		if err := validator.MatchConstraints(capability, arguments); err != nil {
 			t.Fatalf("constraints %s: %v", id, err)
