@@ -34,23 +34,30 @@ type SessionSpec struct {
 
 // Session is one instance generation's transactional publisher and scoped read.
 type Session struct {
-	svc      *Service
-	spec     SessionSpec
-	scope    driver.Filter
-	id       life.InstanceID
-	mu       sync.Mutex
-	pin      *graph.CutRef
-	open     *transaction
-	fenced   bool
-	ops      []identity.OperatorLink
-	seq      uint64
-	lineages []sources.Lineage
-	sources  []driver.Source
+	svc                 *Service
+	spec                SessionSpec
+	scope               driver.Filter
+	id                  life.InstanceID
+	mu                  sync.Mutex
+	pin                 *graph.CutRef
+	open                *transaction
+	fenced              bool
+	observation         *observationAuthority
+	delegated           bool
+	retiringObservation bool
+	ops                 []identity.OperatorLink
+	seq                 uint64
+	lineages            []sources.Lineage
+	sources             []driver.Source
 }
 
 // OpenSession gives one started instance its publisher. The asset is known to
 // capture from this moment, so a capture that does not include it lists it.
 func (s *Service) OpenSession(spec SessionSpec) (*Session, error) {
+	return s.openSession(spec, nil)
+}
+
+func (s *Service) openSession(spec SessionSpec, observation *observationAuthority) (*Session, error) {
 	if err := spec.Driver.Validate(); err != nil {
 		return nil, err
 	}
@@ -76,7 +83,7 @@ func (s *Service) OpenSession(spec SessionSpec) (*Session, error) {
 		return nil, err
 	}
 	session := &Session{
-		svc: s, spec: spec, scope: cloneFilter(spec.Scope),
+		svc: s, spec: spec, scope: cloneFilter(spec.Scope), observation: observation, delegated: observation != nil,
 		id: life.Ref{Driver: spec.Driver, Instance: spec.Instance}.ID(),
 	}
 	s.mu.Lock()
@@ -90,9 +97,11 @@ func (s *Service) OpenSession(spec SessionSpec) (*Session, error) {
 	if _, _, ok := s.kernels[spec.Asset].Current(); !ok {
 		s.known[spec.Asset] = graph.NotIncludedSourceUnavailable
 	}
-	s.ownerOf[spec.Asset] = session.id
+	if observation == nil {
+		s.ownerOf[spec.Asset] = session.id
+	}
 	s.sessions = append(s.sessions, session)
-	if s.recovery != nil {
+	if s.recovery != nil && observation == nil {
 		s.recovery.note(spec)
 	}
 	return session, nil
@@ -224,7 +233,7 @@ func (s *Session) Begin(ctx context.Context) (driver.PublicationTransaction, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if s.fencedNow() || s.svc.failedNow(s.id) {
+	if !s.retiringObservation && (s.fencedNow() || s.svc.failedNow(s.id)) {
 		return nil, &v1.Error{ID: v1.StaleDriverGeneration, Detail: "fenced generation"}
 	}
 	if s.svc.recovery != nil && s.svc.recovery.blocked() {
@@ -416,7 +425,7 @@ func (t *transaction) Commit(ctx context.Context) error {
 		return err
 	}
 	session := t.session
-	if session.fencedNow() || session.svc.failedNow(session.id) {
+	if !session.retiringObservation && (session.fencedNow() || session.svc.failedNow(session.id)) {
 		return &v1.Error{ID: v1.StaleDriverGeneration, Detail: "fenced generation"}
 	}
 	session.mu.Lock()
@@ -436,6 +445,11 @@ func (t *transaction) Commit(ctx context.Context) error {
 	session.mu.Unlock()
 	if err := staged.owns(session.spec); err != nil {
 		return err
+	}
+	if session.observation != nil {
+		if err := session.observation.admits(staged); err != nil {
+			return err
+		}
 	}
 	if err := staged.serialOwners(session); err != nil {
 		return err
@@ -653,7 +667,7 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.fencedGen[fenceKey(session.spec.Source, session.spec.Epoch, session.spec.Generation)] || s.failed[session.id] || s.hidden[staged.batch.AssetID] {
+	if !session.retiringObservation && (s.fencedGen[fenceKey(session.spec.Source, session.spec.Epoch, session.spec.Generation)] || s.failed[session.id] || s.hidden[staged.batch.AssetID]) {
 		return &v1.Error{ID: v1.StaleDriverGeneration, Detail: "fenced generation"}
 	}
 	kernel := s.kernels[staged.batch.AssetID]
@@ -667,6 +681,14 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 		return target.Apply(staged.batch, mono)
 	}
 	before, _, _ := kernel.Current()
+	if path == livePublication && session.observation != nil {
+		if err := s.checkObservationOwner(staged.batch.AssetID, before, session.observation); err != nil {
+			return err
+		}
+		if err := session.observation.admitsWithdrawals(staged.batch, before); err != nil {
+			return err
+		}
+	}
 	// An equal sequence is this source's accepted batch. Apply returns the
 	// historical snapshot and leaves the kernel's current member unchanged,
 	// so admission and the runtime cursor must not follow that snapshot.
@@ -704,7 +726,14 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	}
 	s.advance(staged.batch.AssetID, mono)
 	delete(s.known, staged.batch.AssetID)
-	s.ownerOf[staged.batch.AssetID] = session.id
+	if session.delegated {
+		if s.observedScopes == nil {
+			s.observedScopes = map[observationScope]SessionSpec{}
+		}
+		s.observedScopes[observationScopeOf(session.spec)] = session.spec
+	} else {
+		s.ownerOf[staged.batch.AssetID] = session.id
+	}
 	return nil
 }
 
@@ -989,48 +1018,6 @@ func (s *Service) rememberOwner(source driver.Source, member v1.Snapshot, candid
 		Ref: ref, Asset: member.AssetID, ID: candidate.CandidateID, Revision: candidate.Revision,
 		Inferred: candidate.Quality.Assertion == v1.AssertionInferred,
 	}
-}
-
-func (s *Service) stopGeneration(source v1.SourceID, epoch v1.SourceEpochID, generation v1.Uint64) {
-	s.fencedGen[fenceKey(source, epoch, generation)] = true
-	for i := range s.routes {
-		if s.routes[i].Source == source && s.routes[i].Epoch == epoch && s.routes[i].Generation == generation {
-			s.routes[i].Live = false
-		}
-	}
-	for _, session := range s.sessions {
-		if session.spec.Source != source || session.spec.Epoch != epoch || session.spec.Generation != generation {
-			continue
-		}
-		for _, declared := range session.sources {
-			ref := driver.SourceRef{For: declared.For, Producer: declared.Producer, PathKey: declared.PathKey}
-			s.table.GenerationStopped(ref)
-			s.stopped[sourceKeyOf(declared)] = true
-		}
-	}
-}
-
-func candidateGone(before, after v1.Snapshot, id v1.CandidateID, revision v1.Uint64) bool {
-	return factCandidate(before, id, revision) != nil && factCandidate(after, id, revision) == nil
-}
-
-func sampleStaged(samples []driver.Sample, source driver.Source, id v1.CandidateID) bool {
-	key := sourceKeyOf(source)
-	for _, sample := range samples {
-		if sourceKeyOf(sample.From) == key && sample.Candidate.CandidateID == id {
-			return true
-		}
-	}
-	return false
-}
-
-func upserted(batch v1.PublicationBatch, id v1.CandidateID) bool {
-	for _, candidate := range batch.FactUpserts {
-		if candidate.CandidateID == id {
-			return true
-		}
-	}
-	return false
 }
 
 func sameFactKey(a, b v1.FactKey) bool {

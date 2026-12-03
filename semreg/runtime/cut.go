@@ -86,22 +86,22 @@ type elementHold struct {
 // Service is the SemReg runtime a host or a consuming driver reads and
 // publishes through.
 type Service struct {
-	mu             sync.Mutex
-	catalog        *graph.Catalog
-	store          *graph.CutStore
-	storeClock     *storeClock
-	clock          life.Clock
-	eval           v1.MonotonicPoint
-	opened         uint64
-	incarnation    string
-	ledger         *identity.Ledger
-	table          *sources.Table
-	receipt        *receiptClock
-	publication    v1.PublicationOptions
-	kernels        map[v1.AssetID]*v1.PublicationKernel
-	known          map[v1.AssetID]graph.NotIncludedReason
-	hidden         map[v1.AssetID]bool
-	ownerOf        map[v1.AssetID]life.InstanceID
+	mu          sync.Mutex
+	catalog     *graph.Catalog
+	store       *graph.CutStore
+	storeClock  *storeClock
+	clock       life.Clock
+	eval        v1.MonotonicPoint
+	opened      uint64
+	incarnation string
+	ledger      *identity.Ledger
+	table       *sources.Table
+	receipt     *receiptClock
+	publication v1.PublicationOptions
+	kernels     map[v1.AssetID]*v1.PublicationKernel
+	known       map[v1.AssetID]graph.NotIncludedReason
+	hidden      map[v1.AssetID]bool
+	publicationOwnership
 	owners         map[string]factOwner
 	basis          map[string]v1.Snapshot
 	stopped        map[string]bool
@@ -262,30 +262,30 @@ func NewCutService(opts Options) (*Service, error) {
 		return nil, err
 	}
 	svc := &Service{
-		publication:    publication,
-		catalog:        catalog,
-		clock:          opts.Clock,
-		eval:           opts.EvaluateMonotonic,
-		opened:         opened,
-		incarnation:    opts.Incarnation,
-		ledger:         ledger,
-		kernels:        map[v1.AssetID]*v1.PublicationKernel{},
-		known:          map[v1.AssetID]graph.NotIncludedReason{},
-		hidden:         map[v1.AssetID]bool{},
-		ownerOf:        map[v1.AssetID]life.InstanceID{},
-		owners:         map[string]factOwner{},
-		basis:          map[string]v1.Snapshot{},
-		stopped:        map[string]bool{},
-		assetOf:        map[string]v1.AssetID{},
-		declared:       map[string]driver.Source{},
-		views:          map[string]*View{},
-		unfilteredByID: map[v1.Digest]*View{},
-		lastByID:       map[v1.Digest]*View{},
-		keysByID:       map[v1.Digest][]string{},
-		demoted:        map[v1.Digest]time.Time{},
-		storeDemoted:   map[v1.Digest]time.Time{},
-		failed:         map[life.InstanceID]bool{},
-		fencedGen:      map[string]bool{},
+		publication:          publication,
+		catalog:              catalog,
+		clock:                opts.Clock,
+		eval:                 opts.EvaluateMonotonic,
+		opened:               opened,
+		incarnation:          opts.Incarnation,
+		ledger:               ledger,
+		kernels:              map[v1.AssetID]*v1.PublicationKernel{},
+		known:                map[v1.AssetID]graph.NotIncludedReason{},
+		hidden:               map[v1.AssetID]bool{},
+		publicationOwnership: publicationOwnership{ownerOf: map[v1.AssetID]life.InstanceID{}},
+		owners:               map[string]factOwner{},
+		basis:                map[string]v1.Snapshot{},
+		stopped:              map[string]bool{},
+		assetOf:              map[string]v1.AssetID{},
+		declared:             map[string]driver.Source{},
+		views:                map[string]*View{},
+		unfilteredByID:       map[v1.Digest]*View{},
+		lastByID:             map[v1.Digest]*View{},
+		keysByID:             map[v1.Digest][]string{},
+		demoted:              map[v1.Digest]time.Time{},
+		storeDemoted:         map[v1.Digest]time.Time{},
+		failed:               map[life.InstanceID]bool{},
+		fencedGen:            map[string]bool{},
 	}
 	svc.storeClock = &storeClock{now: func() time.Time { return svc.clock.Now() }}
 	svc.store = graph.NewCutStore(svc.storeClock.Now)
