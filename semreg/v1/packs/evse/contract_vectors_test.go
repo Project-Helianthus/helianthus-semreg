@@ -14,10 +14,10 @@ import (
 
 // fixtureHash is the SHA-256 of fixtures/v1/evse-pack-vectors.json.
 var fixtureHash = [sha256.Size]byte{
-	0x11, 0xca, 0xb7, 0xa5, 0x6a, 0x44, 0xc4, 0xad,
-	0x44, 0xed, 0xe7, 0x06, 0x75, 0x97, 0x9e, 0x67,
-	0xf7, 0x1b, 0xde, 0xda, 0xab, 0x61, 0xb5, 0x51,
-	0x25, 0xed, 0xae, 0x1f, 0x0d, 0xc9, 0x90, 0xed,
+	0x96, 0x46, 0xc7, 0xad, 0x05, 0x05, 0xdf, 0xab,
+	0xe9, 0x15, 0x51, 0x1f, 0x25, 0x96, 0xe1, 0xf7,
+	0x04, 0xf3, 0xe9, 0xe6, 0xbd, 0x82, 0xfe, 0x39,
+	0xf0, 0xd0, 0x7d, 0x5d, 0xfa, 0xbf, 0x5a, 0xc2,
 }
 
 type evseVector struct {
@@ -56,7 +56,7 @@ func TestEVSEMachineVectors(t *testing.T) {
 	if err := json.Unmarshal(bytes, &header); err != nil {
 		t.Fatal(err)
 	}
-	if header.Contract != "helianthus.semantic.pack.evse.acceptance/v1" || header.PackContract != "helianthus.pack.evse/v1" || len(header.Vectors) != 12 {
+	if header.Contract != "helianthus.semantic.pack.evse.acceptance/v1" || header.PackContract != "helianthus.pack.evse/v1" || len(header.Vectors) != 14 {
 		t.Fatalf("fixture header: %+v", header)
 	}
 	for _, vector := range header.Vectors {
@@ -139,7 +139,7 @@ func validateEVSEBaseline(t *testing.T, document map[string]any) {
 	for _, count := range []struct {
 		value any
 		want  int
-	}{{definitions["fields"], 378}, {definitions["fact_dimensions"], 7}, {definitions["services"], 6}, {definitions["relations"], 6}, {definitions["capabilities"], 26}, {definitions["operations"], 15}, {definitions["effect_rules"], 15}, {definitions["portal_contributions"], 7}} {
+	}{{definitions["fields"], 380}, {definitions["fact_dimensions"], 7}, {definitions["services"], 7}, {definitions["relations"], 6}, {definitions["capabilities"], 26}, {definitions["operations"], 15}, {definitions["effect_rules"], 15}, {definitions["portal_contributions"], 8}} {
 		if len(evseArray(t, count.value)) != count.want {
 			t.Fatalf("catalog count %d", count.want)
 		}
@@ -157,6 +157,14 @@ func evseVectorFailure(t *testing.T, id string, document map[string]any) string 
 	case "storage_downgrade":
 		if evseObject(t, evseArray(t, catalog["domain_catalog"])[2])["state"] != "accepted" {
 			return "five-domain catalog"
+		}
+	case "station_lifetime_charged_rejects_meter_dimension", "station_lifetime_discharged_rejects_meter_dimension":
+		field := "evse.energy." + strings.TrimSuffix(id, "_rejects_meter_dimension")
+		for _, raw := range evseArray(t, definitions["fields"]) {
+			entry := evseObject(t, raw)
+			if entry["id"] == field && entry["dimension"] != "evse.dimension.asset" {
+				return "noncanonical kind, dimension, or optionality"
+			}
 		}
 	case "bound_drift":
 		if evseObject(t, evseObject(t, evseArray(t, definitions["fields"])[0])["bounds"])["maximum"] != nil {

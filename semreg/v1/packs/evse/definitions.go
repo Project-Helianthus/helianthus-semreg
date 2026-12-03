@@ -39,6 +39,8 @@ var fields = []fieldSpec{
 	{"evse.ac.voltage", semreg.ValueQuantity, "unit.volt", "evse.dimension.phase", bound("0", 0), bound("1", 3), nil},
 	{"evse.energy.lifetime", semreg.ValueQuantity, "unit.joule", "evse.dimension.meter", bound("0", 0), bound("36", 17), nil},
 	{"evse.energy.session", semreg.ValueQuantity, "unit.joule", "evse.dimension.session", bound("0", 0), bound("36", 17), nil},
+	{"evse.energy.station_lifetime_charged", semreg.ValueQuantity, "unit.joule", "evse.dimension.asset", bound("0", 0), nil, nil},
+	{"evse.energy.station_lifetime_discharged", semreg.ValueQuantity, "unit.joule", "evse.dimension.asset", bound("0", 0), nil, nil},
 	{"evse.limit.actual_current", semreg.ValueQuantity, "unit.ampere", "evse.dimension.connector", bound("0", 0), bound("1", 3), nil},
 	{"evse.limit.advertised_current", semreg.ValueQuantity, "unit.ampere", "evse.dimension.connector", bound("0", 0), bound("1", 3), nil},
 	{"evse.limit.allocated_current", semreg.ValueQuantity, "unit.ampere", "evse.dimension.connector", bound("0", 0), bound("1", 3), nil},
@@ -61,7 +63,7 @@ var fields = []fieldSpec{
 	{"evse.accuracy.range_maximum_active_power", semreg.ValueQuantity, "unit.watt", "evse.dimension.meter", nil, nil, nil},
 }
 var dimensions = map[semreg.DefinitionID]semreg.ValueKind{"evse.dimension.asset": semreg.ValueText, "evse.dimension.evse": semreg.ValueText, "evse.dimension.connector": semreg.ValueText, "evse.dimension.phase": semreg.ValueText, "evse.dimension.session": semreg.ValueText, "evse.dimension.meter": semreg.ValueText}
-var services = map[semreg.DefinitionID]semreg.DefinitionID{"evse.service.evse": "evse.dimension.evse", "evse.service.connector": "evse.dimension.connector", "evse.service.phase": "evse.dimension.phase", "evse.service.session": "evse.dimension.session", "evse.service.meter": "evse.dimension.meter"}
+var services = map[semreg.DefinitionID]semreg.DefinitionID{"evse.service.evse": "evse.dimension.evse", "evse.service.connector": "evse.dimension.connector", "evse.service.phase": "evse.dimension.phase", "evse.service.session": "evse.dimension.session", "evse.service.meter": "evse.dimension.meter", "evse.service.station": "evse.dimension.asset"}
 
 type capabilitySpec struct {
 	service     semreg.DefinitionID

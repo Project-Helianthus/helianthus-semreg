@@ -87,17 +87,17 @@ func TestCommittedCatalogIsAccepted(t *testing.T) {
 		counts[element.ElementKind]++
 	}
 	want := map[graph.ElementKind]int{
-		graph.KindResourceKind: 47, graph.KindRelation: 47, graph.KindDimension: 99, graph.KindService: 52,
-		graph.KindFact: 1262, graph.KindCapability: 172, graph.KindOperation: 129, graph.KindEffectRule: 129,
-		graph.KindEvidenceState: 12, graph.KindLifecycleState: 13, graph.KindPresentation: 58, graph.KindEvent: 28,
+		graph.KindResourceKind: 47, graph.KindRelation: 47, graph.KindDimension: 99, graph.KindService: 53,
+		graph.KindFact: 1264, graph.KindCapability: 172, graph.KindOperation: 129, graph.KindEffectRule: 129,
+		graph.KindEvidenceState: 12, graph.KindLifecycleState: 13, graph.KindPresentation: 59, graph.KindEvent: 28,
 	}
 	for kind, n := range want {
 		if counts[kind] != n {
 			t.Errorf("%s entries = %d, want %d", kind, counts[kind], n)
 		}
 	}
-	if n := len(catalog.Elements()); n != 2048 {
-		t.Errorf("entries = %d, want 2048", n)
+	if n := len(catalog.Elements()); n != 2052 {
+		t.Errorf("entries = %d, want 2052", n)
 	}
 	if n := len(catalog.Planes()); n != 6 {
 		t.Errorf("planes = %d, want 6", n)
@@ -266,6 +266,23 @@ func TestLookups(t *testing.T) {
 //   - id: a lookup that matched on the pack only would still hit;
 //   - version: a lookup that ignored the element version would still hit;
 //   - owner kind: a lookup that matched a core entry by its bare id would hit.
+func TestStationLifetimeEnergyCatalogSeparatesStationAndMeter(t *testing.T) {
+	catalog := committedCatalog(t)
+	for _, id := range []semreg.DefinitionID{"evse.energy.station_lifetime_charged", "evse.energy.station_lifetime_discharged"} {
+		subject, ok := catalog.FactSubject(evsePack, id)
+		if !ok || !subject.Resolved || subject.Dimension != "evse.dimension.asset" || subject.Kind != "resource.charging_station" || len(subject.Qualifiers) != 0 {
+			t.Fatalf("%s subject = %+v, %v", id, subject, ok)
+		}
+	}
+	meter, ok := catalog.FactSubject(evsePack, "evse.energy.lifetime")
+	if !ok || !meter.Resolved || meter.Dimension != "evse.dimension.meter" || meter.Kind != "resource.meter" {
+		t.Fatalf("meter lifetime subject = %+v, %v", meter, ok)
+	}
+	if kind, ok := catalog.ServiceSubjectKind(evseRef("evse.service.station")); !ok || kind != "resource.charging_station" {
+		t.Fatalf("station service subject = %q, %v", kind, ok)
+	}
+}
+
 func TestLookupKeyVariesEveryField(t *testing.T) {
 	catalog := committedCatalog(t)
 	base := evseRef("evse.service.connector")
