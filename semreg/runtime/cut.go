@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1136,6 +1137,7 @@ func memberEvals(eval v1.EvaluationContext, snaps []v1.Snapshot, declared map[st
 		byAsset[snap.AssetID] = snap
 	}
 	out := map[sources.SourceKey]sources.MemberEvaluation{}
+	views := make(map[v1.SnapshotID]v1.EvaluationView)
 	for key, src := range declared {
 		ref := driver.SourceRef{For: src.For, Producer: src.Producer, PathKey: src.PathKey}
 		var member v1.Snapshot
@@ -1148,9 +1150,17 @@ func memberEvals(eval v1.EvaluationContext, snaps []v1.Snapshot, declared map[st
 		if !ok {
 			continue
 		}
-		view, err := v1.EvaluateSnapshot(member, eval)
-		if err != nil {
-			return nil, err
+		view, evaluated := views[member.SnapshotID]
+		if !evaluated {
+			var err error
+			view, err = v1.EvaluateSnapshot(member, eval)
+			if err != nil {
+				return nil, err
+			}
+			views[member.SnapshotID] = view
+		} else {
+			view.Facts = slices.Clone(view.Facts)
+			view.Retained = slices.Clone(view.Retained)
 		}
 		out[sources.KeyOf(ref)] = sources.MemberEvaluation{Member: member, View: view}
 	}
