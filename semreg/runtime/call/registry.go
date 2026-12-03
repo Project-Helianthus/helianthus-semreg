@@ -44,7 +44,7 @@ func newExecutorRegistry() *executorRegistry {
 }
 
 func scopedSetting(ref semreg.DefinitionRef) bool {
-	if isAddressedSetpointOperation(ref) || isHVACModeOperation(ref) {
+	if isAddressedSetpointOperation(ref) || isHVACModeOperation(ref) || isDHWOverrunOperation(ref) {
 		return true
 	}
 	op, ok := findOperation(ref)

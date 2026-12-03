@@ -176,7 +176,8 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		return failed("semantic.operation.reason.owner:" + string(semreg.ErrorIdentifier(err))).result(), nil
 	}
 	if altered(request, intent) || (vehicle && !reflect.DeepEqual(intent.ExpectedEffect, vehicleEffect)) ||
-		(addressedSetpoint && !reflect.DeepEqual(intent.ExpectedEffect, scopedEffect)) {
+		(addressedSetpoint && !reflect.DeepEqual(intent.ExpectedEffect, scopedEffect)) ||
+		(isDHWOverrunOperation(request.Operation) && !reflect.DeepEqual(intent.ExpectedEffect, expectedEffect(selection.Operation, selection, string(resource)))) {
 		return failed(ReasonOwnerAltered).result(), nil
 	}
 	qualification := ""
@@ -531,7 +532,7 @@ func resourceOf(snap semreg.Snapshot, request driver.OperationRequest, selection
 					vehicleTopology(snap, request.Operation, *service.Resource) == (vehiclePath{})) {
 				return "", failed(ReasonRouteMismatch)
 			}
-			if (isAddressedSetpointOperation(selection.Operation.Ref) || isHVACModeOperation(selection.Operation.Ref)) &&
+			if (isAddressedSetpointOperation(selection.Operation.Ref) || isHVACModeOperation(selection.Operation.Ref) || isDHWOverrunOperation(selection.Operation.Ref)) &&
 				(snap.AssetID != request.AssetID || service.Definition != selection.Operation.Service) {
 				return "", failed(ReasonRouteMismatch)
 			}

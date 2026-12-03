@@ -40,6 +40,10 @@ func mergeUnion() {
 	for id, kind := range unionQualifierKinds {
 		qualifierKinds[id] = kind
 	}
+	for id, control := range dhwOverrunControls {
+		capabilities[control.capability] = capabilitySpec{"thermal.service.dhw", []semreg.DefinitionID{dhwOverrunFact}}
+		operations[id] = operationSpec{control.capability, dhwOverrunFact, control.effect}
+	}
 	for _, spec := range operations {
 		current := capabilities[spec.capability]
 		if len(current.constraints) == 0 {

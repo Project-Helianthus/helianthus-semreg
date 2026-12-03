@@ -10,6 +10,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/thermal"
 )
 
 var idSeq atomic.Uint64
@@ -129,9 +130,18 @@ func copyPreconditions(in []operation.Precondition) []operation.Precondition {
 	return out
 }
 
+func isDHWOverrunOperation(ref semreg.DefinitionRef) bool {
+	_, ok := thermal.DHWOverrunReadback(ref)
+	return ok
+}
+
 func expectedEffect(op semreg.OperationMetadata, sel Selection, resource string) operation.ExpectedEffect {
 	if sel.Release {
 		return operation.ExpectedEffect{Rule: sel.EffectRule}
+	}
+	value := sel.Value
+	if readback, ok := thermal.DHWOverrunReadback(op.Ref); ok {
+		value = readback
 	}
 	return operation.ExpectedEffect{
 		Rule: sel.EffectRule,
@@ -142,7 +152,7 @@ func expectedEffect(op semreg.OperationMetadata, sel Selection, resource string)
 			Dimensions:  []semreg.Dimension{{ID: sel.Dimension, Value: textValue(resource)}},
 		},
 		Operator: semreg.PredicateEqual,
-		Expected: sel.Value,
+		Expected: value,
 	}
 }
 

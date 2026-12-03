@@ -52,7 +52,7 @@ func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Sel
 		if route.For.Key.FactID != setting.ID || !dimensionText(route.For.Key, sel.Dimension, string(resource)) {
 			continue
 		}
-		if (phase || isHVACModeOperation(req.Operation)) && (route.For.Subject.ID != resource || route.For.Key.PackID != setting.Pack.ID ||
+		if (phase || isHVACModeOperation(req.Operation) || isDHWOverrunOperation(req.Operation)) && (route.For.Subject.ID != resource || route.For.Key.PackID != setting.Pack.ID ||
 			route.For.Key.PackVersion != setting.Pack.Version || len(route.For.Key.Dimensions) != 1 ||
 			route.Validate() != nil) {
 			continue
@@ -86,7 +86,7 @@ func scopedDispatchCurrent(chosen driver.SettingRoute, before semreg.Snapshot, c
 	vehicle := selection.Operation.EffectFact != (semreg.DefinitionRef{})
 	setpoint := isAddressedSetpointOperation(selection.Operation.Ref)
 	mode := isHVACModeOperation(selection.Operation.Ref)
-	if !phase && !vehicle && !setpoint && !mode {
+	if !phase && !vehicle && !setpoint && !mode && !isDHWOverrunOperation(selection.Operation.Ref) {
 		return true
 	}
 	if !scopedRouteStillCurrent(chosen, cut, request, selection, resource) {

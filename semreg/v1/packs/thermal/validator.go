@@ -91,7 +91,15 @@ func (v validator) ValidateCapability(capability semreg.CapabilityInstance) erro
 	if capability.Availability != semreg.AvailabilityAvailable {
 		return failure(semreg.CapabilityUnavailable, "current binding")
 	}
-	return v.validateConstraints(capability.Constraints, spec.constraints)
+	if err := v.validateConstraints(capability.Constraints, spec.constraints); err != nil {
+		return err
+	}
+	for _, control := range dhwOverrunControls {
+		if capability.Definition.ID == control.capability && dhwOverrunToken(capability.Constraints[0].Value.Symbol) != control.command {
+			return failure(semreg.InvalidValue, "DHW overrun capability command")
+		}
+	}
+	return nil
 }
 func (validator) ValidateField(ref semreg.DefinitionRef, field semreg.TypedField) error {
 	if err := ref.Validate(); err != nil {
@@ -137,6 +145,9 @@ func (v validator) MatchConstraints(capability semreg.CapabilityInstance, fields
 		}
 		if err := v.ValidateField(definition(field.ID), field); err != nil {
 			return err
+		}
+		if field.ID == dhwOverrunFact && dhwOverrunToken(field.Value.Symbol) == dhwOverrunToken(capability.Constraints[i].Value.Symbol) {
+			continue
 		}
 		if !equalValue(field.Value, capability.Constraints[i].Value) {
 			return failure(semreg.InvalidValue, "thermal capability constraint value")
@@ -227,6 +238,12 @@ func (v validator) ValidateIntent(intent operation.Intent) error {
 	if err := validateValue(field, effect.Expected); err != nil {
 		return err
 	}
+	if control, ok := dhwOverrunControls[intent.Kind.ID]; ok {
+		if dhwOverrunToken(argument.Value.Symbol) != control.command || dhwOverrunToken(effect.Expected.Symbol) != control.readback {
+			return failure(semreg.InvalidValue, "DHW overrun command or expected state")
+		}
+		return nil
+	}
 	if !equalValue(argument.Value, effect.Expected) {
 		return failure(semreg.InvalidValue, "thermal expected effect value")
 	}
@@ -241,6 +258,16 @@ func (v validator) EvaluateReadback(intent operation.Intent, candidate semreg.Fa
 	}
 	if err := v.ValidateFact(candidate.Key, candidate.Value); err != nil {
 		return operation.ReadbackInconclusive, nil
+	}
+	if control, ok := dhwOverrunControls[intent.Kind.ID]; ok {
+		token := dhwOverrunToken(candidate.Value.Symbol)
+		if token == "finished" {
+			return operation.ReadbackInconclusive, nil
+		}
+		if token == control.readback {
+			return operation.ReadbackConfirms, nil
+		}
+		return operation.ReadbackContradicts, nil
 	}
 	if _, mode := modeChoices[intent.RequiredCapability.DefinitionID]; mode {
 		if localModeToken(*candidate.Value.Symbol) == localModeToken(*intent.ExpectedEffect.Expected.Symbol) {
