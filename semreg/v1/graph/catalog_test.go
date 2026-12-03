@@ -1326,8 +1326,8 @@ func TestCatalogCoversThePackVectorRelationsAndPortalContributions(t *testing.T)
 		portals = append(portals, storageRef(item.ID))
 	}
 
-	if len(relations) != 40 || len(portals) != 55 {
-		t.Fatalf("pack vectors declare %d relations and %d Portal contributions, want 40 and 55", len(relations), len(portals))
+	if len(relations) != 40 || len(portals) != 56 {
+		t.Fatalf("pack vectors declare %d relations and %d Portal contributions, want 40 and 56", len(relations), len(portals))
 	}
 	declared := map[semreg.DefinitionRef]bool{}
 	for _, spec := range relations {

@@ -67,7 +67,7 @@ func TestPackMetadataBuiltinQueries(t *testing.T) {
 		want := map[semreg.DefinitionID]struct{ units, fields, services, capabilities, operations, events int }{
 			"helianthus.pack.energy_management": {8, 261, 2, 21, 19, 2},
 			"helianthus.pack.equipment":         {7, 59, 2, 3, 1, 5},
-			"helianthus.pack.evse":              {12, 378, 6, 26, 15, 2},
+			"helianthus.pack.evse":              {12, 380, 7, 26, 15, 2},
 			"helianthus.pack.infrastructure":    {10, 76, 8, 6, 0, 2},
 			"helianthus.pack.pv":                {13, 103, 6, 8, 2, 0},
 			"helianthus.pack.storage":           {9, 106, 7, 20, 17, 2},
