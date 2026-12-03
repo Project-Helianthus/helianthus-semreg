@@ -429,9 +429,7 @@ type hostTransaction struct {
 	facts    []v1.FactCandidate
 	declared []driver.Source
 	// driverSampled holds the samples the driver staged itself, so the commit
-	// does not stage a second sample for the same fact of the same source. The
-	// host rewrites candidate ids when it stamps a batch, so a fact is matched by
-	// its key and source.
+	// does not stage a second sample for the same fact of the same source.
 	driverSampled []driver.Sample
 	samplesStaged bool
 }
@@ -478,10 +476,16 @@ func (t *hostTransaction) stageSamples() error {
 	driverSampled := append([]driver.Sample(nil), t.driverSampled...)
 	t.mu.Unlock()
 	for _, sample := range driverSampled {
-		for _, fact := range facts {
-			if sameFactKey(sample.Candidate.Key, fact.Key) {
-				sample.Candidate = fact
-				break
+		if sample.Candidate.Origin.Kind == v1.OriginDeclared {
+			// A declared sample names its own lineage-bearing candidate, even
+			// when another candidate shares its fact key.
+			sample.Candidate.CandidateID = v1.CandidateID(scopedID(t.session.spec, string(sample.Candidate.CandidateID)))
+		} else {
+			for _, fact := range facts {
+				if sameFactKey(sample.Candidate.Key, fact.Key) {
+					sample.Candidate = fact
+					break
+				}
 			}
 		}
 		if err := t.PublicationTransaction.StageSample(sample); err != nil {

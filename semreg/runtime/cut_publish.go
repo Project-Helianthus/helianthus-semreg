@@ -48,7 +48,13 @@ type Session struct {
 	ops                 []identity.OperatorLink
 	seq                 uint64
 	lineages            []sources.Lineage
+	factLineages        map[factLineageKey]sources.Lineage
 	sources             []driver.Source
+}
+
+type factLineageKey struct {
+	candidate v1.CandidateID
+	revision  v1.Uint64
 }
 
 // OpenSession gives one started instance its publisher. The asset is known to
@@ -172,12 +178,22 @@ func (s *Session) WithdrawOperator(native v1.EvidenceRef) {
 	s.mu.Unlock()
 }
 
-// Lineages returns the lineage results of the last commit, including a
+// Lineages returns the formula lineage of the last applied commit, including a
 // missing, stale or withdrawn input.
 func (s *Session) Lineages() []sources.Lineage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]sources.Lineage(nil), s.lineages...)
+}
+
+// FactLineage returns the declared lineage of an exact stamped candidate from
+// the session's last applied commit.
+func (s *Session) FactLineage(candidate v1.CandidateID, revision v1.Uint64) (sources.Lineage, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	line, found := s.factLineages[factLineageKey{candidate: candidate, revision: revision}]
+	line.Origin.Evidence = cloneOf(line.Origin.Evidence)
+	return line, found
 }
 
 // Prepare fills the ownership stamp, the next sequence, the expected semantic
@@ -461,9 +477,7 @@ func (t *transaction) Commit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	session.mu.Lock()
-	session.lineages = lineage
-	session.mu.Unlock()
+	staged.formulaLineage = lineage
 	if session.svc.recovery != nil {
 		return session.svc.recovery.commit(ctx, session, staged)
 	}
@@ -471,18 +485,19 @@ func (t *transaction) Commit(ctx context.Context) error {
 }
 
 type stagedCommit struct {
-	batch   v1.PublicationBatch
-	sources []driver.Source
-	routes  []driver.SettingRoute
-	serials []driver.ManufacturerSerialClaim
-	samples []driver.Sample
-	links   []driver.LinkClaim
-	drop    []driver.SourceRef
-	formula *driver.Formula
-	origin  driver.Origin
-	self    driver.InputRef
-	hasLine bool
-	ops     []identity.OperatorLink
+	batch          v1.PublicationBatch
+	sources        []driver.Source
+	routes         []driver.SettingRoute
+	serials        []driver.ManufacturerSerialClaim
+	samples        []driver.Sample
+	links          []driver.LinkClaim
+	drop           []driver.SourceRef
+	formula        *driver.Formula
+	origin         driver.Origin
+	self           driver.InputRef
+	hasLine        bool
+	ops            []identity.OperatorLink
+	formulaLineage []sources.Lineage
 }
 
 func (t *transaction) snapshot() stagedCommit {
@@ -554,6 +569,27 @@ func (c stagedCommit) lineage(session *Session) ([]sources.Lineage, error) {
 		return nil, err
 	}
 	return []sources.Lineage{line}, nil
+}
+
+func (c stagedCommit) declaredLineages(member v1.Snapshot) map[factLineageKey]sources.Lineage {
+	var lineages map[factLineageKey]sources.Lineage
+	for _, upsert := range c.batch.FactUpserts {
+		if upsert.Origin.Kind != v1.OriginDeclared {
+			continue
+		}
+		candidate := factCandidate(member, upsert.CandidateID, upsert.Revision)
+		if candidate == nil {
+			continue
+		}
+		if lineages == nil {
+			lineages = make(map[factLineageKey]sources.Lineage)
+		}
+		lineages[factLineageKey{candidate: candidate.CandidateID, revision: candidate.Revision}] = sources.Lineage{
+			Origin:    driver.Origin{Kind: driver.OriginDeclared, Evidence: cloneOf(candidate.Origin.Evidence)},
+			Freshness: v1.FreshnessFresh,
+		}
+	}
+	return lineages
 }
 
 func (s *Session) resolveInput(ref driver.InputRef) (sources.Input, bool) {
@@ -724,6 +760,10 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	if err := s.admitLocked(session, staged, before, current); err != nil {
 		return err
 	}
+	session.mu.Lock()
+	session.lineages = staged.formulaLineage
+	session.factLineages = staged.declaredLineages(current)
+	session.mu.Unlock()
 	s.advance(staged.batch.AssetID, mono)
 	delete(s.known, staged.batch.AssetID)
 	if session.delegated {
@@ -794,6 +834,9 @@ func (s *Service) admissionReady(session *Session, staged stagedCommit, after v1
 	}
 	for _, sample := range staged.samples {
 		candidate := factCandidate(after, sample.Candidate.CandidateID, sample.Candidate.Revision)
+		if sample.Candidate.Origin.Kind == v1.OriginDeclared && (candidate == nil || candidate.Origin.Kind != v1.OriginDeclared) {
+			return errors.New("the member does not carry the exact declared candidate and revision")
+		}
 		if candidate == nil {
 			continue
 		}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -710,6 +711,21 @@ func TestPublishCrossAssetFrozenLineage(t *testing.T) {
 	}
 	if lines[0].Inputs[1].Input.Candidate.Revision != "1" || valueCoefficient(lines[0].Inputs[1].Input.Candidate.Value) != "101" {
 		t.Fatal("the right operand did not stay at its frozen revision")
+	}
+	rejected, err := total.Prepare(func(b *v1.PublicationBatch) { b.ExpectedSemanticRevision = "0" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := total.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Stage(rejected); err != nil {
+		t.Fatal(err)
+	}
+	requireIdent(t, tx.Commit(context.Background()), v1.RevisionConflict)
+	if kept := total.Lineages(); !reflect.DeepEqual(kept, lines) {
+		t.Fatalf("rejected publication changed the accepted formula lineage: %+v", kept)
 	}
 	totalSnap := assetSnap(t, svc, "asset:total")
 	if coefficientOf(totalSnap, "candidate:total") != "32265" || snapshotHas(totalSnap, "candidate:left") || snapshotHas(totalSnap, "candidate:right") {

@@ -10,6 +10,139 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
+func TestHostCommitsDeclaredLineageWithEachExactSample(t *testing.T) {
+	ctx := context.Background()
+	rt, ref := openBinder(t, binderFactory{supplier: "configuration"})
+	status, err := rt.Snapshot(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := rt.pub.OpenSession(ctx, life.LifecycleCorrelation{InstanceID: ref.ID(), Epoch: status.Epoch, Generation: status.Generation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := owner.(*hostSession).publisher.(*hostPublisher).session
+	before := assetSnap(t, rt.svc, session.spec.Asset)
+	observed := before.Facts[0].Candidates[0]
+	producer := owner.Native().(interface{ Root() driver.NodeRef }).Root()
+	subject := driver.NodeRef{Bridge: producer.Bridge, ID: "resource:zone:binder"}
+	facts := []v1.FactCandidate{observed, observed}
+	facts[0].CandidateID, facts[0].Revision = "candidate:certificate:a", "3"
+	facts[1].CandidateID, facts[1].Revision = "candidate:certificate:b", "7"
+	facts[1].Key.FactID = "thermal.measurement.air_temperature"
+	value := kelvinQuantity("30115", -2)
+	facts[1].Value = &v1.Value{Kind: v1.ValueQuantity, Quantity: &value}
+	declared := make([]driver.Source, len(facts))
+	for i := range facts {
+		fact := &facts[i]
+		cert := testEvidence(string(fact.CandidateID))
+		cert.Kind = v1.EvidenceKindCertification
+		fact.BindingID, fact.SourceEpochID, fact.DriverGeneration = nil, nil, nil
+		fact.Quality.Assertion = v1.AssertionInferred
+		fact.Origin = v1.OriginRef{OriginID: v1.OriginID("origin:" + fact.CandidateID), Kind: v1.OriginDeclared, Evidence: []v1.EvidenceRef{cert}}
+		fact.Evidence = []v1.EvidenceRef{cert}
+		declared[i] = declareFact(subject, producer, "certificate:"+string(fact.CandidateID), int32(i+1), *fact)
+	}
+	stage := func(candidates []v1.FactCandidate, alterSample func(*v1.FactCandidate)) driver.PublicationTransaction {
+		t.Helper()
+		tx, err := owner.Publisher().Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Abort(ctx) })
+		for i := range candidates {
+			if err := tx.DeclareSource(declared[i]); err != nil {
+				t.Fatal(err)
+			}
+			sample := driver.Sample{From: declared[i], Candidate: candidates[i]}
+			if i == 1 && alterSample != nil {
+				alterSample(&sample.Candidate)
+			}
+			if err := tx.StageSample(sample); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tx.Stage(v1.PublicationBatch{FactUpserts: candidates}); err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	if err := stage(facts, nil).Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	accepted := assetSnap(t, rt.svc, session.spec.Asset)
+	position := rt.svc.positionUnsafe()
+	checkAccepted := func(t *testing.T) {
+		t.Helper()
+		view, err := rt.svc.CaptureView(ctx, driver.Filter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, fact := range facts {
+			id := v1.CandidateID(scopedID(session.spec, string(fact.CandidateID)))
+			line, found := session.FactLineage(id, fact.Revision)
+			if !found || line.Origin.Kind != driver.OriginDeclared || !reflect.DeepEqual(line.Origin.Evidence, fact.Origin.Evidence) || len(line.Inputs) != 0 {
+				t.Fatalf("lineage for %s at %s: %+v", id, fact.Revision, line)
+			}
+			if _, found := session.FactLineage(fact.CandidateID, fact.Revision); found {
+				t.Fatal("lineage resolved by the unstamped candidate ID")
+			}
+			if _, found := session.FactLineage(id, facts[1-i].Revision); found {
+				t.Fatal("lineage resolved at the other candidate's revision")
+			}
+			state := rt.svc.Element(declared[i].For, view)
+			matches := 0
+			for _, entry := range state.States {
+				if entry.Source.PathKey != declared[i].PathKey {
+					continue
+				}
+				matches++
+				if entry.Source.Priority != declared[i].Priority || entry.Latest == nil ||
+					entry.Latest.Candidate.CandidateID != id || entry.Latest.Candidate.Revision != fact.Revision ||
+					!reflect.DeepEqual(entry.Latest.Candidate.Origin.Evidence, fact.Origin.Evidence) ||
+					!reflect.DeepEqual(entry.Latest.Candidate.Value, fact.Value) {
+					t.Fatalf("accepted source %s: %+v", entry.Source.PathKey, entry)
+				}
+			}
+			if matches != 1 {
+				t.Fatalf("source %s occurs %d times in %+v", declared[i].PathKey, matches, state.States)
+			}
+		}
+		if got := assetSnap(t, rt.svc, session.spec.Asset).SnapshotID; got != accepted.SnapshotID || rt.svc.positionUnsafe() != position {
+			t.Fatal("the current member or cursor changed")
+		}
+	}
+	checkAccepted(t)
+	revised := append([]v1.FactCandidate(nil), facts...)
+	revised[0].Revision, revised[1].Revision = "4", "8"
+	for _, tc := range []struct {
+		name  string
+		alter func(*v1.FactCandidate)
+	}{
+		{name: "abort"},
+		{name: "candidate ID", alter: func(c *v1.FactCandidate) { c.CandidateID = facts[0].CandidateID }},
+		{name: "revision", alter: func(c *v1.FactCandidate) { c.Revision = "19" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := stage(revised, tc.alter)
+			if tc.alter == nil {
+				if err := tx.Abort(ctx); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := tx.Commit(ctx); err == nil {
+				t.Fatal("the commit accepted a sample of a different candidate")
+			}
+			checkAccepted(t)
+			for _, fact := range revised {
+				id := v1.CandidateID(scopedID(session.spec, string(fact.CandidateID)))
+				if _, found := session.FactLineage(id, fact.Revision); found {
+					t.Fatalf("uncommitted lineage for %s at %s", id, fact.Revision)
+				}
+			}
+		})
+	}
+}
+
 func TestHostStampKeepsAnotherProducersCapturedDerivationInput(t *testing.T) {
 	ctx := context.Background()
 	producer, producerRef := openBinder(t, binderFactory{})
