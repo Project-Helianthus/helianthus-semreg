@@ -199,6 +199,13 @@ func TestPublishedThermalConstraintsGateOperationAdmission(t *testing.T) {
 	}
 }
 
+func TestDirectRoomSetpointAdmitsValueDifferentFromObservedConstraint(t *testing.T) {
+	fixture := newThermalFixtureWith(t, directRoomSetpointOperation, func(capability *semreg.CapabilityInstance) {
+		capability.Constraints[0].Value = alternativeValue(capability.Constraints[0].Value)
+	})
+	admitThermal(t, fixture)
+}
+
 // A restarted thermal source retires its epoch and republishes its service and
 // capability under new instance IDs; the retired capability stays in the
 // snapshot as a withdrawn tombstone, which the shipped capability hook refuses
