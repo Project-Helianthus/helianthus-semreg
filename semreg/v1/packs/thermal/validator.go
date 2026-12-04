@@ -125,6 +125,10 @@ func (v validator) MatchConstraints(capability semreg.CapabilityInstance, fields
 		return failure(semreg.MissingMember, "constraints")
 	}
 	switch capability.Definition.ID {
+	case "thermal.capability.set_temperature":
+		// The scalar constraint records the observed setpoint. Session
+		// admission checks the independently typed target against owner limits.
+		return argumentsOK(v, "thermal.operation.set_temperature", "thermal.setpoint.temperature_setpoint", fields)
 	case directRoomSetpointCapability:
 		// The scalar constraint describes the observation. The setting route
 		// supplies the limits for the independently typed request.

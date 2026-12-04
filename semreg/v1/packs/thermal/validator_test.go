@@ -148,12 +148,15 @@ func TestServicesCapabilitiesAndConcurrentAccess(t *testing.T) {
 		capability.Constraints[0].Value.Quantity.Number = above(mustField("thermal.setpoint.temperature_setpoint").maximum.decimal())
 		requireID(t, validator.ValidateCapability(capability), semreg.BoundsExceeded)
 	})
-	t.Run("operation argument must admit published constraint", func(t *testing.T) {
+	t.Run("zone argument independently satisfies the field definition", func(t *testing.T) {
 		capability := validCapability("thermal.capability.set_temperature")
 		argument := copyFields(capability.Constraints)
-		// A fresh quantity: the copied constraint shares the capability's one.
-		argument[0].Value.Quantity = &semreg.Quantity{Number: mustField("thermal.setpoint.temperature_setpoint").maximum.decimal(), Unit: argument[0].Value.Quantity.Unit}
-		requireID(t, validator.MatchConstraints(capability, argument), semreg.InvalidValue)
+		argument[0].Value = alternativeValue(capability.Constraints[0].Value)
+		if err := validator.MatchConstraints(capability, argument); err != nil {
+			t.Fatal(err)
+		}
+		argument[0].Value.Quantity.Number = above(mustField("thermal.setpoint.temperature_setpoint").maximum.decimal())
+		requireID(t, validator.MatchConstraints(capability, argument), semreg.BoundsExceeded)
 	})
 	var group sync.WaitGroup
 	failures := make(chan error, 64)
