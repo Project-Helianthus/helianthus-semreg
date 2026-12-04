@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+The `helianthus.semantic.graph.acceptance/v1` fixture and its SHA-256 pin
+track the released graph witness correction. The graph harness reports 94
+executions, with 25 passes, zero failures and 69 document findings. All eight
+storage-coupling witnesses pass, and the harness pins six abstract subject
+checks. [Owner correction](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/387)
+
 The 0.7 graph contract uses catalog `ElementRef` identities for relation
 publication, withdrawals, cut lookup, traversal and lens reads. The ordinary
 owner transaction retains qualified core `relation.storage_coupling` edges
