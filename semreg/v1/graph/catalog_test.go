@@ -87,7 +87,7 @@ func TestCommittedCatalogIsAccepted(t *testing.T) {
 		counts[element.ElementKind]++
 	}
 	want := map[graph.ElementKind]int{
-		graph.KindResourceKind: 47, graph.KindRelation: 47, graph.KindDimension: 101, graph.KindService: 53,
+		graph.KindResourceKind: 47, graph.KindRelation: 48, graph.KindDimension: 101, graph.KindService: 53,
 		graph.KindFact: 1275, graph.KindCapability: 176, graph.KindOperation: 133, graph.KindEffectRule: 133,
 		graph.KindEvidenceState: 12, graph.KindLifecycleState: 13, graph.KindPresentation: 59, graph.KindEvent: 28,
 	}
@@ -96,8 +96,8 @@ func TestCommittedCatalogIsAccepted(t *testing.T) {
 			t.Errorf("%s entries = %d, want %d", kind, counts[kind], n)
 		}
 	}
-	if n := len(catalog.Elements()); n != 2077 {
-		t.Errorf("entries = %d, want 2077", n)
+	if n := len(catalog.Elements()); n != 2078 {
+		t.Errorf("entries = %d, want 2078", n)
 	}
 	if n := len(catalog.Planes()); n != 6 {
 		t.Errorf("planes = %d, want 6", n)

@@ -111,15 +111,17 @@ kernel refuses that record with exactly the stable error and detail of that
 rule. A refusal no rule explains fails, and so does a record that breaks a
 rule but is accepted. The test log lists every finding by rule and vector.
 
-Conformance requires every vector to pass. The shared harness executes 94
-vectors and pins 6 subject checks. 25 pass: `G-NEG-ACT-2`, `G-NEG-CAT-1`,
-`G-NEG-CAT-2`, `G-NEG-REL-6`, `G-NEG-REL-7`, `G-NEG-REL-8`, `G-NEG-RET-7`,
-`G-NEG-SUM-4`, `G-NEG-TGT-1`, `G-POS-ACT-1`, `G-POS-CAT-1`, `G-POS-CAT-2`,
-`G-POS-LNS-1`, `G-POS-LNS-2`, `G-POS-REL-7`, `G-POS-REL-8`, `G-POS-RET-1`,
+Conformance requires every vector to pass. The shared harness executes 99
+vectors and pins 6 subject checks. 30 pass: `G-NEG-ACT-2`, `G-NEG-CAT-1`,
+`G-NEG-CAT-2`, `G-NEG-REL-10`, `G-NEG-REL-11`, `G-NEG-REL-6`, `G-NEG-REL-7`,
+`G-NEG-REL-8`, `G-NEG-REL-9`, `G-NEG-RET-7`, `G-NEG-SUM-4`, `G-NEG-TGT-1`,
+`G-POS-ACT-1`, `G-POS-CAT-1`, `G-POS-CAT-2`, `G-POS-LNS-1`, `G-POS-LNS-2`,
+`G-POS-REL-10`, `G-POS-REL-7`, `G-POS-REL-8`, `G-POS-REL-9`, `G-POS-RET-1`,
 `G-POS-RET-2`, `G-POS-RET-4`, `G-POS-RET-5`, `G-POS-RET-6`, `G-POS-RET-7`,
-`G-POS-RET-8`, `G-POS-ROOM-1` and `G-POS-TGT-1`. None fail. The copied document
-records the element-catalog digest of the seed it was written against.
-`catalog_digest_exposed` and `digest_equals_pinned_digest` compare the loaded
+`G-POS-RET-8`, `G-POS-ROOM-1` and `G-POS-TGT-1`. None fail. The copied
+document records the element-catalog digest of the seed it was written
+against. `catalog_digest_exposed` and `digest_equals_pinned_digest` compare
+the loaded
 catalog digest with `graph.PinnedDigest`. The other 69 vectors end as document
 findings: operator origins carry native source fields (52), decimals are not
 canonical (6), snapshot identifiers digest an empty retained-observation list

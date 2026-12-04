@@ -319,9 +319,16 @@ func runApply(c *vectorCase) {
 	c.t.Helper()
 	input := gvObject(c.t, c.vector.Input)
 	asset, _ := input["asset_id"].(string)
-	p := c.publisher(semreg.AssetID(asset), nil)
+	var prior, batch func(map[string]any)
+	if c.state.Name == "energy-asset-for-storage-inverter-placement" {
+		prior = gvOrderStoragePlacementResources
+		if c.vector.ID == "G-NEG-REL-11" {
+			batch = gvCompleteStoragePlacementNativeOrigin
+		}
+	}
+	p := c.publisher(semreg.AssetID(asset), prior)
 	before, beforeBytes, had := p.current()
-	after, err := p.apply(c.vector.Input, nil)
+	after, err := p.apply(c.vector.Input, batch)
 	c.checkRecord("input batch", c.vector.Input, err, false)
 	if !c.verdict(err) {
 		_, nowBytes, has := p.current()

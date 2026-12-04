@@ -407,7 +407,7 @@ The constant `graph.PinnedDigest` holds the fixture digest and
 `graph.Load` requires those exact bytes. Every in-place edit of the source catalog moves the copy, this
 digest, the constant, the root package's pinned catalog digest and the catalog
 bytes embedded in `semreg/v1/graph` together. The catalog lists six planes,
-seven core relation types, 2077 entries and ten lenses, and marks
+seven core relation types, 2078 entries and ten lenses, and marks
 `resource.site` as the installation root. It lists the identification schemes
 `scheme.ieee.eui48` and `scheme.ieee.eui64`, both with issuer `none`. It has
 no entry of disposition `unknown`; a test that needs an unknown entry sets one
@@ -420,17 +420,21 @@ authority.
 
 [`v1/graph-acceptance-vectors.json`](v1/graph-acceptance-vectors.json) is the
 `helianthus.semantic.graph.acceptance/v1` document copied byte for byte from the
-merged [ZR07 owner correction](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/387).
+merged [storage-only inverter placement contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/392).
 `TestGraphAcceptanceVectorsPin` in `semreg/v1/graph` checks the fixture
 digest. The document records the catalog digest of the pinned catalog copy.
 The active graph vectors use the synchronized digest in the header and lens
 expectations.
 The element catalog copy and `graph.PinnedDigest` are that pin. The document holds
-100 vectors over 28 prior states, the coverage areas it lists and the operations
+105 vectors over 29 prior states, the coverage areas it lists and the operations
 `construct_registry`,
 `register_catalog`, `apply`, `assemble_cut`, `admit`, `list_resources`,
 `traverse`, `retrieve_lens`, `sum_members` and `project`. Six `admit` vectors
 whose input is `subject_check` are pinned by the shared harness.
+For the storage placement cases, the harness orders the shared setup
+resources by ID and supplies a synthetic current binding for the abbreviated
+native origin in `G-NEG-REL-11`. The kernel evaluates the released placement
+claims, including the gate-rule basis, against the registered catalog.
 `TestVehicleCoordinationSubjectVectors` executes the two coordination cases
 through the graph fact validator. `TestVehiclePeerDiagnosisCut` runs the
 EVSE peer read vectors through publication and graph cut assembly. Four prior states

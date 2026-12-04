@@ -10,11 +10,17 @@ Drivers must publish qualified limits to enable writes. This change requires no
 migration of existing observations. Rolling it back restores scalar equality
 admission. [Thermal/HVAC contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/packs/thermal-hvac-v1.md#direct-room-temperature-setpoint-admission).
 
-The `helianthus.semantic.graph.acceptance/v1` fixture and its SHA-256 pin
-track the released graph witness correction. The graph harness reports 94
-executions, with 25 passes, zero failures and 69 document findings. All eight
-storage-coupling witnesses pass, and the harness pins six abstract subject
-checks. [Owner correction](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/387)
+The v1 graph catalog admits the kernel-owned
+`relation.storage_system_inverter@1.0.0` for physical containment from a
+current storage system to its inverter. Qualified placement requires operator
+configuration evidence. Competing containment claims put both edges in
+conflict. The graph harness reports 99 executions, with 30 passes, zero
+failures and 69 document findings. All five storage placement and eight
+storage coupling witnesses pass, and the harness pins six abstract subject
+checks. Deploy the catalog mirrors and their pins together. Existing relations
+need no migration. Roll back to a graph state before publication of any
+placement edges when restoring a catalog that lacks this definition.
+[Graph contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/392)
 
 The 0.7 graph contract uses catalog `ElementRef` identities for relation
 publication, withdrawals, cut lookup, traversal and lens reads. The ordinary
