@@ -343,6 +343,19 @@ type declaredRetirement struct {
 	id  v1.CandidateID
 }
 
+type declaredRetirementReplay struct {
+	owner    life.InstanceID
+	prepared v1.Digest
+	requests []declaredRetirement
+}
+
+func (r declaredRetirementReplay) matches(other declaredRetirementReplay) bool {
+	return r.owner == other.owner && r.prepared == other.prepared &&
+		slices.EqualFunc(r.requests, other.requests, func(a, b declaredRetirement) bool {
+			return a.id == b.id && sameFactKey(a.key, b.key)
+		})
+}
+
 // RetireOwnedDeclaredCandidate stages an exact committed declared candidate
 // for retirement. Commit checks the issuing owner and fact key.
 func (t *transaction) RetireOwnedDeclaredCandidate(key v1.FactKey, id v1.CandidateID) error {
@@ -491,7 +504,7 @@ func (t *transaction) Commit(ctx context.Context) error {
 		return err
 	}
 	if len(retirements) != 0 {
-		if err := session.svc.sealDeclaredRetirements(session, &staged.batch, retirements); err != nil {
+		if err := session.svc.sealDeclaredRetirements(session, &staged, retirements); err != nil {
 			return err
 		}
 	}
@@ -520,23 +533,30 @@ func (t *transaction) Commit(ctx context.Context) error {
 // sealDeclaredRetirements converts authorized requests into ordinary batch
 // withdrawals before journaling. An intervening publication is checked by the
 // kernel's expected semantic revision when it applies the sealed batch.
-func (s *Service) sealDeclaredRetirements(session *Session, batch *v1.PublicationBatch, requests []declaredRetirement) error {
+func (s *Service) sealDeclaredRetirements(session *Session, staged *stagedCommit, requests []declaredRetirement) error {
 	if session.delegated {
 		return &v1.Error{ID: v1.InvalidValue, Detail: "declared retirement requires an owner session"}
 	}
+	batch := &staged.batch
 	if err := batch.Validate(); err != nil {
 		return err
 	}
+	replay := declaredRetirementReplay{owner: session.id, prepared: batch.BatchDigest, requests: requests}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, _, present := s.kernels[batch.AssetID].Current()
-	if present && batch.ExpectedSemanticRevision != current.Revisions.Semantic {
+	cursor := publicationCursor(current, *batch)
+	replaying := cursor.LastSequence == batch.Sequence
+	if replaying && !s.declaredReplays[cursor.LastBatchDigest].matches(replay) {
+		return &v1.Error{ID: v1.SequenceConflict, Detail: "declared retirement replay"}
+	}
+	if !replaying && present && batch.ExpectedSemanticRevision != current.Revisions.Semantic {
 		return &v1.Error{ID: v1.RevisionConflict, Detail: "declared retirement semantic revision"}
 	}
 	issuers := s.declaredIssuers[batch.AssetID]
 	withdrawals := slices.Clone(batch.FactWithdrawals)
 	for _, request := range requests {
-		if issuers[request.id] != session.id || !hasDeclaredCandidate(current, request) {
+		if !replaying && (issuers[request.id] != session.id || !hasDeclaredCandidate(current, request)) {
 			return &v1.Error{ID: v1.InvalidValue, Detail: "declared retirement candidate, key or issuing owner"}
 		}
 		withdrawals = append(withdrawals, request.id)
@@ -548,6 +568,7 @@ func (s *Service) sealDeclaredRetirements(session *Session, batch *v1.Publicatio
 		return err
 	}
 	batch.BatchDigest = digest
+	staged.declaredReplay = replay
 	return nil
 }
 
@@ -617,6 +638,7 @@ type stagedCommit struct {
 	origin         driver.Origin
 	self           driver.InputRef
 	hasLine        bool
+	declaredReplay declaredRetirementReplay
 	ops            []identity.OperatorLink
 	formulaLineage []sources.Lineage
 }
@@ -849,7 +871,11 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	// An equal sequence is this source's accepted batch. Apply returns the
 	// historical snapshot and leaves the kernel's current member unchanged,
 	// so admission and the runtime cursor must not follow that snapshot.
-	if acceptedSequence(before, staged.batch) {
+	cursor := publicationCursor(before, staged.batch)
+	if cursor.LastSequence != "" && cursor.LastSequence == staged.batch.Sequence {
+		if len(staged.declaredReplay.requests) != 0 && !s.declaredReplays[cursor.LastBatchDigest].matches(staged.declaredReplay) {
+			return &v1.Error{ID: v1.SequenceConflict, Detail: "declared retirement replay"}
+		}
 		_, _, err := apply(kernel)
 		return err
 	}
@@ -882,6 +908,13 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 		return err
 	}
 	s.rememberDeclaredIssuers(session.id, staged.batch, before, current)
+	delete(s.declaredReplays, cursor.LastBatchDigest)
+	if len(staged.declaredReplay.requests) != 0 {
+		if s.declaredReplays == nil {
+			s.declaredReplays = make(map[v1.Digest]declaredRetirementReplay)
+		}
+		s.declaredReplays[staged.batch.BatchDigest] = staged.declaredReplay
+	}
 	session.mu.Lock()
 	session.lineages = staged.formulaLineage
 	session.factLineages = staged.declaredLineages(current)
@@ -906,15 +939,13 @@ func (s *Service) publicationMono() (v1.MonotonicPoint, error) {
 	return s.liveMono()
 }
 
-// acceptedSequence reports that this source's cursor already accepted the
-// batch sequence. The kernel then replays that digest or rejects a conflict.
-func acceptedSequence(current v1.Snapshot, batch v1.PublicationBatch) bool {
+func publicationCursor(current v1.Snapshot, batch v1.PublicationBatch) v1.PublicationCursor {
 	for _, cursor := range current.Cursors {
 		if cursor.SourceID == batch.SourceID && cursor.SourceEpochID == batch.SourceEpochID && cursor.DriverGeneration == batch.DriverGeneration {
-			return cursor.LastSequence == batch.Sequence
+			return cursor
 		}
 	}
-	return false
+	return v1.PublicationCursor{}
 }
 
 func cursorSequence(snap v1.Snapshot, spec SessionSpec) uint64 {

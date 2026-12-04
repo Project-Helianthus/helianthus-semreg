@@ -141,6 +141,8 @@ type Service struct {
 	bridge       driver.BridgeID
 
 	declaredIssuers map[v1.AssetID]map[v1.CandidateID]life.InstanceID
+	// Sealed cursor digests identify the accepted prepared retirement requests.
+	declaredReplays map[v1.Digest]declaredRetirementReplay
 }
 
 // placedNode is one node this runtime allocated for the installation.

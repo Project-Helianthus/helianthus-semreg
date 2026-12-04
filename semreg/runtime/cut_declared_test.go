@@ -54,12 +54,17 @@ func TestHostRetiresOwnedDeclaredCandidate(t *testing.T) {
 			name = "successor epoch"
 		}
 		t.Run(name, func(t *testing.T) {
-			testOwnedDeclaredTakeover(t, recovered)
+			t.Run("committed outcome", func(t *testing.T) {
+				testOwnedDeclaredTakeover(t, recovered, false)
+			})
+			t.Run("pending outcome", func(t *testing.T) {
+				testOwnedDeclaredTakeover(t, recovered, true)
+			})
 		})
 	}
 }
 
-func testOwnedDeclaredTakeover(t *testing.T, recovered bool) {
+func testOwnedDeclaredTakeover(t *testing.T, recovered, failOutcome bool) {
 	ctx := context.Background()
 	clock := newTestClock()
 	svc := openService(t, clock)
@@ -259,9 +264,23 @@ func testOwnedDeclaredTakeover(t *testing.T, recovered bool) {
 	tx = begin(owner)
 	retire(tx, targetKey, targetID)
 	stage(tx, replacementBatch)
-	if err := tx.Commit(ctx); err != nil {
+	prepared := *tx.(*hostTransaction).PublicationTransaction.(*transaction).batch
+	if failOutcome {
+		svc.recovery.beforeApply = func() {
+			store.mu.Lock()
+			store.openFail = 1
+			store.mu.Unlock()
+		}
+	}
+	err = tx.Commit(ctx)
+	if failOutcome {
+		if err == nil || !strings.Contains(err.Error(), "outcome write failed") {
+			t.Fatalf("commit error = %v, want an outcome write failure", err)
+		}
+	} else if err != nil {
 		t.Fatal(err)
 	}
+	svc.recovery.beforeApply = nil
 	after := assetSnap(t, svc, owner.spec.Asset)
 	replacementID := v1.CandidateID(scopedID(owner.spec, string(replacement.CandidateID)))
 	if !candidateGone(initial, after, targetID, "1") || factCandidate(after, replacementID, "2") == nil {
@@ -273,6 +292,43 @@ func testOwnedDeclaredTakeover(t *testing.T, recovered bool) {
 				t.Fatalf("commit changed unrelated candidate %s", prior.CandidateID)
 			}
 		}
+	}
+	checkState(true)
+
+	replay := func(session *Session, batch v1.PublicationBatch, key v1.FactKey) error {
+		t.Helper()
+		tx, err := session.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		retire(tx, key, targetID)
+		stage(tx, batch)
+		return tx.Commit(ctx)
+	}
+	position := svc.positionUnsafe()
+	if err := replay(owner, prepared, targetKey); err != nil {
+		t.Fatalf("exact retirement replay: %v", err)
+	}
+	if svc.recovery.pending != nil {
+		t.Fatal("retirement replay left the accepted outcome pending")
+	}
+	changed := prepared
+	changed.BatchID = "batch:conflicting-retirement-replay"
+	changed.BatchDigest, err = changed.ComputedDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range []error{
+		replay(owner, changed, targetKey),
+		replay(owner, prepared, siblingKey),
+		replay(otherDriver, prepared, targetKey),
+	} {
+		if v1.ErrorIdentifier(err) != v1.SequenceConflict {
+			t.Fatalf("conflicting retirement replay error = %v", err)
+		}
+	}
+	if svc.positionUnsafe() != position || assetSnap(t, svc, owner.spec.Asset).SnapshotID != after.SnapshotID {
+		t.Fatal("retirement replay changed the member or cursor")
 	}
 	checkState(true)
 
