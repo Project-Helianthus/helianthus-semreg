@@ -25,6 +25,11 @@ type gvReadInput struct {
 	Findings     json.RawMessage          `json:"findings,omitempty"`
 }
 
+type gvSumInput struct {
+	gvReadInput
+	LensResult json.RawMessage `json:"lens_result,omitempty"`
+}
+
 type gvReadRequest struct {
 	CutID       *semreg.Digest           `json:"cut_id,omitempty"`
 	Kind        *semreg.DefinitionID     `json:"kind,omitempty"`
@@ -217,28 +222,105 @@ func runRetrieveLens(c *vectorCase) {
 	if !c.verdict(err) {
 		return
 	}
+	if len(c.expect.Read) != 0 {
+		if expected, ok := gvAny(c.t, c.expect.Read).(map[string]any); ok {
+			if pages, ok := expected["pages"]; ok {
+				delete(expected, "pages")
+				c.compareLensPages(store, input, request, snapshots, result, pages, expected)
+				return
+			}
+		}
+	}
 	c.compareRead(result)
+}
+
+func (c *vectorCase) compareLensPages(store *graph.CutStore, input gvReadInput, request gvReadRequest, snapshots []semreg.Snapshot, page graph.LensResult, pages any, expected map[string]any) {
+	c.t.Helper()
+	wantPages, ok := pages.([]any)
+	if !ok || len(wantPages) < 2 {
+		c.t.Fatal("paginated read must describe at least two pages")
+	}
+
+	unpagedRequest := request
+	unpagedRequest.PageSize = graph.MaxPageSize
+	unpagedRequest.PageToken = ""
+	unpaged, err := c.retrieveLens(store, input, unpagedRequest, snapshots)
+	if err != nil {
+		c.t.Fatalf("unpaged read: %v", err)
+	}
+	if unpaged.NextPage != nil || !gvSameJSON(c.t, unpaged, expected) {
+		c.t.Error("unpaged read differs from the vector")
+	}
+
+	var resources []graph.LensResource
+	members := map[string]map[string]bool{}
+	for i, want := range wantPages {
+		if !gvSameJSON(c.t, page, want) {
+			c.t.Errorf("page %d differs from the vector", i+1)
+		}
+		if page.Cut.CutID != unpaged.Cut.CutID {
+			c.t.Errorf("page %d served a different cut", i+1)
+		}
+		resources = append(resources, page.Resources...)
+		c.collectLensMembers(members, page)
+		if i == len(wantPages)-1 {
+			if page.NextPage != nil {
+				c.t.Error("terminal page has a continuation")
+			}
+			break
+		}
+		if page.NextPage == nil || *page.NextPage == "" {
+			c.t.Fatalf("page %d has no continuation", i+1)
+		}
+		request.PageToken = *page.NextPage
+		page, err = c.retrieveLens(store, input, request, snapshots)
+		if err != nil {
+			c.t.Fatalf("page %d: %v", i+2, err)
+		}
+	}
+	if !gvSameJSON(c.t, resources, unpaged.Resources) {
+		c.t.Error("joined page resources differ from the unpaged read")
+	}
+	unpagedMembers := map[string]map[string]bool{}
+	c.collectLensMembers(unpagedMembers, unpaged)
+	if !gvSameJSON(c.t, members, unpagedMembers) {
+		c.t.Error("union of page records differs from the unpaged read")
+	}
+}
+
+// Each top-level collection contributes records to the union. A record such
+// as a relation can occur on more than one page.
+func (c *vectorCase) collectLensMembers(union map[string]map[string]bool, result graph.LensResult) {
+	c.t.Helper()
+	for field, value := range gvObject(c.t, gvMarshal(c.t, result)) {
+		records, ok := value.([]any)
+		if !ok || len(records) == 0 {
+			continue
+		}
+		if union[field] == nil {
+			union[field] = map[string]bool{}
+		}
+		for _, record := range records {
+			union[field][string(gvCanonical(c.t, record))] = true
+		}
+	}
 }
 
 func runSumMembers(c *vectorCase) {
 	c.t.Helper()
-	input := c.readInput()
-	snapshots, err := c.readSnapshots(input.Snapshots)
-	if err != nil {
-		c.verdict(err)
-		return
+	var input gvSumInput
+	if err := gvStrict(c.vector.Input, &input); err != nil {
+		c.t.Fatalf("decode sum input: %v", err)
 	}
-	store, err := c.retainRead(input, snapshots)
+	if (input.Snapshots == nil) == (len(input.LensResult) == 0) || len(input.Request) == 0 {
+		c.t.Fatal("a sum requires a request and exactly one of member snapshots or a lens result")
+	}
+	result, err := c.sumLens(input)
 	if err != nil {
 		c.verdict(err)
 		return
 	}
 	request := c.readRequest(input.Request)
-	result, err := c.retrieveLens(store, input, request, snapshots)
-	if err != nil {
-		c.verdict(err)
-		return
-	}
 	fact, err := semreg.Decode[semreg.DefinitionRef](request.Fact)
 	c.checkRecord("sum fact", request.Fact, err, false)
 	if err != nil {
@@ -250,6 +332,28 @@ func runSumMembers(c *vectorCase) {
 		return
 	}
 	c.compareRead(sum)
+}
+
+func (c *vectorCase) sumLens(input gvSumInput) (graph.LensResult, error) {
+	c.t.Helper()
+	if len(input.LensResult) != 0 {
+		if input.Completeness != "" || input.NotIncluded != nil || len(input.Findings) != 0 {
+			c.t.Fatal("a supplied lens result cannot include snapshot assembly fields")
+		}
+		result, err := semreg.Decode[graph.LensResult](input.LensResult)
+		c.checkRecord("sum lens result", input.LensResult, err, false)
+		return result, err
+	}
+	snapshots, err := c.readSnapshots(input.Snapshots)
+	if err != nil {
+		return graph.LensResult{}, err
+	}
+	store, err := c.retainRead(input.gvReadInput, snapshots)
+	if err != nil {
+		return graph.LensResult{}, err
+	}
+	request := c.readRequest(input.Request)
+	return c.retrieveLens(store, input.gvReadInput, request, snapshots)
 }
 
 func runProject(c *vectorCase) {

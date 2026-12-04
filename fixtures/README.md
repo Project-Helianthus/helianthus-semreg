@@ -420,7 +420,7 @@ authority.
 
 [`v1/graph-acceptance-vectors.json`](v1/graph-acceptance-vectors.json) is the
 `helianthus.semantic.graph.acceptance/v1` document copied byte for byte from the
-merged [ZR02 graph owner contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/383).
+merged [ZR07 owner correction](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/387).
 `TestGraphAcceptanceVectorsPin` in `semreg/v1/graph` checks the fixture
 digest. The document records the catalog digest of the pinned catalog copy.
 The active graph vectors use the synchronized digest in the header and lens
@@ -437,11 +437,17 @@ EVSE peer read vectors through publication and graph cut assembly. Four prior st
 register the catalog with stated `set_disposition` mutations, each setting
 one member entry to `unknown` with no plane, a reason and a tracking issue;
 the harness applies them to a copy of the pinned catalog.
-`TestGraphAcceptanceVectors` executes every other vector by identifier through the
-public API; it adds only members the document leaves out, omits a present
-empty graph collection, and decodes every record strictly. All records are
-synthetic: they prove no native fact,
-qualification, route or authority.
+`TestGraphAcceptanceVectors` executes every other vector by identifier through
+the public API. It adds only members the document leaves out, omits a present
+empty graph collection, and decodes every record strictly. The storage-coupling
+vectors `G-POS-REL-7`, `G-POS-REL-8`, `G-NEG-REL-6`, `G-NEG-REL-7`,
+`G-NEG-REL-8`, `G-POS-RET-6`, `G-POS-RET-7` and `G-POS-RET-8` pass.
+For `G-POS-RET-1` the harness follows the continuation, compares both typed
+pages, and checks their ordered resources and record union against the unpaged
+read. For the SUM-5 witness in `G-NEG-SUM-4`, it passes the supplied typed lens
+result to `graph.SumMembers` and verifies the `mixed_sign_reference` refusal.
+All records are synthetic and establish no native fact, qualification, route
+or authority.
 
 [`v1/certification-origin-vectors.json`](v1/certification-origin-vectors.json) holds
 the `helianthus.semreg.certification-origin-vectors/v1` vectors of the declared
