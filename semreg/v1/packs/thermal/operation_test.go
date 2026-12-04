@@ -185,12 +185,18 @@ func TestPublishedThermalConstraintsGateOperationAdmission(t *testing.T) {
 				t.Fatalf("matching constraint admission: %v authority calls %d", err, calls)
 			}
 		})
-		t.Run(string(operationID)+"/published-but-non-admitting", func(t *testing.T) {
+		t.Run(string(operationID)+"/different-published-value", func(t *testing.T) {
 			fixture := newThermalFixtureWith(t, operationID, func(capability *semreg.CapabilityInstance) {
 				capability.Constraints[0].Value = alternativeValue(capability.Constraints[0].Value)
 			})
 			calls := 0
 			_, err := fixture.kernel.Admit(fixture.snapshot, fixture.current, fixture.intent, operation.AuthorityResolverFunc(func(operation.Intent, operation.Route, semreg.EvaluationContext) error { calls++; return nil }))
+			if operationID == "thermal.operation.set_temperature" {
+				if err != nil || calls != 1 {
+					t.Fatalf("changed zone target admission: %v authority calls %d", err, calls)
+				}
+				return
+			}
 			requireID(t, err, semreg.AmbiguousRoute)
 			if calls != 0 {
 				t.Fatalf("authority called before constraint route rejection: %d", calls)

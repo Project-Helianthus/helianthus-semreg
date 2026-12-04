@@ -21,6 +21,31 @@ const (
 	kindNoContact
 )
 
+func zoneSetpointLimits(snap semreg.Snapshot, sel Selection, route driver.SettingRoute) *routeRefusal {
+	limits := route.Limits
+	if limits != nil && limits.Min != nil && limits.Max != nil {
+		return directRoomLimits(sel, route)
+	}
+	// Older routes can admit the published scalar without a complete range.
+	// A step requires an aligned minimum and complete qualified limits.
+	if limits != nil && (limits.Step != nil || route.Validate() != nil) {
+		return failed(ReasonRouteMismatch)
+	}
+	for _, capability := range snap.Capabilities {
+		if capability.InstanceID != route.Route.CapabilityInstance {
+			continue
+		}
+		for _, field := range capability.Constraints {
+			observed, target := field.Value.Quantity, sel.Value.Quantity
+			if field.ID == route.For.Key.FactID && observed != nil && target != nil &&
+				observed.Unit == target.Unit && compareDecimal(observed.Number, target.Number) == 0 {
+				return outsideLimit(sel, limits)
+			}
+		}
+	}
+	return failed(ReasonRouteMismatch)
+}
+
 func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Selection, resource semreg.ResourceID) []driver.SettingRoute {
 	setting := sel.Operation.Argument
 	phase := isEVSEPhaseCurrentOperation(sel.Operation.Ref)

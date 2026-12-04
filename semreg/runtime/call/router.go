@@ -171,7 +171,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		}
 		vehicleEffect = effect
 	}
-	directRoomSetpoint := isDirectRoomSetpointOperation(request.Operation)
+	scalarSetpoint := isScalarSetpointOperation(request.Operation)
 	addressedSetpoint := isAddressedSetpointOperation(request.Operation)
 	var scopedEffect operation.ExpectedEffect
 	if addressedSetpoint {
@@ -187,7 +187,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	}
 	if altered(request, intent) || (vehicle && !reflect.DeepEqual(intent.ExpectedEffect, vehicleEffect)) ||
 		(addressedSetpoint && !reflect.DeepEqual(intent.ExpectedEffect, scopedEffect)) ||
-		((seriesSlot || directRoomSetpoint || isDHWOverrunOperation(request.Operation)) && !reflect.DeepEqual(intent.ExpectedEffect, expectedEffect(selection.Operation, selection, string(resource)))) {
+		((seriesSlot || scalarSetpoint || isDHWOverrunOperation(request.Operation)) && !reflect.DeepEqual(intent.ExpectedEffect, expectedEffect(selection.Operation, selection, string(resource)))) {
 		return failed(ReasonOwnerAltered).result(), nil
 	}
 	qualification := ""
@@ -226,8 +226,8 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if addressedSetpoint && !addressedSetpointCurrent(snap, chosen, scopedEffect, current) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}
-	if directRoomSetpoint && (chosen.For.Subject.ID != resource || !reflect.DeepEqual(chosen.For.Key, intent.ExpectedEffect.Fact) ||
-		!directRoomOwnerQualified(snap, chosen.Route)) {
+	if scalarSetpoint && (chosen.For.Subject.ID != resource || !reflect.DeepEqual(chosen.For.Key, intent.ExpectedEffect.Fact) ||
+		!scalarSetpointOwnerQualified(snap, chosen.Route)) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}
 	limitSelection := selection
@@ -238,7 +238,9 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if phase && selection.Value.Boolean != nil && *selection.Value.Boolean {
 		limitSelection.Value = indexArgs(request.Arguments)[selection.Operation.Parameters[0].ID].Value
 	}
-	if directRoomSetpoint {
+	if isZoneSetpointOperation(request.Operation) {
+		refusal = zoneSetpointLimits(snap, limitSelection, chosen)
+	} else if scalarSetpoint {
 		refusal = directRoomLimits(limitSelection, chosen)
 	} else {
 		refusal = outsideLimit(limitSelection, chosen.Limits)
@@ -257,8 +259,8 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if !scopedDispatchCurrent(chosen, snap, recheck, request, selection, resource, scopedEffect, vehicleEffect, r.now) {
 		return failed(ReasonGuardChanged).result(), nil
 	}
-	if directRoomSetpoint && (!scopedRouteStillCurrent(chosen, recheck, request, selection, resource) ||
-		!directRoomOwnerQualified(recheck.Snapshots[0], chosen.Route)) {
+	if scalarSetpoint && (!scopedRouteStillCurrent(chosen, recheck, request, selection, resource) ||
+		!scalarSetpointOwnerQualified(recheck.Snapshots[0], chosen.Route)) {
 		return failed(ReasonGuardChanged).result(), nil
 	}
 	exec, found, exact := r.registry.Lookup(chosen)
@@ -553,7 +555,7 @@ func resourceOf(snap semreg.Snapshot, request driver.OperationRequest, selection
 					vehicleTopology(snap, request.Operation, *service.Resource) == (vehiclePath{})) {
 				return "", failed(ReasonRouteMismatch)
 			}
-			if (energymanagement.IsSeriesSlotOperation(selection.Operation.Ref) || isDirectRoomSetpointOperation(selection.Operation.Ref) || isAddressedSetpointOperation(selection.Operation.Ref) || isHVACModeOperation(selection.Operation.Ref) || isDHWOverrunOperation(selection.Operation.Ref)) &&
+			if (energymanagement.IsSeriesSlotOperation(selection.Operation.Ref) || isScalarSetpointOperation(selection.Operation.Ref) || isAddressedSetpointOperation(selection.Operation.Ref) || isHVACModeOperation(selection.Operation.Ref) || isDHWOverrunOperation(selection.Operation.Ref)) &&
 				(snap.AssetID != request.AssetID || service.Definition != selection.Operation.Service) {
 				return "", failed(ReasonRouteMismatch)
 			}
@@ -563,12 +565,17 @@ func resourceOf(snap semreg.Snapshot, request driver.OperationRequest, selection
 	return "", unavailable(ReasonServiceMissing)
 }
 
-func isDirectRoomSetpointOperation(ref semreg.DefinitionRef) bool {
-	return ref.Pack.ID == "helianthus.pack.thermal" && ref.Pack.Version == "1.0.0" &&
-		ref.Version == "1.0.0" && ref.ID == "thermal.room.operation_set_temperature"
+func isScalarSetpointOperation(ref semreg.DefinitionRef) bool {
+	return isZoneSetpointOperation(ref) || (ref.Pack.ID == "helianthus.pack.thermal" && ref.Pack.Version == "1.0.0" &&
+		ref.Version == "1.0.0" && ref.ID == "thermal.room.operation_set_temperature")
 }
 
-func directRoomOwnerQualified(snap semreg.Snapshot, route operation.Route) bool {
+func isZoneSetpointOperation(ref semreg.DefinitionRef) bool {
+	return ref.Pack.ID == "helianthus.pack.thermal" && ref.Pack.Version == "1.0.0" &&
+		ref.Version == "1.0.0" && ref.ID == "thermal.operation.set_temperature"
+}
+
+func scalarSetpointOwnerQualified(snap semreg.Snapshot, route operation.Route) bool {
 	var serviceQualified, capabilityQualified bool
 	for _, service := range snap.Services {
 		if service.InstanceID == route.ServiceInstance {
