@@ -182,6 +182,34 @@ func TestServicesCapabilitiesAndConcurrentAccess(t *testing.T) {
 	}
 }
 
+func TestDirectRoomSetpointConstraintAcceptsOnlyItsTypedArgument(t *testing.T) {
+	validator := New()
+	capability := validCapability(directRoomSetpointCapability)
+	value := alternativeValue(capability.Constraints[0].Value)
+	valid := semreg.TypedField{ID: directRoomSetpointValue, Value: value}
+	if err := validator.MatchConstraints(capability, []semreg.TypedField{valid}); err != nil {
+		t.Fatal(err)
+	}
+	wrongUnit := valid
+	quantity := *value.Quantity
+	quantity.Unit = "unit.one"
+	wrongUnit.Value.Quantity = &quantity
+	wrongField := valid
+	wrongField.ID = heatingSetpointValue
+	wrongKind := valid
+	wrongKind.Value = semreg.Value{Kind: semreg.ValueBoolean, Boolean: new(bool)}
+	for name, fields := range map[string][]semreg.TypedField{
+		"wrong unit": {wrongUnit}, "wrong field": {wrongField}, "wrong kind": {wrongKind},
+		"missing argument": {}, "duplicate argument": {valid, valid},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := validator.MatchConstraints(capability, fields); err == nil {
+				t.Fatal("invalid scalar argument admitted")
+			}
+		})
+	}
+}
+
 func validKey(spec fieldSpec) semreg.FactKey {
 	name := "identity"
 	dims := []semreg.Dimension{{ID: spec.dimension, Value: semreg.Value{Kind: semreg.ValueText, Text: &name}}}

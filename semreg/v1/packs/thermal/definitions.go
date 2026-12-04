@@ -63,6 +63,9 @@ const (
 const (
 	roomDimension                   semreg.DefinitionID = "thermal.dimension.room"
 	heatingSetpointDimension        semreg.DefinitionID = "thermal.dimension.heating_setpoint"
+	directRoomSetpointCapability    semreg.DefinitionID = "thermal.room.capability_set_temperature"
+	directRoomSetpointOperation     semreg.DefinitionID = "thermal.room.operation_set_temperature"
+	directRoomSetpointValue         semreg.DefinitionID = "thermal.room.setpoint_temperature_setpoint"
 	heatingSetpointValue            semreg.DefinitionID = "thermal.room.setpoint_heating_value"
 	heatingSetpointMinimum          semreg.DefinitionID = "thermal.room.setpoint_heating_minimum"
 	heatingSetpointMaximum          semreg.DefinitionID = "thermal.room.setpoint_heating_maximum"

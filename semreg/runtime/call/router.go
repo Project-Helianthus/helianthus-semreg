@@ -162,6 +162,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		}
 		vehicleEffect = effect
 	}
+	directRoomSetpoint := isDirectRoomSetpointOperation(request.Operation)
 	addressedSetpoint := isAddressedSetpointOperation(request.Operation)
 	var scopedEffect operation.ExpectedEffect
 	if addressedSetpoint {
@@ -177,7 +178,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	}
 	if altered(request, intent) || (vehicle && !reflect.DeepEqual(intent.ExpectedEffect, vehicleEffect)) ||
 		(addressedSetpoint && !reflect.DeepEqual(intent.ExpectedEffect, scopedEffect)) ||
-		(isDHWOverrunOperation(request.Operation) && !reflect.DeepEqual(intent.ExpectedEffect, expectedEffect(selection.Operation, selection, string(resource)))) {
+		((directRoomSetpoint || isDHWOverrunOperation(request.Operation)) && !reflect.DeepEqual(intent.ExpectedEffect, expectedEffect(selection.Operation, selection, string(resource)))) {
 		return failed(ReasonOwnerAltered).result(), nil
 	}
 	qualification := ""
@@ -218,6 +219,10 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if addressedSetpoint && !addressedSetpointCurrent(snap, chosen, scopedEffect, current) {
 		return failed(ReasonRouteMismatch).result(), nil
 	}
+	if directRoomSetpoint && (chosen.For.Subject.ID != resource || !reflect.DeepEqual(chosen.For.Key, intent.ExpectedEffect.Fact) ||
+		!directRoomOwnerQualified(snap, chosen.Route)) {
+		return failed(ReasonRouteMismatch).result(), nil
+	}
 	limitSelection := selection
 	phase := isEVSEPhaseCurrentOperation(selection.Operation.Ref)
 	if vehicleEffect.Fact.FactID == "evse.coordination.curve.slot_record" {
@@ -226,7 +231,12 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if phase && selection.Value.Boolean != nil && *selection.Value.Boolean {
 		limitSelection.Value = indexArgs(request.Arguments)[selection.Operation.Parameters[0].ID].Value
 	}
-	if refusal := outsideLimit(limitSelection, chosen.Limits); refusal != nil {
+	if directRoomSetpoint {
+		refusal = directRoomLimits(limitSelection, chosen)
+	} else {
+		refusal = outsideLimit(limitSelection, chosen.Limits)
+	}
+	if refusal != nil {
 		return refusal.result(), nil
 	}
 	recheck, err := r.capture.Capture(ctx, driver.Filter{Assets: []semreg.AssetID{request.AssetID}})
@@ -238,6 +248,10 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		return refusal.result(), nil
 	}
 	if !scopedDispatchCurrent(chosen, snap, recheck, request, selection, resource, scopedEffect, vehicleEffect, r.now) {
+		return failed(ReasonGuardChanged).result(), nil
+	}
+	if directRoomSetpoint && (!scopedRouteStillCurrent(chosen, recheck, request, selection, resource) ||
+		!directRoomOwnerQualified(recheck.Snapshots[0], chosen.Route)) {
 		return failed(ReasonGuardChanged).result(), nil
 	}
 	exec, found, exact := r.registry.Lookup(chosen)
@@ -532,7 +546,7 @@ func resourceOf(snap semreg.Snapshot, request driver.OperationRequest, selection
 					vehicleTopology(snap, request.Operation, *service.Resource) == (vehiclePath{})) {
 				return "", failed(ReasonRouteMismatch)
 			}
-			if (isAddressedSetpointOperation(selection.Operation.Ref) || isHVACModeOperation(selection.Operation.Ref) || isDHWOverrunOperation(selection.Operation.Ref)) &&
+			if (isDirectRoomSetpointOperation(selection.Operation.Ref) || isAddressedSetpointOperation(selection.Operation.Ref) || isHVACModeOperation(selection.Operation.Ref) || isDHWOverrunOperation(selection.Operation.Ref)) &&
 				(snap.AssetID != request.AssetID || service.Definition != selection.Operation.Service) {
 				return "", failed(ReasonRouteMismatch)
 			}
@@ -540,6 +554,26 @@ func resourceOf(snap semreg.Snapshot, request driver.OperationRequest, selection
 		}
 	}
 	return "", unavailable(ReasonServiceMissing)
+}
+
+func isDirectRoomSetpointOperation(ref semreg.DefinitionRef) bool {
+	return ref.Pack.ID == "helianthus.pack.thermal" && ref.Pack.Version == "1.0.0" &&
+		ref.Version == "1.0.0" && ref.ID == "thermal.room.operation_set_temperature"
+}
+
+func directRoomOwnerQualified(snap semreg.Snapshot, route operation.Route) bool {
+	var serviceQualified, capabilityQualified bool
+	for _, service := range snap.Services {
+		if service.InstanceID == route.ServiceInstance {
+			serviceQualified = service.Qualification == semreg.QualificationQualified && service.Availability == semreg.AvailabilityAvailable
+		}
+	}
+	for _, capability := range snap.Capabilities {
+		if capability.InstanceID == route.CapabilityInstance {
+			capabilityQualified = capability.Qualification == semreg.QualificationQualified && capability.Availability == semreg.AvailabilityAvailable
+		}
+	}
+	return serviceQualified && capabilityQualified
 }
 
 func altered(request driver.OperationRequest, intent operation.Intent) bool {

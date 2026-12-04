@@ -8,6 +8,35 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
+func directRoomLimits(sel Selection, route driver.SettingRoute) *routeRefusal {
+	const kelvin = "unit.kelvin"
+	limits := route.Limits
+	if limits == nil || route.Validate() != nil || limits.Min == nil || limits.Max == nil ||
+		limits.Min.Unit != kelvin || limits.Max.Unit != kelvin ||
+		compareDecimal(limits.Min.Number, limits.Max.Number) > 0 {
+		return failed(ReasonRouteMismatch)
+	}
+	if refusal := outsideLimit(sel, limits); refusal != nil || limits.Step == nil {
+		return refusal
+	}
+	if limits.Step.Unit != kelvin || compareDecimal(limits.Step.Number, semreg.Decimal{Coefficient: "0"}) <= 0 {
+		return failed(ReasonRouteMismatch)
+	}
+	// The driver publishes the aligned minimum. Use exact decimal arithmetic
+	// to test the grid without rounding the requested temperature.
+	value := decimalRat(sel.Value.Quantity.Number)
+	offset := value.Sub(value, decimalRat(limits.Min.Number))
+	if !offset.Quo(offset, decimalRat(limits.Step.Number)).IsInt() {
+		return failed(limitReason("step", *limits.Step, limits.Origin))
+	}
+	return nil
+}
+
+func decimalRat(number semreg.Decimal) *big.Rat {
+	value, _ := new(big.Rat).SetString(number.Coefficient + "e" + strconv.FormatInt(int64(number.Exponent10), 10))
+	return value
+}
+
 func outsideLimit(sel Selection, limits *driver.ValueLimits) *routeRefusal {
 	if sel.Release || limits == nil || sel.Value.Kind != semreg.ValueQuantity || sel.Value.Quantity == nil {
 		return nil

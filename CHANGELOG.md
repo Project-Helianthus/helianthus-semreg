@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+Thermal/HVAC v1 now admits a changed direct room setpoint through the ordinary
+router when the exact, current qualified setting owner supplies both inclusive
+kelvin bounds and any applicable step. The existing scalar observation remains
+valid and the effect compares the requested value with confirming readback.
+Drivers must publish qualified limits to enable writes. This change requires no
+migration of existing observations. Rolling it back restores scalar equality
+admission. [Thermal/HVAC contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/packs/thermal-hvac-v1.md#direct-room-temperature-setpoint-admission).
+
 The `helianthus.semantic.graph.acceptance/v1` fixture and its SHA-256 pin
 track the released graph witness correction. The graph harness reports 94
 executions, with 25 passes, zero failures and 69 document findings. All eight
