@@ -233,6 +233,23 @@ func wireCollectionErrors(node jsonNode, element reflect.Type) []error {
 				if !present || len(errs) != 0 {
 					break
 				}
+				// A historical pack reference and an owner-tagged reference
+				// contribute the same key even during partial wire validation.
+				if field.Type == reflect.TypeOf(ElementRef{}) {
+					encoded, err := json.Marshal(jsonNodeValue(member))
+					if err != nil {
+						break
+					}
+					normalized, err := Decode[ElementRef](encoded)
+					if err != nil {
+						break
+					}
+					canonical, err := CanonicalJSON(normalized)
+					if err != nil {
+						break
+					}
+					member, _, _ = parseJSON(canonical)
+				}
 				projection.object = append(projection.object, jsonMember{name, member})
 			}
 			if len(projection.object) != len(fields) {

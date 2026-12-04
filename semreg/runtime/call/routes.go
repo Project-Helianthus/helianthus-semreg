@@ -112,7 +112,7 @@ func admittedEVSEPhase(snap semreg.Snapshot, operation semreg.DefinitionRef, pha
 	definition.ID = "evse.relation.connector_phase"
 	var connector semreg.ResourceID
 	for _, relation := range snap.Relations {
-		if relation.Definition == definition && relation.To == phase && relation.State == semreg.LinkQualified {
+		if relation.Definition == semreg.PackElement(definition) && relation.To == phase && relation.State == semreg.LinkQualified {
 			if connector != "" {
 				return false
 			}

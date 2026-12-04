@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -40,11 +41,13 @@ func (f gvFinding) explains(err error) bool {
 }
 
 const (
-	gvRuleOrigin      = "kernel.md OriginRef: operator, automation and projection origins omit native source fields"
-	gvRuleDefinition  = "graph.md section 7.2: a relation instance or absence statement names its definition by a DefinitionRef (pack, id, version), not by an owner-tagged catalog reference"
-	gvRuleDecimal     = "serialization.md canonical decimal: a non-zero coefficient has no leading zero and does not end in zero"
-	gvRuleSnapshotID  = "kernel.md Snapshot identity: the snapshot identifier digests an empty retained_observations member that the kernel wire form and every kernel acceptance vector omit"
-	gvRuleAbbreviated = "kernel.md Snapshot identity: a read snapshot that omits the kernel contract identifies the abbreviated object, which is not the kernel snapshot the identifier must digest"
+	gvRuleOrigin         = "kernel.md OriginRef: operator, automation and projection origins omit native source fields"
+	gvRuleDecimal        = "serialization.md canonical decimal: a non-zero coefficient has no leading zero and does not end in zero"
+	gvRuleSnapshotID     = "kernel.md Snapshot identity: the snapshot identifier digests an empty retained_observations member that the kernel wire form and every kernel acceptance vector omit"
+	gvRuleAbbreviated    = "kernel.md Snapshot identity: a read snapshot that omits the kernel contract identifies the abbreviated object, which is not the kernel snapshot the identifier must digest"
+	gvRuleResourceOrder  = "serialization.md Array ordering: snapshot resources are ordered by resource_id"
+	gvRuleSymbolObject   = "kernel.md Symbol: the value of symbol is an object"
+	gvRuleRelationOrigin = "graph.md RelationInstance: a relation in a kernel snapshot requires origin"
 )
 
 // gvRecordFindings walks one document record (a batch, a snapshot or an
@@ -83,6 +86,12 @@ func gvWalkFindings(t *testing.T, node any, path string, findings *[]gvFinding) 
 
 func gvObjectFindings(t *testing.T, object map[string]any, path string) []gvFinding {
 	var out []gvFinding
+	if object["kind"] == "symbol" && object["symbol"] != nil {
+		if _, ok := object["symbol"].(map[string]any); !ok {
+			out = append(out, gvFinding{rule: gvRuleSymbolObject, path: path + ".symbol",
+				error: semreg.InvalidValue, detail: "object token"})
+		}
+	}
 	// An OriginRef is the object that carries origin_id and kind.
 	if _, ok := object["origin_id"].(string); ok {
 		switch kind, _ := object["kind"].(string); kind {
@@ -92,15 +101,6 @@ func gvObjectFindings(t *testing.T, object map[string]any, path string) []gvFind
 					out = append(out, gvFinding{rule: gvRuleOrigin, path: path + "." + member,
 						error: semreg.InvalidValue, detail: "non-native origin path"})
 				}
-			}
-		}
-	}
-	// A definition reference written with an owner instead of a pack.
-	if definition, ok := object["definition"].(map[string]any); ok {
-		if _, owner := definition["owner"]; owner {
-			if _, pack := definition["pack"]; !pack {
-				out = append(out, gvFinding{rule: gvRuleDefinition, path: path + ".definition",
-					error: semreg.MissingMember, detail: "pack"})
 			}
 		}
 	}
@@ -114,6 +114,7 @@ func gvObjectFindings(t *testing.T, object map[string]any, path string) []gvFind
 	// A snapshot whose identifier is the digest over an empty
 	// retained_observations member and not over the record without it.
 	if id, ok := object["snapshot_id"].(string); ok {
+		out = append(out, gvSnapshotGraphFindings(object, path)...)
 		if retained, present := object["retained_observations"].([]any); present && len(retained) == 0 {
 			with := gvWithout(object, "snapshot_id")
 			without := gvWithout(with, "retained_observations")
@@ -128,6 +129,39 @@ func gvObjectFindings(t *testing.T, object map[string]any, path string) []gvFind
 		if gvAbbreviatedRead(object) && string(gvDigestJSON(t, gvWithout(object, "snapshot_id"))) == id {
 			out = append(out, gvFinding{rule: gvRuleAbbreviated, path: path + ".snapshot_id",
 				error: semreg.DigestMismatch, detail: "snapshot identity"})
+		}
+	}
+	return out
+}
+
+var gvResourceID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}$`)
+
+func gvSnapshotGraphFindings(snapshot map[string]any, path string) []gvFinding {
+	var out []gvFinding
+	resources, _ := snapshot["resources"].([]any)
+	var previous string
+	for i, item := range resources {
+		resource, _ := item.(map[string]any)
+		id, _ := resource["resource_id"].(string)
+		if !gvResourceID.MatchString(id) {
+			continue
+		}
+		if id < previous {
+			out = append(out, gvFinding{rule: gvRuleResourceOrder, path: fmt.Sprintf("%s.resources[%d].resource_id", path, i),
+				error: semreg.NoncanonicalOrder, detail: "graph collection"})
+		}
+		previous = id
+	}
+	// An abbreviated read may omit relation origins for harness completion.
+	if snapshot["contract"] != string(semreg.ContractKernelV1) {
+		return out
+	}
+	relations, _ := snapshot["relations"].([]any)
+	for i, item := range relations {
+		relation, ok := item.(map[string]any)
+		if _, present := relation["origin"]; ok && !present {
+			out = append(out, gvFinding{rule: gvRuleRelationOrigin, path: fmt.Sprintf("%s.relations[%d].origin", path, i),
+				error: semreg.MissingMember, detail: "origin"})
 		}
 	}
 	return out
@@ -228,7 +262,7 @@ func TestGraphVectorDocumentRules(t *testing.T) {
 		{"derived origin with source", `{"origin":{"origin_id":"o","kind":"derived","source_id":"s","evidence":[]}}`, nil},
 		{"kind without origin_id", `{"kind":"operator","source_id":"s"}`, nil},
 		{"pack definition", `{"definition":{"pack":{"id":"p","version":"1.0.0"},"id":"d","version":"1.0.0"}}`, nil},
-		{"owner definition", `{"definition":{"owner":{"kind":"core","contract":"c"},"id":"d","version":"1.0.0"}}`, []string{gvRuleDefinition}},
+		{"owner definition", `{"definition":{"owner":{"kind":"core","contract":"helianthus.semantic.kernel/v1"},"id":"relation.storage_coupling","version":"1.0.0"}}`, nil},
 		{"canonical decimal", `{"value":{"coefficient":"15","exponent10":2}}`, nil},
 		{"negative canonical decimal", `{"value":{"coefficient":"-15","exponent10":0}}`, nil},
 		{"zero decimal", `{"value":{"coefficient":"0","exponent10":0}}`, nil},
@@ -397,4 +431,50 @@ func gvErrorFor(t *testing.T, record string) error {
 		t.Fatal("the kernel accepted an operator origin with a native source field")
 	}
 	return err
+}
+
+func TestGraphVectorGraphWireDocumentRules(t *testing.T) {
+	cases := []struct {
+		name   string
+		record string
+		want   gvFinding
+	}{
+		{"descending resource IDs", `{"snapshot_id":"fixture","resources":[{"resource_id":"r:z"},{"resource_id":"r:a"}]}`,
+			gvFinding{gvRuleResourceOrder, "$.resources[1].resource_id", semreg.NoncanonicalOrder, "graph collection"}},
+		{"ascending resource IDs", `{"snapshot_id":"fixture","resources":[{"resource_id":"r:a","kind":"kind.z"},{"resource_id":"r:z","kind":"kind.a"}]}`, gvFinding{}},
+		{"duplicate ID has its own refusal", `{"snapshot_id":"fixture","resources":[{"resource_id":"r:a"},{"resource_id":"r:a"}]}`, gvFinding{}},
+		{"resource ID must be a string", `{"snapshot_id":"fixture","resources":[{"resource_id":"r:z"},{"resource_id":12}]}`, gvFinding{}},
+		{"malformed resource ID", `{"snapshot_id":"fixture","resources":[{"resource_id":"r:z"},{"resource_id":"r a"}]}`, gvFinding{}},
+		{"overlong resource ID", `{"snapshot_id":"fixture","resources":[{"resource_id":"r:z"},{"resource_id":"` + strings.Repeat("a", 257) + `"}]}`, gvFinding{}},
+		{"different collection", `{"snapshot_id":"fixture","other":[{"resource_id":"r:z"},{"resource_id":"r:a"}]}`, gvFinding{}},
+		{"no snapshot ID", `{"resources":[{"resource_id":"r:z"},{"resource_id":"r:a"}]}`, gvFinding{}},
+		{"symbol string", `{"value":{"kind":"symbol","symbol":"absent"}}`,
+			gvFinding{gvRuleSymbolObject, "$.value.symbol", semreg.InvalidValue, "object token"}},
+		{"symbol object", `{"value":{"kind":"symbol","symbol":{"namespace":"pv.symbol.fault","token":"absent","known":true}}}`, gvFinding{}},
+		{"different discriminant", `{"value":{"kind":"text","symbol":"absent"}}`, gvFinding{}},
+		{"different value member", `{"value":{"kind":"symbol","text":"absent"}}`, gvFinding{}},
+		{"null symbol has its own refusal", `{"value":{"kind":"symbol","symbol":null}}`, gvFinding{}},
+		{"missing relation origin", `{"snapshot_id":"fixture","contract":"helianthus.semantic.kernel/v1","relations":[{}]}`,
+			gvFinding{gvRuleRelationOrigin, "$.relations[0].origin", semreg.MissingMember, "origin"}},
+		{"present relation origin", `{"snapshot_id":"fixture","contract":"helianthus.semantic.kernel/v1","relations":[{"origin":{}}]}`, gvFinding{}},
+		{"null origin has its own refusal", `{"snapshot_id":"fixture","contract":"helianthus.semantic.kernel/v1","relations":[{"origin":null}]}`, gvFinding{}},
+		{"abbreviated relation", `{"snapshot_id":"fixture","relations":[{}]}`, gvFinding{}},
+		{"different contract", `{"snapshot_id":"fixture","contract":"helianthus.example/v1","relations":[{}]}`, gvFinding{}},
+		{"different snapshot collection", `{"snapshot_id":"fixture","contract":"helianthus.semantic.kernel/v1","resources":[{}]}`, gvFinding{}},
+		{"relation must be an object", `{"snapshot_id":"fixture","contract":"helianthus.semantic.kernel/v1","relations":[null]}`, gvFinding{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			findings := gvRecordFindings(t, json.RawMessage(tc.record))
+			if tc.want == (gvFinding{}) {
+				if len(findings) != 0 {
+					t.Fatalf("unexpected findings %+v", findings)
+				}
+				return
+			}
+			if len(findings) != 1 || findings[0] != tc.want {
+				t.Fatalf("findings = %+v, want %+v", findings, tc.want)
+			}
+		})
+	}
 }

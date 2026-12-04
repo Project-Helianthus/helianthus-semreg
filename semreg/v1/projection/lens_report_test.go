@@ -54,7 +54,7 @@ func arrayStringRef() semreg.DefinitionRef {
 }
 
 func coherentKey() semreg.RelationKey {
-	return semreg.RelationKey{Definition: arrayStringRef(), From: "resource:array", To: "resource:string"}
+	return semreg.RelationKey{Definition: semreg.PackElement(arrayStringRef()), From: "resource:array", To: "resource:string"}
 }
 
 func lensRelation(key semreg.RelationKey, asset semreg.AssetID, coherence graph.RelationCoherence) graph.LensRelation {
@@ -255,12 +255,12 @@ func TestLensReportCitationKey(t *testing.T) {
 	}{
 		{"definition.pack.id", func() semreg.RelationKey {
 			next := key
-			next.Definition.Pack.ID = "helianthus.pack.storage"
+			next.Definition.Owner.Pack.ID = "helianthus.pack.storage"
 			return next
 		}()},
 		{"definition.pack.version", func() semreg.RelationKey {
 			next := key
-			next.Definition.Pack.Version = "1.0.1"
+			next.Definition.Owner.Pack.Version = "1.0.1"
 			return next
 		}()},
 		{"definition.id", func() semreg.RelationKey {

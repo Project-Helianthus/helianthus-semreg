@@ -63,7 +63,7 @@ type GraphCatalog interface {
 	ResourceKindMembership(kind DefinitionID) (GraphMembership, bool)
 	DimensionKind(ref DefinitionRef) (DefinitionID, bool)
 	ServiceSubjectKind(ref DefinitionRef) (DefinitionID, bool)
-	RelationDefinition(ref DefinitionRef) (GraphRelationDefinition, bool)
+	RelationDefinition(ref ElementRef) (GraphRelationDefinition, bool)
 	SchemeListed(id DefinitionID) bool
 }
 

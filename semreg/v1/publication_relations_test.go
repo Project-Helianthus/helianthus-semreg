@@ -49,9 +49,9 @@ func newRelationTestCatalog(t *testing.T) *relationTestCatalog {
 	}
 }
 
-func (c *relationTestCatalog) RelationDefinition(ref DefinitionRef) (GraphRelationDefinition, bool) {
+func (c *relationTestCatalog) RelationDefinition(ref ElementRef) (GraphRelationDefinition, bool) {
 	definition, ok := c.relations[ref.ID]
-	if !ok || ref.Pack != resourceTestPack || ref.Version != "1.0.0" {
+	if !ok || ref.Owner != (ElementOwner{Kind: OwnerPack, Pack: resourceTestPack}) || ref.Version != "1.0.0" {
 		return GraphRelationDefinition{}, false
 	}
 	definition.FromKinds = append([]DefinitionID(nil), definition.FromKinds...)
@@ -129,7 +129,7 @@ func relationDriverBatch(t *testing.T, kernel *PublicationKernel) PublicationBat
 // origin; nativeRelation is a qualified gate-rule instance observed through
 // the driver's binding.
 func configRelation(definition DefinitionID, from, to ResourceID) RelationInstance {
-	return graphRelation(resourceTestRef(definition), from, to)
+	return graphRelation(PackElement(resourceTestRef(definition)), from, to)
 }
 
 func nativeRelation(definition DefinitionID, from, to ResourceID) RelationInstance {
@@ -139,7 +139,7 @@ func nativeRelation(definition DefinitionID, from, to ResourceID) RelationInstan
 }
 
 func configAbsence(definition DefinitionID, resource ResourceID, side AbsenceSide) RelationAbsence {
-	return graphAbsence(resourceTestRef(definition), resource, side)
+	return graphAbsence(PackElement(resourceTestRef(definition)), resource, side)
 }
 
 func nativeAbsence(definition DefinitionID, resource ResourceID, side AbsenceSide) RelationAbsence {
@@ -150,7 +150,7 @@ func nativeAbsence(definition DefinitionID, resource ResourceID, side AbsenceSid
 
 func findRelation(snapshot Snapshot, definition DefinitionID, from, to ResourceID) (RelationInstance, bool) {
 	for _, relation := range snapshot.Relations {
-		if relation.Definition == resourceTestRef(definition) && relation.From == from && relation.To == to {
+		if relation.Definition == PackElement(resourceTestRef(definition)) && relation.From == from && relation.To == to {
 			return relation, true
 		}
 	}
@@ -159,7 +159,7 @@ func findRelation(snapshot Snapshot, definition DefinitionID, from, to ResourceI
 
 func findAbsence(snapshot Snapshot, definition DefinitionID, resource ResourceID, side AbsenceSide) (RelationAbsence, bool) {
 	for _, absence := range snapshot.RelationAbsences {
-		if absence.Definition == resourceTestRef(definition) && absence.Resource == resource && absence.Side == side {
+		if absence.Definition == PackElement(resourceTestRef(definition)) && absence.Resource == resource && absence.Side == side {
 			return absence, true
 		}
 	}
@@ -464,7 +464,7 @@ func TestRelationPublicationREL5FenceAndRetirement(t *testing.T) {
 	t.Run("an explicit withdrawal is the only removal of a configured instance", func(t *testing.T) {
 		kernel := publish(t)
 		batch := relationDriverBatch(t, kernel)
-		batch.RelationWithdrawals = []RelationKey{{Definition: resourceTestRef("relation.inverter_relays"), From: "resource:inverter:01", To: "resource:meter:01"}}
+		batch.RelationWithdrawals = []RelationKey{{Definition: PackElement(resourceTestRef("relation.inverter_relays")), From: "resource:inverter:01", To: "resource:meter:01"}}
 		snapshot := applyResourceBatch(t, kernel, batch)
 		if _, ok := findRelation(snapshot, "relation.inverter_relays", "resource:inverter:01", "resource:meter:01"); ok {
 			t.Fatal("withdrawn configured instance is still current")
@@ -642,7 +642,7 @@ func TestRelationPublicationREL6Conflicts(t *testing.T) {
 		}
 
 		withdraw := relationConfigBatch(t, kernel)
-		withdraw.RelationWithdrawals = []RelationKey{{Definition: resourceTestRef("relation.system_input"), From: "resource:pv-system:01", To: "resource:dc-input:01"}}
+		withdraw.RelationWithdrawals = []RelationKey{{Definition: PackElement(resourceTestRef("relation.system_input")), From: "resource:pv-system:01", To: "resource:dc-input:01"}}
 		fourth := applyResourceBatch(t, kernel, withdraw)
 		requireRelationState(t, fourth, "relation.inverter_input", "resource:inverter:01", "resource:dc-input:01", LinkQualified, "3")
 	})
@@ -791,13 +791,16 @@ func TestRelationPublicationWithdrawals(t *testing.T) {
 		applyResourceBatch(t, kernel, batch)
 		return kernel
 	}
-	relationKey := RelationKey{Definition: resourceTestRef("relation.inverter_relays"), From: "resource:inverter:01", To: "resource:meter:01"}
-	absenceKey := RelationAbsenceKey{Definition: resourceTestRef("relation.system_inverter"), Resource: "resource:pv-system:02", Side: AbsenceFrom}
+	relationKey := RelationKey{Definition: PackElement(resourceTestRef("relation.inverter_relays")), From: "resource:inverter:01", To: "resource:meter:01"}
+	absenceKey := RelationAbsenceKey{Definition: PackElement(resourceTestRef("relation.system_inverter")), Resource: "resource:pv-system:02", Side: AbsenceFrom}
 	relationCases := map[string]func(RelationKey) RelationKey{
-		"definition": func(k RelationKey) RelationKey { k.Definition = resourceTestRef("relation.inverter_meter"); return k },
-		"version":    func(k RelationKey) RelationKey { k.Definition.Version = "1.0.1"; return k },
-		"from":       func(k RelationKey) RelationKey { k.From = "resource:inverter:02"; return k },
-		"to":         func(k RelationKey) RelationKey { k.To = "resource:meter:02"; return k },
+		"definition": func(k RelationKey) RelationKey {
+			k.Definition = PackElement(resourceTestRef("relation.inverter_meter"))
+			return k
+		},
+		"version": func(k RelationKey) RelationKey { k.Definition.Version = "1.0.1"; return k },
+		"from":    func(k RelationKey) RelationKey { k.From = "resource:inverter:02"; return k },
+		"to":      func(k RelationKey) RelationKey { k.To = "resource:meter:02"; return k },
 	}
 	for name, vary := range relationCases {
 		t.Run("relation key with another "+name, func(t *testing.T) {
@@ -809,7 +812,7 @@ func TestRelationPublicationWithdrawals(t *testing.T) {
 	}
 	absenceCases := map[string]func(RelationAbsenceKey) RelationAbsenceKey{
 		"definition": func(k RelationAbsenceKey) RelationAbsenceKey {
-			k.Definition = resourceTestRef("relation.system_input")
+			k.Definition = PackElement(resourceTestRef("relation.system_input"))
 			return k
 		},
 		"resource": func(k RelationAbsenceKey) RelationAbsenceKey { k.Resource = "resource:pv-system:01"; return k },
@@ -855,14 +858,14 @@ func TestRelationPublicationWithdrawals(t *testing.T) {
 		driver.AbsenceUpserts = []RelationAbsence{nativeAbsence("relation.inverter_input", "resource:inverter:02", AbsenceFrom)}
 		applyResourceBatch(t, kernel, driver)
 		foreign := relationConfigBatch(t, kernel)
-		foreign.RelationWithdrawals = []RelationKey{{Definition: resourceTestRef("relation.inverter_input"), From: "resource:inverter:01", To: "resource:dc-input:01"}}
+		foreign.RelationWithdrawals = []RelationKey{{Definition: PackElement(resourceTestRef("relation.inverter_input")), From: "resource:inverter:01", To: "resource:dc-input:01"}}
 		rejectResourceBatch(t, kernel, foreign, InvalidValue)
 		foreign = relationConfigBatch(t, kernel)
-		foreign.AbsenceWithdrawals = []RelationAbsenceKey{{Definition: resourceTestRef("relation.inverter_input"), Resource: "resource:inverter:02", Side: AbsenceFrom}}
+		foreign.AbsenceWithdrawals = []RelationAbsenceKey{{Definition: PackElement(resourceTestRef("relation.inverter_input")), Resource: "resource:inverter:02", Side: AbsenceFrom}}
 		rejectResourceBatch(t, kernel, foreign, InvalidValue)
 		own := relationDriverBatch(t, kernel)
-		own.RelationWithdrawals = []RelationKey{{Definition: resourceTestRef("relation.inverter_input"), From: "resource:inverter:01", To: "resource:dc-input:01"}}
-		own.AbsenceWithdrawals = []RelationAbsenceKey{{Definition: resourceTestRef("relation.inverter_input"), Resource: "resource:inverter:02", Side: AbsenceFrom}}
+		own.RelationWithdrawals = []RelationKey{{Definition: PackElement(resourceTestRef("relation.inverter_input")), From: "resource:inverter:01", To: "resource:dc-input:01"}}
+		own.AbsenceWithdrawals = []RelationAbsenceKey{{Definition: PackElement(resourceTestRef("relation.inverter_input")), Resource: "resource:inverter:02", Side: AbsenceFrom}}
 		applyResourceBatch(t, kernel, own)
 	})
 }
@@ -1042,10 +1045,10 @@ func TestRelationPublicationWithoutEnforcement(t *testing.T) {
 		t.Fatal(err)
 	}
 	batch := resourceConfigBatch("1", "0")
-	batch.AbsenceWithdrawals = []RelationAbsenceKey{{Definition: resourceTestRef("relation.system_inverter"), Resource: "resource:pv-system:01", Side: AbsenceFrom}}
+	batch.AbsenceWithdrawals = []RelationAbsenceKey{{Definition: PackElement(resourceTestRef("relation.system_inverter")), Resource: "resource:pv-system:01", Side: AbsenceFrom}}
 	rejectResourceBatch(t, plain, batch, MembershipMissing)
 	batch.AbsenceWithdrawals = nil
-	batch.RelationWithdrawals = []RelationKey{{Definition: resourceTestRef("relation.system_inverter"), From: "resource:pv-system:01", To: "resource:inverter:01"}}
+	batch.RelationWithdrawals = []RelationKey{{Definition: PackElement(resourceTestRef("relation.system_inverter")), From: "resource:pv-system:01", To: "resource:inverter:01"}}
 	rejectResourceBatch(t, plain, batch, MembershipMissing)
 
 	limited := coveringCatalog(t, nil)

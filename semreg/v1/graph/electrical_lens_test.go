@@ -21,10 +21,13 @@ func TestElectricalLensResolvesCatalogRelations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(relations, func(ref semreg.DefinitionRef) bool {
-		return ref.ID == "evse.relation.evse_connector" && ref.Pack.ID == "helianthus.pack.evse"
+	if !slices.ContainsFunc(relations, func(ref ElementRef) bool {
+		return ref.ID == "evse.relation.evse_connector" && ref.Owner.Pack.ID == "helianthus.pack.evse"
 	}) {
 		t.Fatalf("embedded electrical lens omitted its concrete EVSE relation: %v", relations)
+	}
+	if !slices.Contains(relations, CoreElement("relation.storage_coupling", "1.0.0")) {
+		t.Fatalf("embedded electrical lens omitted its core storage coupling: %v", relations)
 	}
 	for _, invalid := range []ElementRef{
 		CoreElement("relation.electrical_supply", "2.0.0"),

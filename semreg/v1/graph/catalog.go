@@ -21,7 +21,7 @@ import (
 const Contract = "helianthus.semantic.element-catalog/v1"
 
 // KernelContract is the kernel contract that owns every core entry.
-const KernelContract semreg.ContractVersion = "helianthus.semantic.kernel/v1"
+const KernelContract = semreg.ContractKernelV1
 
 // CatalogOrder is the fixed statement of the canonical entry order (CAT-8).
 const CatalogOrder = "owner kind, pack id, pack version, element id, element version as canonical UTF-8 byte sequence"
@@ -109,13 +109,12 @@ const (
 )
 
 // OwnerKind is the kind of owner of an entry.
-type OwnerKind string
+type OwnerKind = semreg.OwnerKind
 
-// OwnerKind values.
 const (
-	OwnerPack   OwnerKind = "pack"
-	OwnerCore   OwnerKind = "core"
-	OwnerNative OwnerKind = "native"
+	OwnerPack   = semreg.OwnerPack
+	OwnerCore   = semreg.OwnerCore
+	OwnerNative = semreg.OwnerNative
 )
 
 // AdmissionArm is the arm of the admission rule an admission record uses.
@@ -217,47 +216,20 @@ const SignNativeConvention = "native_convention"
 // IssuerNone is the issuer registry of a globally unique scheme.
 const IssuerNone = "none"
 
-// Owner is the owner of an entry. Pack is set for a pack owner, Contract for
-// the core owner and Repository for a native documentation owner.
-type Owner struct {
-	Kind       OwnerKind
-	Pack       semreg.PackRef
-	Contract   semreg.ContractVersion
-	Repository string
-}
+// Owner is the owner of an entry.
+type Owner = semreg.ElementOwner
 
 // ElementRef is the exact key of a catalog entry.
-type ElementRef struct {
-	Owner   Owner
-	ID      semreg.DefinitionID
-	Version semreg.SemanticVersion
-}
+type ElementRef = semreg.ElementRef
 
 // PackElement returns the catalog key of a pack-owned definition.
 func PackElement(ref semreg.DefinitionRef) ElementRef {
-	return ElementRef{Owner: Owner{Kind: OwnerPack, Pack: ref.Pack}, ID: ref.ID, Version: ref.Version}
+	return semreg.PackElement(ref)
 }
 
 // CoreElement returns the catalog key of a core-owned element.
 func CoreElement(id semreg.DefinitionID, version semreg.SemanticVersion) ElementRef {
-	return ElementRef{Owner: Owner{Kind: OwnerCore, Contract: KernelContract}, ID: id, Version: version}
-}
-
-// DefinitionRef returns the pack definition reference of a pack-owned key.
-func (r ElementRef) DefinitionRef() (semreg.DefinitionRef, bool) {
-	if r.Owner.Kind != OwnerPack {
-		return semreg.DefinitionRef{}, false
-	}
-	return semreg.DefinitionRef{Pack: r.Owner.Pack, ID: r.ID, Version: r.Version}, true
-}
-
-// String renders the key as id@version followed by its owner.
-func (r ElementRef) String() string {
-	owner := string(r.Owner.Kind)
-	if r.Owner.Kind == OwnerPack {
-		owner = string(r.Owner.Pack.ID) + "@" + string(r.Owner.Pack.Version)
-	}
-	return fmt.Sprintf("%s@%s [%s]", r.ID, r.Version, owner)
+	return semreg.CoreElement(id, version)
 }
 
 // Admission is the admission record of a plane, core type, entry or scheme.

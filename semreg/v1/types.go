@@ -754,6 +754,7 @@ type PublicationBatch struct {
 	RelationWithdrawals      []RelationKey          `json:"relation_withdrawals,omitempty"`
 	AbsenceUpserts           []RelationAbsence      `json:"absence_upserts,omitempty"`
 	AbsenceWithdrawals       []RelationAbsenceKey   `json:"absence_withdrawals,omitempty"`
+	legacyRelationRefs       bool
 }
 
 // RevisionVector is the per-asset revision set of a snapshot. Every present
@@ -788,24 +789,25 @@ type PublicationCursor struct {
 // The graph collections are omitted when empty, so a snapshot without graph
 // records keeps its canonical bytes and identifier.
 type Snapshot struct {
-	Contract          ContractVersion             `json:"contract"`
-	SnapshotID        SnapshotID                  `json:"snapshot_id"`
-	AssetID           AssetID                     `json:"asset_id"`
-	Revisions         RevisionVector              `json:"revisions"`
-	EvaluatedAt       TimePoint                   `json:"evaluated_at"`
-	EvaluateMonotonic MonotonicPoint              `json:"evaluate_monotonic"`
-	Sources           []SourceDescriptor          `json:"sources"`
-	Bindings          []NativeBinding             `json:"bindings"`
-	IdentityLinks     []IdentityLink              `json:"identity_links"`
-	Facts             []FactEnvelope              `json:"facts"`
-	Retained          []RetainedObservationRecord `json:"retained_observations,omitempty"`
-	Services          []ServiceInstance           `json:"services"`
-	Capabilities      []CapabilityInstance        `json:"capabilities"`
-	Fences            []GenerationFence           `json:"fences"`
-	Cursors           []PublicationCursor         `json:"cursors"`
-	Resources         []Resource                  `json:"resources,omitempty"`
-	Relations         []RelationInstance          `json:"relations,omitempty"`
-	RelationAbsences  []RelationAbsence           `json:"relation_absences,omitempty"`
+	Contract           ContractVersion             `json:"contract"`
+	SnapshotID         SnapshotID                  `json:"snapshot_id"`
+	AssetID            AssetID                     `json:"asset_id"`
+	Revisions          RevisionVector              `json:"revisions"`
+	EvaluatedAt        TimePoint                   `json:"evaluated_at"`
+	EvaluateMonotonic  MonotonicPoint              `json:"evaluate_monotonic"`
+	Sources            []SourceDescriptor          `json:"sources"`
+	Bindings           []NativeBinding             `json:"bindings"`
+	IdentityLinks      []IdentityLink              `json:"identity_links"`
+	Facts              []FactEnvelope              `json:"facts"`
+	Retained           []RetainedObservationRecord `json:"retained_observations,omitempty"`
+	Services           []ServiceInstance           `json:"services"`
+	Capabilities       []CapabilityInstance        `json:"capabilities"`
+	Fences             []GenerationFence           `json:"fences"`
+	Cursors            []PublicationCursor         `json:"cursors"`
+	Resources          []Resource                  `json:"resources,omitempty"`
+	Relations          []RelationInstance          `json:"relations,omitempty"`
+	RelationAbsences   []RelationAbsence           `json:"relation_absences,omitempty"`
+	legacyRelationRefs bool
 }
 
 // EvaluationContext is supplied by the caller. Evaluation never obtains time

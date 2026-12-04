@@ -53,7 +53,7 @@ func TestHostSessionPublishesDHWOverrunForExactCircuits(t *testing.T) {
 			batch.BindingUpserts = append(batch.BindingUpserts, bindingOf(spec, bindings[i], string(circuit)))
 			batch.IdentityLinkUpserts = append(batch.IdentityLinkUpserts, linkOf(spec, bindings[i], string(circuit), &circuit))
 			batch.RelationUpserts = append(batch.RelationUpserts, v1.RelationInstance{
-				Definition: v1.DefinitionRef{Pack: v1.PackRef{ID: "helianthus.pack.thermal", Version: "1.0.0"}, ID: "thermal.relation.system_member", Version: "1.0.0"},
+				Definition: v1.PackElement(v1.DefinitionRef{Pack: v1.PackRef{ID: "helianthus.pack.thermal", Version: "1.0.0"}, ID: "thermal.relation.system_member", Version: "1.0.0"}),
 				From:       system, To: circuit, State: v1.LinkQualified, BasisClass: v1.RelationConfiguration,
 				Basis: evidence, Origin: origin, Revision: "1",
 			})

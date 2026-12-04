@@ -123,9 +123,15 @@ func TestPlaneMembershipLookupKeysVaryEveryField(t *testing.T) {
 
 	key := relationKey(relControls, "resource:d", "resource:z")
 	requirePlanes(t, "relation", cut.PlanesOfRelation(key), planeList(graph.PlaneControl))
+	if _, found := cut.Relation(key); !found {
+		t.Fatal("exact pack relation is missing")
+	}
 	for name, mutate := range map[string]func(*semreg.RelationKey){
-		"pack id":      func(k *semreg.RelationKey) { k.Definition.Pack.ID = "pack.other" },
-		"pack version": func(k *semreg.RelationKey) { k.Definition.Pack.Version = "1.0.1" },
+		"owner kind": func(k *semreg.RelationKey) {
+			k.Definition.Owner.Kind = semreg.OwnerCore
+		},
+		"pack id":      func(k *semreg.RelationKey) { k.Definition.Owner.Pack.ID = "pack.other" },
+		"pack version": func(k *semreg.RelationKey) { k.Definition.Owner.Pack.Version = "1.0.1" },
 		"id":           func(k *semreg.RelationKey) { k.Definition.ID = relDevicePart.ID },
 		"version":      func(k *semreg.RelationKey) { k.Definition.Version = "1.0.1" },
 		"from":         func(k *semreg.RelationKey) { k.From = "resource:d2" },
@@ -134,6 +140,9 @@ func TestPlaneMembershipLookupKeysVaryEveryField(t *testing.T) {
 		changed := key
 		mutate(&changed)
 		requirePlanes(t, "relation with another "+name, cut.PlanesOfRelation(changed), nil)
+		if _, found := cut.Relation(changed); found {
+			t.Fatalf("lookup matched a pack relation with another %s", name)
+		}
 	}
 
 	requirePlanes(t, "fact", cut.PlanesOfFact("asset:cut-a", power), planeList(graph.PlaneEnergy))

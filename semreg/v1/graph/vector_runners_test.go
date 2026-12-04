@@ -387,7 +387,7 @@ func gvNativeBasis(class semreg.RelationBasis) bool {
 }
 
 // gvCoreType is the core type of a relation definition in the catalog.
-func gvCoreType(c *vectorCase, ref semreg.DefinitionRef) string {
+func gvCoreType(c *vectorCase, ref semreg.ElementRef) string {
 	definition, ok := c.registeredCatalog().RelationDefinition(ref)
 	if !ok {
 		return ""
@@ -755,6 +755,17 @@ var applyAssertions = map[string]func(*vectorCase, applyResult) error{
 			}
 			if !found {
 				return fmt.Errorf("instance %s -> %s is not stored as upserted", upsert.From, upsert.To)
+			}
+		}
+		return nil
+	},
+	"withdrawn_relation_key_absent": func(_ *vectorCase, r applyResult) error {
+		if len(r.batch.RelationWithdrawals) == 0 {
+			return fmt.Errorf("the batch withdraws no relation key")
+		}
+		for _, key := range r.batch.RelationWithdrawals {
+			if !gvHasRelation(r.before, key) || gvHasRelation(r.after, key) {
+				return fmt.Errorf("instance %s %s -> %s was not withdrawn", key.Definition, key.From, key.To)
 			}
 		}
 		return nil
@@ -1200,7 +1211,7 @@ var cutAssertions = map[string]func(*vectorCase, cutResult) error{
 			if relation.Coherence != graph.CoherenceConflict {
 				continue
 			}
-			_, to, ok := catalog.RelationEndpointKinds(graph.PackElement(relation.Definition))
+			_, to, ok := catalog.RelationEndpointKinds(relation.Definition)
 			far, _, held := gvHeld(r, relation.To, "")
 			if !ok || !held {
 				continue
@@ -1372,7 +1383,7 @@ var cutAssertions = map[string]func(*vectorCase, cutResult) error{
 				continue
 			}
 			edges++
-			want, _ := catalog.PlanesOf(graph.PackElement(relation.Definition))
+			want, _ := catalog.PlanesOf(relation.Definition)
 			key := semreg.RelationKey{Definition: relation.Definition, From: relation.From, To: relation.To}
 			if got := r.cut.PlanesOfRelation(key); len(want) == 0 || !gvDeepEqual(got, want) {
 				return fmt.Errorf("%s -> %s planes %v, catalog %v", relation.From, relation.To, got, want)

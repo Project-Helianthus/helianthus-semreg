@@ -47,22 +47,22 @@ type LensResource struct {
 // for a candidate, rejected, conflicting or non-coherent instance; those
 // instances are not followed and add no resource (LRS-2).
 type LensRelation struct {
-	AssetID     semreg.AssetID       `json:"asset_id"`
-	Definition  semreg.DefinitionRef `json:"definition"`
-	From        semreg.ResourceID    `json:"from"`
-	To          semreg.ResourceID    `json:"to"`
-	State       semreg.LinkState     `json:"state"`
-	Coherence   RelationCoherence    `json:"coherence"`
-	InPlane     bool                 `json:"in_plane"`
-	CoreType    CoreType             `json:"core_type,omitempty"`
-	Orientation Orientation          `json:"orientation,omitempty"`
+	AssetID     semreg.AssetID    `json:"asset_id"`
+	Definition  ElementRef        `json:"definition"`
+	From        semreg.ResourceID `json:"from"`
+	To          semreg.ResourceID `json:"to"`
+	State       semreg.LinkState  `json:"state"`
+	Coherence   RelationCoherence `json:"coherence"`
+	InPlane     bool              `json:"in_plane"`
+	CoreType    CoreType          `json:"core_type,omitempty"`
+	Orientation Orientation       `json:"orientation,omitempty"`
 }
 
 // LensSign is the sign reference copied onto a lens fact so a sum does not
 // need the catalog (SUM-5).
 type LensSign struct {
-	NativeConvention bool                  `json:"native_convention,omitempty"`
-	Relation         *semreg.DefinitionRef `json:"relation,omitempty"`
+	NativeConvention bool        `json:"native_convention,omitempty"`
+	Relation         *ElementRef `json:"relation,omitempty"`
 }
 
 // LensFact is one fact whose subject is a reached resource and whose
@@ -761,9 +761,8 @@ func signOf(reference *SignReference) *LensSign {
 	}
 	sign := &LensSign{NativeConvention: reference.NativeConvention}
 	if reference.Relation != nil {
-		if definition, ok := reference.Relation.DefinitionRef(); ok {
-			sign.Relation = &definition
-		}
+		definition := *reference.Relation
+		sign.Relation = &definition
 	}
 	return sign
 }

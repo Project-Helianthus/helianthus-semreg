@@ -1035,3 +1035,291 @@ func assertUnresolved(t *testing.T, session *Session, pin graph.CutRef, subject 
 		t.Fatalf("missing operand %+v", line)
 	}
 }
+
+func TestPublishCoreStorageCouplingThroughOwnerAndEnergyCut(t *testing.T) {
+	ctx := context.Background()
+	svc := openService(t, newTestClock())
+	rt := &Runtime{svc: svc}
+	spec := rt.specFor(life.Ref{Driver: testKind, Instance: "unit.one"}, life.LifecycleCorrelation{Epoch: "epoch:energy", Generation: 1})
+	session, err := svc.OpenSession(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := &hostPublisher{session: session, rt: rt}
+	update := func(batch v1.PublicationBatch, claim *driver.LinkClaim) error {
+		tx, err := publisher.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		if err := tx.Stage(batch); err != nil {
+			_ = tx.Abort(ctx)
+			return err
+		}
+		if claim != nil {
+			if err := tx.StageLink(*claim); err != nil {
+				_ = tx.Abort(ctx)
+				return err
+			}
+		}
+		return tx.Commit(ctx)
+	}
+	mustUpdate := func(batch v1.PublicationBatch, claim *driver.LinkClaim) {
+		t.Helper()
+		if err := update(batch, claim); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const (
+		inverter v1.ResourceID = "resource:inverter"
+		other    v1.ResourceID = "resource:inverter:second"
+		system   v1.ResourceID = "resource:pv-system"
+		storage  v1.ResourceID = "resource:storage-interface"
+		isolated v1.ResourceID = "resource:storage-interface:isolated"
+	)
+	origin := v1.OriginRef{Kind: v1.OriginOperator, OriginID: "origin:energy:configuration",
+		Evidence: []v1.EvidenceRef{testEvidence("configuration origin")}}
+	basis := []v1.EvidenceRef{testEvidence("declared coupling")}
+	parent := inverter
+	resource := func(id v1.ResourceID, kind v1.DefinitionID, class v1.AnchorClass, parent *v1.ResourceID) v1.Resource {
+		slot := string(id)
+		return v1.Resource{ResourceID: id, Kind: kind, State: v1.ResourceCurrent, Revision: "1", Origin: origin,
+			Anchor: v1.ResourceAnchor{Class: class, Basis: v1.AnchorOperatorSlot, Parent: parent, Slot: &slot, Evidence: origin.Evidence}}
+	}
+	packRef := v1.DefinitionRef{Pack: v1.PackRef{ID: "helianthus.pack.pv", Version: "1.0.0"}, ID: "pv.relation.system_inverter", Version: "1.0.0"}
+	packKey := v1.RelationKey{Definition: v1.PackElement(packRef), From: system, To: inverter}
+	coreKey := v1.RelationKey{
+		Definition: v1.ElementRef{Owner: v1.ElementOwner{Kind: v1.OwnerCore, Contract: v1.ContractKernelV1},
+			ID: "relation.storage_coupling", Version: "1.0.0"},
+		From: inverter, To: storage,
+	}
+	packRelation := v1.RelationInstance{Definition: packKey.Definition, From: system, To: inverter,
+		State: v1.LinkQualified, BasisClass: v1.RelationConfiguration, Basis: basis, Origin: origin, Revision: "1"}
+	claim := driver.LinkClaim{
+		Key: driver.LinkKey{Type: packRef, From: driver.NodeRef{Bridge: "bridge.test", ID: system},
+			To: driver.NodeRef{Bridge: "bridge.test", ID: inverter}},
+		Basis: []v1.EvidenceRef{testEvidence("producer association")},
+	}
+	mustUpdate(v1.PublicationBatch{
+		SourceUpserts: []v1.SourceDescriptor{descriptorOf(spec, "energy source")},
+		ResourceUpserts: []v1.Resource{
+			resource(inverter, "resource.inverter", v1.AnchorEquipment, nil),
+			resource(other, "resource.inverter", v1.AnchorEquipment, nil),
+			resource(system, "resource.pv_system", v1.AnchorFunction, nil),
+			resource(storage, "resource.storage_interface", v1.AnchorComponent, &parent),
+			resource(isolated, "resource.storage_interface", v1.AnchorComponent, &parent),
+		},
+		RelationUpserts: []v1.RelationInstance{packRelation},
+	}, &claim)
+
+	capture := func() View {
+		t.Helper()
+		view, err := svc.CaptureView(ctx, driver.Filter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	lens := func(view View, id v1.DefinitionID, entry v1.ResourceID) graph.LensResult {
+		t.Helper()
+		result, err := svc.InputOf(view).RetrieveLens(ctx, view.Ref, graph.LensRequest{
+			Lens: id, Entry: graph.EntryPoint{Kind: graph.EntryResource, Resource: entry},
+			Direction: graph.DirectionOutgoing, Depth: 3, PageSize: 16,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	requireResource := func(result graph.LensResult, id v1.ResourceID, want bool) {
+		t.Helper()
+		for _, record := range result.Resources {
+			if record.Resource.ResourceID == id {
+				if !want {
+					t.Fatalf("%s reached %s unexpectedly", result.Lens, id)
+				}
+				return
+			}
+		}
+		if want {
+			t.Fatalf("%s did not reach %s", result.Lens, id)
+		}
+	}
+	requirePack := func(view View) {
+		t.Helper()
+		edge, found := view.Cut.Relation(packKey)
+		if !found || edge.AssetID != spec.Asset || edge.State != v1.LinkQualified || edge.Coherence != graph.CoherenceCoherent {
+			t.Fatalf("pack relation = %+v, found %t", edge, found)
+		}
+		requireResource(lens(view, "lens.energy_flow", system), inverter, true)
+	}
+
+	missing := capture()
+	requirePack(missing)
+	if _, found := missing.Cut.Relation(coreKey); found {
+		t.Fatal("an unstated coupling has a cut record")
+	}
+	requireResource(lens(missing, "lens.energy_flow", inverter), storage, false)
+
+	core := v1.RelationInstance{Definition: coreKey.Definition, From: inverter, To: storage,
+		State: v1.LinkCandidate, BasisClass: v1.RelationConfiguration, Basis: basis, Origin: origin, Revision: "1"}
+	mustUpdate(v1.PublicationBatch{RelationUpserts: []v1.RelationInstance{core}}, nil)
+	candidate := capture()
+	requirePack(candidate)
+	edge, found := candidate.Cut.Relation(coreKey)
+	if !found || edge.State != v1.LinkCandidate || len(candidate.Cut.PlanesOfRelation(coreKey)) != 0 {
+		t.Fatalf("candidate coupling = %+v, found %t", edge, found)
+	}
+	candidateLens := lens(candidate, "lens.energy_flow", inverter)
+	requireResource(candidateLens, storage, false)
+	sawCandidate := false
+	for _, relation := range candidateLens.Relations {
+		if relation.Definition == coreKey.Definition {
+			sawCandidate = true
+			if relation.State != v1.LinkCandidate || relation.InPlane {
+				t.Fatalf("candidate appeared as an admitted lens edge: %+v", relation)
+			}
+		}
+	}
+	if !sawCandidate {
+		t.Fatal("candidate coupling state missing from lens diagnostics")
+	}
+
+	core.State, core.Revision = v1.LinkQualified, "2"
+	mustUpdate(v1.PublicationBatch{RelationUpserts: []v1.RelationInstance{core}}, nil)
+	qualified := capture()
+	requirePack(qualified)
+	edge, found = qualified.Cut.Relation(coreKey)
+	want := graph.CutRelation{AssetID: spec.Asset, Definition: coreKey.Definition, From: inverter, To: storage,
+		State: v1.LinkQualified, Coherence: graph.CoherenceCoherent}
+	if !found || edge != want {
+		t.Fatalf("committed coupling = %+v, found %t, want %+v", edge, found, want)
+	}
+	if planes := qualified.Cut.PlanesOfRelation(coreKey); !reflect.DeepEqual(planes, []graph.PlaneID{graph.PlaneEnergy}) {
+		t.Fatalf("committed coupling planes = %v", planes)
+	}
+	if len(qualified.Members) != 1 || qualified.Members[0].AssetID != spec.Asset ||
+		len(qualified.Members[0].Relations) != 2 || !reflect.DeepEqual(qualified.Members[0].Relations[1], core) {
+		t.Fatalf("committed members did not retain the relation and its provenance: %+v", qualified.Members)
+	}
+	claims := svc.Ledger().Links()
+	if len(claims) != 1 || len(claims[0].Claims) != 1 || claims[0].Claims[0].Declared != claim.Key ||
+		claims[0].Claims[0].Publisher.Driver != spec.Driver || claims[0].Claims[0].Publisher.Instance != spec.Instance ||
+		!reflect.DeepEqual(claims[0].Claims[0].Basis, claim.Basis) {
+		t.Fatalf("producer association provenance = %+v", claims)
+	}
+	for _, request := range []struct {
+		id    v1.DefinitionID
+		entry v1.ResourceID
+	}{{"lens.energy_flow", inverter}, {"lens.electrical", inverter}} {
+		result := lens(qualified, request.id, request.entry)
+		requireResource(result, storage, true)
+		requireResource(result, isolated, false)
+		sawCoupling := false
+		for _, relation := range result.Relations {
+			if relation.Definition == coreKey.Definition {
+				sawCoupling = true
+				if relation.AssetID != spec.Asset || relation.From != inverter || relation.To != storage ||
+					relation.State != v1.LinkQualified || relation.Coherence != graph.CoherenceCoherent ||
+					!relation.InPlane || relation.CoreType != graph.CoreSupplies {
+					t.Fatalf("%s coupling = %+v", request.id, relation)
+				}
+			}
+		}
+		if !sawCoupling {
+			t.Fatalf("%s omitted the qualified coupling", request.id)
+		}
+	}
+
+	traversal := graph.TraversalRequest{
+		Entry:  graph.EntryPoint{Kind: graph.EntryResource, Resource: inverter},
+		Planes: []graph.PlaneID{graph.PlaneEnergy}, Definitions: []graph.ElementRef{coreKey.Definition},
+		Direction: graph.DirectionOutgoing, Depth: 1, PageSize: 16,
+	}
+	walk, err := graph.Traverse(qualified.Cut, qualified.Members, qualified.Catalog, traversal)
+	if err != nil || len(walk.Relations) != 1 || walk.Relations[0] != want {
+		t.Fatalf("explicit core traversal = %+v, %v", walk, err)
+	}
+	wrongOwner := v1.PackElement(v1.DefinitionRef{Pack: packRef.Pack, ID: coreKey.Definition.ID, Version: coreKey.Definition.Version})
+	traversal.Definitions = []graph.ElementRef{wrongOwner}
+	_, err = graph.Traverse(qualified.Cut, qualified.Members, qualified.Catalog, traversal)
+	requireIdent(t, err, v1.MembershipMissing)
+
+	for _, test := range []struct {
+		name string
+		edit func(*v1.RelationKey)
+	}{
+		{"owner kind", func(k *v1.RelationKey) { k.Definition.Owner.Kind = v1.OwnerPack }},
+		{"concrete pack owner", func(k *v1.RelationKey) { k.Definition = wrongOwner }},
+		{"core contract", func(k *v1.RelationKey) { k.Definition.Owner.Contract = "helianthus.example.kernel/v1" }},
+		{"definition ID", func(k *v1.RelationKey) { k.Definition.ID = "relation.electrical_supply" }},
+		{"definition version", func(k *v1.RelationKey) { k.Definition.Version = "2.0.0" }},
+		{"source", func(k *v1.RelationKey) { k.From = system }},
+		{"target", func(k *v1.RelationKey) { k.To = isolated }},
+	} {
+		t.Run("exact lookup/"+test.name, func(t *testing.T) {
+			key := coreKey
+			test.edit(&key)
+			if _, found := qualified.Cut.Relation(key); found {
+				t.Fatalf("lookup matched a different relation key: %+v", key)
+			}
+			if planes := qualified.Cut.PlanesOfRelation(key); len(planes) != 0 {
+				t.Fatalf("plane lookup matched a different relation key: %+v", key)
+			}
+		})
+	}
+
+	for _, test := range []struct {
+		name string
+		edit func(*v1.RelationInstance)
+		want v1.ErrorID
+	}{
+		{"missing source resource", func(r *v1.RelationInstance) { r.From = "resource:inverter:missing" }, v1.DanglingReference},
+		{"invalid source kind", func(r *v1.RelationInstance) { r.From = system }, v1.IdentityDrift},
+		{"reversed endpoints", func(r *v1.RelationInstance) { r.From, r.To = r.To, r.From }, v1.IdentityDrift},
+		{"invalid target kind", func(r *v1.RelationInstance) { r.To = other }, v1.IdentityDrift},
+		{"non-relation catalog entry", func(r *v1.RelationInstance) { r.Definition.ID = "resource.inverter" }, v1.MembershipMissing},
+		{"unknown definition", func(r *v1.RelationInstance) { r.Definition.ID = "relation.unknown" }, v1.MembershipMissing},
+		{"wrong catalog owner", func(r *v1.RelationInstance) { r.Definition = wrongOwner }, v1.MembershipMissing},
+		{"unknown version", func(r *v1.RelationInstance) { r.Definition.Version = "2.0.0" }, v1.MembershipMissing},
+		{"unsupported basis", func(r *v1.RelationInstance) { r.BasisClass = v1.RelationNativeObservation }, v1.RelationNotQualified},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			bad := core
+			bad.Revision = "3"
+			test.edit(&bad)
+			requireIdent(t, update(v1.PublicationBatch{RelationUpserts: []v1.RelationInstance{bad}}, nil), test.want)
+			after := capture()
+			if !reflect.DeepEqual(after.Ref, qualified.Ref) || after.Cursor != qualified.Cursor {
+				t.Fatalf("rejected update advanced the committed cut: %+v", after.Ref)
+			}
+		})
+	}
+
+	mustUpdate(v1.PublicationBatch{RelationWithdrawals: []v1.RelationKey{coreKey}}, nil)
+	withdrawn := capture()
+	requirePack(withdrawn)
+	if _, found := withdrawn.Cut.Relation(coreKey); found {
+		t.Fatal("withdrawn core relation stayed in the cut")
+	}
+	if len(withdrawn.Members) != 1 || !reflect.DeepEqual(withdrawn.Members[0].Resources, qualified.Members[0].Resources) {
+		t.Fatal("withdrawing the relation changed the member resources")
+	}
+	requireResource(lens(withdrawn, "lens.energy_flow", system), storage, false)
+	requireResource(lens(qualified, "lens.energy_flow", system), storage, true)
+	absence := v1.RelationAbsence{Definition: coreKey.Definition, Resource: inverter, Side: v1.AbsenceFrom,
+		State: v1.LinkQualified, BasisClass: v1.RelationConfiguration, Basis: basis, Origin: origin, Revision: "1"}
+	mustUpdate(v1.PublicationBatch{AbsenceUpserts: []v1.RelationAbsence{absence}}, nil)
+	if result := lens(capture(), "lens.energy_flow", system); !reflect.DeepEqual(result.Absences, []v1.RelationAbsence{absence}) {
+		t.Fatalf("core absence = %+v", result.Absences)
+	}
+	absenceKey := v1.RelationAbsenceKey{Definition: coreKey.Definition, Resource: inverter, Side: v1.AbsenceFrom}
+	mustUpdate(v1.PublicationBatch{AbsenceWithdrawals: []v1.RelationAbsenceKey{absenceKey}}, nil)
+	if result := lens(capture(), "lens.energy_flow", system); len(result.Absences) != 0 {
+		t.Fatal("withdrawn core absence stayed in the lens")
+	}
+	mustUpdate(v1.PublicationBatch{RelationWithdrawals: []v1.RelationKey{packKey}}, nil)
+	if _, found := capture().Cut.Relation(packKey); found {
+		t.Fatal("withdrawn pack relation stayed in the cut")
+	}
+}

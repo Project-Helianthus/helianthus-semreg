@@ -172,7 +172,7 @@ func TestLensResult(t *testing.T) {
 		if result.Relations[0].To != "resource:part-a" || result.Relations[1].To != "resource:part-b" {
 			t.Fatalf("relation order = %s %s", result.Relations[0].To, result.Relations[1].To)
 		}
-		if len(result.Absences) != 1 || result.Absences[0].Definition != relDevicePart {
+		if len(result.Absences) != 1 || result.Absences[0].Definition != semreg.PackElement(relDevicePart) {
 			t.Fatalf("absences = %+v", result.Absences)
 		}
 		if len(result.Facts) != 1 || result.Facts[0].Key.FactID != factPower {
@@ -385,7 +385,7 @@ func TestLensResult(t *testing.T) {
 		}
 		for i, absence := range want {
 			got := result.Absences[i]
-			if got.Definition != absence.definition || got.Resource != absence.resource || got.Side != absence.side {
+			if got.Definition != semreg.PackElement(absence.definition) || got.Resource != absence.resource || got.Side != absence.side {
 				t.Fatalf("absence %d = %s %s %s", i, got.Definition.ID, got.Resource, got.Side)
 			}
 		}

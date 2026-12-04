@@ -430,7 +430,7 @@ func TestCaptureAbsentTargetCoherence(t *testing.T) {
 	site := svc.nodes[0].Ref
 	target := v1.ResourceID("resource:grid.absent")
 	relation := v1.RelationInstance{
-		Definition: v1.DefinitionRef{Pack: v1.PackRef{ID: "helianthus.pack.infrastructure", Version: "1.0.0"}, ID: "infrastructure.relation.site_grid_connection", Version: "1.0.0"},
+		Definition: v1.PackElement(v1.DefinitionRef{Pack: v1.PackRef{ID: "helianthus.pack.infrastructure", Version: "1.0.0"}, ID: "infrastructure.relation.site_grid_connection", Version: "1.0.0"}),
 		From:       site.ID, To: target, State: v1.LinkQualified, BasisClass: v1.RelationConfiguration,
 		Basis:    []v1.EvidenceRef{testEvidence("basis:grid")},
 		Origin:   v1.OriginRef{OriginID: "origin:operator:grid", Kind: v1.OriginOperator, Evidence: []v1.EvidenceRef{testEvidence("origin:grid")}},
@@ -441,7 +441,8 @@ func TestCaptureAbsentTargetCoherence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := driver.LinkKey{Type: relation.Definition, From: site, To: driver.NodeRef{Bridge: site.Bridge, ID: target}}
+	definition, _ := relation.Definition.DefinitionRef()
+	key := driver.LinkKey{Type: definition, From: site, To: driver.NodeRef{Bridge: site.Bridge, ID: target}}
 	coherence, ok := complete.Coherence(key)
 	if !ok || coherence != graph.CoherenceDangling || complete.Ref.Completeness != graph.CutComplete {
 		t.Fatalf("complete %s %v %s", coherence, ok, complete.Ref.Completeness)

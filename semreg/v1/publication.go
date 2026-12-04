@@ -501,6 +501,16 @@ func (k *PublicationKernel) applyLocked(batch PublicationBatch, publicationMonot
 	if admission {
 		check(retainedAdmissionError(working, k.retainedLimit))
 	}
+	// An owner-tagged relation update moves the asset to the current wire form.
+	// Carry the form across unrelated journal entries for deterministic replay.
+	if batch.hasRelationChanges() {
+		working.legacyRelationRefs = batch.legacyRelationRefs &&
+			(working.legacyRelationRefs || k.current == nil ||
+				len(k.current.Relations)+len(k.current.RelationAbsences) == 0)
+	}
+	if len(working.Relations)+len(working.RelationAbsences) == 0 {
+		working.legacyRelationRefs = false
+	}
 	working.Contract = ContractKernelV1
 	working.AssetID = k.asset
 	working.EvaluatedAt = batch.ObservedAt

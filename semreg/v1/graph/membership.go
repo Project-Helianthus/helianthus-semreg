@@ -29,7 +29,7 @@ func (c *Cut) PlanesOfRelation(key semreg.RelationKey) []PlaneID {
 	if c == nil {
 		return nil
 	}
-	return append([]PlaneID(nil), c.relationPlanes[relationLookupKey(canonicalKey(key.Definition), key.From, key.To)]...)
+	return append([]PlaneID(nil), c.relationPlanes[key]...)
 }
 
 // PlanesOfFact returns the planes of the fact with the exact key held by the
@@ -86,7 +86,7 @@ func currentIn(member *cutMember, id semreg.ResourceID) bool {
 // membership derives every plane answer of the cut once, so the cut keeps no
 // reference to its input.
 func (a *assembly) membership(cut *Cut) {
-	cut.relationPlanes = map[string][]PlaneID{}
+	cut.relationPlanes = map[semreg.RelationKey][]PlaneID{}
 	cut.factPlanes = map[string][]PlaneID{}
 	cut.resourcePlanes = map[semreg.ResourceID][]PlaneID{}
 	subjects := map[semreg.ResourceID]planeSet{}
@@ -104,12 +104,14 @@ func (a *assembly) membership(cut *Cut) {
 			continue
 		}
 		planes := relation.definition.Planes
+		instance := relation.instance
+		key := semreg.RelationKey{Definition: instance.Definition, From: instance.From, To: instance.To}
 		set := planeSet{}
-		set.add(cut.relationPlanes[relation.key])
+		set.add(cut.relationPlanes[key])
 		set.add(planes)
-		cut.relationPlanes[relation.key] = a.ordered(set)
-		contribute(relation.instance.From, planes)
-		contribute(relation.instance.To, planes)
+		cut.relationPlanes[key] = a.ordered(set)
+		contribute(instance.From, planes)
+		contribute(instance.To, planes)
 	}
 	for _, member := range a.kept() {
 		a.factMembership(cut, member, contribute)

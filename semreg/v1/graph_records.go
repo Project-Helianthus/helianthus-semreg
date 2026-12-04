@@ -105,7 +105,7 @@ type Resource struct {
 // references; an empty basis is relation_not_qualified. Conflict is derived
 // by the kernel and is never upserted by a publisher.
 type RelationInstance struct {
-	Definition DefinitionRef `json:"definition"`
+	Definition ElementRef    `json:"definition"`
 	From       ResourceID    `json:"from"`
 	To         ResourceID    `json:"to"`
 	State      LinkState     `json:"state"`
@@ -117,9 +117,9 @@ type RelationInstance struct {
 
 // RelationKey names one relation instance, for example in a withdrawal.
 type RelationKey struct {
-	Definition DefinitionRef `json:"definition"`
-	From       ResourceID    `json:"from"`
-	To         ResourceID    `json:"to"`
+	Definition ElementRef `json:"definition"`
+	From       ResourceID `json:"from"`
+	To         ResourceID `json:"to"`
 }
 
 // RelationAbsence states that a resource has no relation of a definition on
@@ -127,7 +127,7 @@ type RelationKey struct {
 // or qualified. Without an instance or an absence statement the relation is
 // unknown, never "none".
 type RelationAbsence struct {
-	Definition DefinitionRef `json:"definition"`
+	Definition ElementRef    `json:"definition"`
 	Resource   ResourceID    `json:"resource"`
 	Side       AbsenceSide   `json:"side"`
 	State      LinkState     `json:"state"`
@@ -140,9 +140,9 @@ type RelationAbsence struct {
 // RelationAbsenceKey names one absence statement, for example in a
 // withdrawal.
 type RelationAbsenceKey struct {
-	Definition DefinitionRef `json:"definition"`
-	Resource   ResourceID    `json:"resource"`
-	Side       AbsenceSide   `json:"side"`
+	Definition ElementRef  `json:"definition"`
+	Resource   ResourceID  `json:"resource"`
+	Side       AbsenceSide `json:"side"`
 }
 
 // Per-snapshot bounds of the graph collections.
@@ -326,7 +326,7 @@ func graphRevisionError(revision Uint64, detail string) error {
 // Graph keys compare by the canonical bytes of the definition and then the
 // remaining key members. A NUL separator cannot occur in canonical JSON or an
 // opaque identifier, so byte order of the joined key is the tuple order.
-func canonicalDefinitionKey(ref DefinitionRef) (string, bool) {
+func canonicalDefinitionKey(ref ElementRef) (string, bool) {
 	canonical, err := CanonicalJSON(ref)
 	return string(canonical), err == nil
 }

@@ -135,7 +135,7 @@ func (i *binderInstance) publish(ctx context.Context, s driver.Session) error {
 		batch.ResourceUpserts = append([]v1.Resource{{ResourceID: detectorID, Kind: detectorKind, Anchor: detectorAnchor, State: v1.ResourceCurrent,
 			Origin: v1.OriginRef{OriginID: "origin:operator:detector", Kind: v1.OriginOperator, Evidence: []v1.EvidenceRef{testEvidence("origin-detector")}}, Revision: "1"}}, batch.ResourceUpserts...)
 		batch.RelationUpserts = []v1.RelationInstance{{
-			Definition: v1.DefinitionRef{Pack: v1.PackRef{ID: "helianthus.pack.thermal", Version: "1.0.0"}, ID: "thermal.relation.detector_member", Version: "1.0.0"},
+			Definition: v1.PackElement(v1.DefinitionRef{Pack: v1.PackRef{ID: "helianthus.pack.thermal", Version: "1.0.0"}, ID: "thermal.relation.detector_member", Version: "1.0.0"}),
 			From:       resourceID, To: detectorID, State: v1.LinkQualified, BasisClass: v1.RelationGateRule, Basis: []v1.EvidenceRef{testEvidence("relation-basis")},
 			Origin:   v1.OriginRef{OriginID: "origin:native:relation", Kind: v1.OriginNativeObservation, SourceID: &source, SourceEpochID: &epoch, BindingID: &binding, Evidence: []v1.EvidenceRef{testEvidence("relation-origin")}},
 			Revision: "1",

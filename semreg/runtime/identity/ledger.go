@@ -336,7 +336,7 @@ func (l *Ledger) Claims(key driver.LinkKey) []LinkClaimView {
 // the same To, there is no traversable qualified edge, and no resource is
 // invented for it.
 func (l *Ledger) LinkCoherence(cut *graph.Cut, key driver.LinkKey) (graph.RelationCoherence, bool) {
-	relation, ok := cut.Relation(semreg.RelationKey{Definition: key.Type, From: key.From.ID, To: key.To.ID})
+	relation, ok := cut.Relation(semreg.RelationKey{Definition: semreg.PackElement(key.Type), From: key.From.ID, To: key.To.ID})
 	if !ok {
 		return "", false
 	}

@@ -4689,6 +4689,498 @@
         ]
       },
       "batches": []
+    },
+    {
+      "name": "energy-asset-with-uncoupled-inverter-and-interface",
+      "registry": {
+        "element_catalog": "registered",
+        "packs": [
+          {
+            "id": "helianthus.pack.pv",
+            "version": "1.0.0"
+          },
+          {
+            "id": "helianthus.pack.storage",
+            "version": "1.1.0"
+          }
+        ]
+      },
+      "batches": [
+        {
+          "batch_id": "batch:energy:01:configuration:01:1",
+          "asset_id": "asset:energy:01",
+          "source_id": "source:configuration:energy:01",
+          "source_epoch_id": "source-epoch:configuration:energy:01",
+          "driver_generation": "1",
+          "sequence": "1",
+          "expected_semantic_revision": "0",
+          "resource_upserts": [
+            {
+              "resource_id": "resource:inverter:01",
+              "kind": "resource.inverter",
+              "anchor": {
+                "class": "equipment",
+                "basis": "operator_slot",
+                "slot": "inverter-1",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:b31f07ac049a5d6b8b6a56a54d166d8541eb4d9900b5ea0d9831a497e74ae372",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "state": "current",
+              "origin": {
+                "origin_id": "origin:operator:inverter-1",
+                "kind": "operator",
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:4d812204b184047ae68d70de4dafae685f403174be140cda59c68743e49755db",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "revision": "1"
+            },
+            {
+              "resource_id": "resource:inverter:02",
+              "kind": "resource.inverter",
+              "anchor": {
+                "class": "equipment",
+                "basis": "operator_slot",
+                "slot": "inverter-2",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:91a39f883e751933b159e375e68bfdc40351b6a479b0b51ff975cf9ecd71bae4",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "state": "current",
+              "origin": {
+                "origin_id": "origin:operator:inverter-2",
+                "kind": "operator",
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:517ab3db9338cdf917033f0c311e6b803ef19c231a9e7c54fc6f79a2c8356581",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "revision": "1"
+            },
+            {
+              "resource_id": "resource:storage-interface:01",
+              "kind": "resource.storage_interface",
+              "anchor": {
+                "class": "component",
+                "basis": "operator_slot",
+                "parent": "resource:inverter:01",
+                "slot": "interface-1",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:c9fd40553f1eedbcda7febdbeec2debee6775b4936f721833dde2f0244ddd058",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "state": "current",
+              "origin": {
+                "origin_id": "origin:operator:interface-1",
+                "kind": "operator",
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:b29001180dbc3a108ceb8866ae9c07f2a5a9518a84939627346cbcf8ef6331c7",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "revision": "1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "energy-asset-with-qualified-storage-coupling",
+      "registry": {
+        "element_catalog": "registered",
+        "packs": [
+          {
+            "id": "helianthus.pack.pv",
+            "version": "1.0.0"
+          },
+          {
+            "id": "helianthus.pack.storage",
+            "version": "1.1.0"
+          }
+        ]
+      },
+      "batches": [
+        {
+          "batch_id": "batch:energy:01:configuration:01:1",
+          "asset_id": "asset:energy:01",
+          "source_id": "source:configuration:energy:01",
+          "source_epoch_id": "source-epoch:configuration:energy:01",
+          "driver_generation": "1",
+          "sequence": "1",
+          "expected_semantic_revision": "0",
+          "resource_upserts": [
+            {
+              "resource_id": "resource:inverter:01",
+              "kind": "resource.inverter",
+              "anchor": {
+                "class": "equipment",
+                "basis": "operator_slot",
+                "slot": "inverter-1",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:b31f07ac049a5d6b8b6a56a54d166d8541eb4d9900b5ea0d9831a497e74ae372",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "state": "current",
+              "origin": {
+                "origin_id": "origin:operator:inverter-1",
+                "kind": "operator",
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:4d812204b184047ae68d70de4dafae685f403174be140cda59c68743e49755db",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "revision": "1"
+            },
+            {
+              "resource_id": "resource:inverter:02",
+              "kind": "resource.inverter",
+              "anchor": {
+                "class": "equipment",
+                "basis": "operator_slot",
+                "slot": "inverter-2",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:91a39f883e751933b159e375e68bfdc40351b6a479b0b51ff975cf9ecd71bae4",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "state": "current",
+              "origin": {
+                "origin_id": "origin:operator:inverter-2",
+                "kind": "operator",
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:517ab3db9338cdf917033f0c311e6b803ef19c231a9e7c54fc6f79a2c8356581",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "revision": "1"
+            },
+            {
+              "resource_id": "resource:storage-interface:01",
+              "kind": "resource.storage_interface",
+              "anchor": {
+                "class": "component",
+                "basis": "operator_slot",
+                "parent": "resource:inverter:01",
+                "slot": "interface-1",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:c9fd40553f1eedbcda7febdbeec2debee6775b4936f721833dde2f0244ddd058",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "state": "current",
+              "origin": {
+                "origin_id": "origin:operator:interface-1",
+                "kind": "operator",
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:b29001180dbc3a108ceb8866ae9c07f2a5a9518a84939627346cbcf8ef6331c7",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "revision": "1"
+            }
+          ]
+        },
+        {
+          "batch_id": "batch:energy:01:configuration:01:2",
+          "asset_id": "asset:energy:01",
+          "source_id": "source:configuration:energy:01",
+          "source_epoch_id": "source-epoch:configuration:energy:01",
+          "driver_generation": "1",
+          "sequence": "2",
+          "expected_semantic_revision": "1",
+          "relation_upserts": [
+            {
+              "definition": {
+                "owner": {
+                  "kind": "core",
+                  "contract": "helianthus.semantic.kernel/v1"
+                },
+                "id": "relation.storage_coupling",
+                "version": "1.0.0"
+              },
+              "from": "resource:inverter:01",
+              "to": "resource:storage-interface:01",
+              "state": "qualified",
+              "basis_class": "configuration",
+              "basis": [
+                {
+                  "owner": "helianthus.example",
+                  "kind": "evidence.synthetic",
+                  "digest": "sha256:0e050625d6341b1346d805210a6fd28d734575c2248abd1a619e2265f0cbe0ad",
+                  "contract": "helianthus.example.evidence/v1",
+                  "access": "public",
+                  "redaction": "none"
+                }
+              ],
+              "origin": {
+                "origin_id": "origin:operator:storage-coupling",
+                "kind": "operator",
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:bb089f317fd36876e6047ef2bd10e8ecfa0596ab39d90962df35cc9945be945c",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "revision": "1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "energy-asset-with-unknown-storage-coupling",
+      "registry": {
+        "element_catalog": "registered",
+        "packs": [
+          {
+            "id": "helianthus.pack.pv",
+            "version": "1.0.0"
+          },
+          {
+            "id": "helianthus.pack.storage",
+            "version": "1.1.0"
+          }
+        ],
+        "catalog_mutations": [
+          {
+            "set_disposition": {
+              "ref": {
+                "owner": {
+                  "kind": "core",
+                  "contract": "helianthus.semantic.kernel/v1"
+                },
+                "id": "relation.storage_coupling",
+                "version": "1.0.0"
+              },
+              "disposition": "unknown",
+              "reason": "catalog.reason.qualification_review",
+              "tracking": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/382"
+            }
+          }
+        ]
+      },
+      "batches": [
+        {
+          "batch_id": "batch:energy:01:configuration:01:1",
+          "asset_id": "asset:energy:01",
+          "source_id": "source:configuration:energy:01",
+          "source_epoch_id": "source-epoch:configuration:energy:01",
+          "driver_generation": "1",
+          "sequence": "1",
+          "expected_semantic_revision": "0",
+          "resource_upserts": [
+            {
+              "resource_id": "resource:inverter:01",
+              "kind": "resource.inverter",
+              "anchor": {
+                "class": "equipment",
+                "basis": "operator_slot",
+                "slot": "inverter-1",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:b31f07ac049a5d6b8b6a56a54d166d8541eb4d9900b5ea0d9831a497e74ae372",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "state": "current",
+              "origin": {
+                "origin_id": "origin:operator:inverter-1",
+                "kind": "operator",
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:4d812204b184047ae68d70de4dafae685f403174be140cda59c68743e49755db",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "revision": "1"
+            },
+            {
+              "resource_id": "resource:inverter:02",
+              "kind": "resource.inverter",
+              "anchor": {
+                "class": "equipment",
+                "basis": "operator_slot",
+                "slot": "inverter-2",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:91a39f883e751933b159e375e68bfdc40351b6a479b0b51ff975cf9ecd71bae4",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "state": "current",
+              "origin": {
+                "origin_id": "origin:operator:inverter-2",
+                "kind": "operator",
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:517ab3db9338cdf917033f0c311e6b803ef19c231a9e7c54fc6f79a2c8356581",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "revision": "1"
+            },
+            {
+              "resource_id": "resource:storage-interface:01",
+              "kind": "resource.storage_interface",
+              "anchor": {
+                "class": "component",
+                "basis": "operator_slot",
+                "parent": "resource:inverter:01",
+                "slot": "interface-1",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:c9fd40553f1eedbcda7febdbeec2debee6775b4936f721833dde2f0244ddd058",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "state": "current",
+              "origin": {
+                "origin_id": "origin:operator:interface-1",
+                "kind": "operator",
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "evidence": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:b29001180dbc3a108ceb8866ae9c07f2a5a9518a84939627346cbcf8ef6331c7",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ]
+              },
+              "revision": "1"
+            }
+          ]
+        }
+      ]
     }
   ],
   "vectors": [
@@ -94491,6 +94983,1485 @@
       },
       "definitions": [],
       "criterion": "A slot identifier alone does not key the vehicle curve slot."
+    },
+    {
+      "id": "G-POS-REL-7",
+      "polarity": "positive",
+      "record_type": "PublicationBatch",
+      "operation": "apply",
+      "coverage": [
+        "relation"
+      ],
+      "prior_state": "energy-asset-with-uncoupled-inverter-and-interface",
+      "input": {
+        "batch_id": "batch:energy:01:configuration:01:2",
+        "asset_id": "asset:energy:01",
+        "source_id": "source:configuration:energy:01",
+        "source_epoch_id": "source-epoch:configuration:energy:01",
+        "driver_generation": "1",
+        "sequence": "2",
+        "expected_semantic_revision": "1",
+        "relation_upserts": [
+          {
+            "definition": {
+              "owner": {
+                "kind": "core",
+                "contract": "helianthus.semantic.kernel/v1"
+              },
+              "id": "relation.storage_coupling",
+              "version": "1.0.0"
+            },
+            "from": "resource:inverter:01",
+            "to": "resource:storage-interface:01",
+            "state": "qualified",
+            "basis_class": "configuration",
+            "basis": [
+              {
+                "owner": "helianthus.example",
+                "kind": "evidence.synthetic",
+                "digest": "sha256:0e050625d6341b1346d805210a6fd28d734575c2248abd1a619e2265f0cbe0ad",
+                "contract": "helianthus.example.evidence/v1",
+                "access": "public",
+                "redaction": "none"
+              }
+            ],
+            "origin": {
+              "origin_id": "origin:operator:storage-coupling",
+              "kind": "operator",
+              "source_id": "source:configuration:energy:01",
+              "source_epoch_id": "source-epoch:configuration:energy:01",
+              "evidence": [
+                {
+                  "owner": "helianthus.example",
+                  "kind": "evidence.synthetic",
+                  "digest": "sha256:bb089f317fd36876e6047ef2bd10e8ecfa0596ab39d90962df35cc9945be945c",
+                  "contract": "helianthus.example.evidence/v1",
+                  "access": "public",
+                  "redaction": "none"
+                }
+              ]
+            },
+            "revision": "1"
+          }
+        ]
+      },
+      "expect": {
+        "result": "accept",
+        "assertions": [
+          "relation_instance_stored",
+          "endpoints_resolve_in_asset"
+        ],
+        "relation_states": [
+          {
+            "definition": {
+              "owner": {
+                "kind": "core",
+                "contract": "helianthus.semantic.kernel/v1"
+              },
+              "id": "relation.storage_coupling",
+              "version": "1.0.0"
+            },
+            "from": "resource:inverter:01",
+            "to": "resource:storage-interface:01",
+            "state": "qualified"
+          }
+        ]
+      },
+      "definitions": [
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "relation.storage_coupling",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.inverter",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.storage_interface",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        }
+      ],
+      "criterion": "Commit the core-owned coupling under its exact key in the inverter's home asset."
+    },
+    {
+      "id": "G-POS-REL-8",
+      "polarity": "positive",
+      "record_type": "PublicationBatch",
+      "operation": "apply",
+      "coverage": [
+        "relation"
+      ],
+      "prior_state": "energy-asset-with-qualified-storage-coupling",
+      "input": {
+        "batch_id": "batch:energy:01:configuration:01:3",
+        "asset_id": "asset:energy:01",
+        "source_id": "source:configuration:energy:01",
+        "source_epoch_id": "source-epoch:configuration:energy:01",
+        "driver_generation": "1",
+        "sequence": "3",
+        "expected_semantic_revision": "2",
+        "relation_withdrawals": [
+          {
+            "definition": {
+              "owner": {
+                "kind": "core",
+                "contract": "helianthus.semantic.kernel/v1"
+              },
+              "id": "relation.storage_coupling",
+              "version": "1.0.0"
+            },
+            "from": "resource:inverter:01",
+            "to": "resource:storage-interface:01"
+          }
+        ]
+      },
+      "expect": {
+        "result": "accept",
+        "assertions": [
+          "withdrawn_relation_key_absent",
+          "resources_unaffected"
+        ]
+      },
+      "definitions": [
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "relation.storage_coupling",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.inverter",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.storage_interface",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        }
+      ],
+      "criterion": "Withdraw the exact key and retain both endpoints. The prior snapshot still holds the qualified instance."
+    },
+    {
+      "id": "G-NEG-REL-6",
+      "polarity": "negative",
+      "record_type": "PublicationBatch",
+      "operation": "apply",
+      "coverage": [
+        "relation"
+      ],
+      "prior_state": "energy-asset-with-uncoupled-inverter-and-interface",
+      "input": {
+        "batch_id": "batch:energy:01:configuration:01:2",
+        "asset_id": "asset:energy:01",
+        "source_id": "source:configuration:energy:01",
+        "source_epoch_id": "source-epoch:configuration:energy:01",
+        "driver_generation": "1",
+        "sequence": "2",
+        "expected_semantic_revision": "1",
+        "relation_upserts": [
+          {
+            "definition": {
+              "owner": {
+                "kind": "core",
+                "contract": "helianthus.semantic.kernel/v1"
+              },
+              "id": "relation.storage_coupling",
+              "version": "1.0.0"
+            },
+            "from": "resource:storage-interface:01",
+            "to": "resource:inverter:01",
+            "state": "qualified",
+            "basis_class": "configuration",
+            "basis": [
+              {
+                "owner": "helianthus.example",
+                "kind": "evidence.synthetic",
+                "digest": "sha256:0e050625d6341b1346d805210a6fd28d734575c2248abd1a619e2265f0cbe0ad",
+                "contract": "helianthus.example.evidence/v1",
+                "access": "public",
+                "redaction": "none"
+              }
+            ],
+            "origin": {
+              "origin_id": "origin:operator:storage-coupling",
+              "kind": "operator",
+              "source_id": "source:configuration:energy:01",
+              "source_epoch_id": "source-epoch:configuration:energy:01",
+              "evidence": [
+                {
+                  "owner": "helianthus.example",
+                  "kind": "evidence.synthetic",
+                  "digest": "sha256:bb089f317fd36876e6047ef2bd10e8ecfa0596ab39d90962df35cc9945be945c",
+                  "contract": "helianthus.example.evidence/v1",
+                  "access": "public",
+                  "redaction": "none"
+                }
+              ]
+            },
+            "revision": "1"
+          }
+        ]
+      },
+      "expect": {
+        "result": "reject",
+        "error_id": "identity_drift",
+        "state_unchanged": true
+      },
+      "definitions": [
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "relation.storage_coupling",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.inverter",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.storage_interface",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        }
+      ],
+      "criterion": "Reversing the pair violates the declared starting kind."
+    },
+    {
+      "id": "G-NEG-REL-7",
+      "polarity": "negative",
+      "record_type": "PublicationBatch",
+      "operation": "apply",
+      "coverage": [
+        "relation"
+      ],
+      "prior_state": "energy-asset-with-uncoupled-inverter-and-interface",
+      "input": {
+        "batch_id": "batch:energy:01:configuration:01:2",
+        "asset_id": "asset:energy:01",
+        "source_id": "source:configuration:energy:01",
+        "source_epoch_id": "source-epoch:configuration:energy:01",
+        "driver_generation": "1",
+        "sequence": "2",
+        "expected_semantic_revision": "1",
+        "relation_upserts": [
+          {
+            "definition": {
+              "owner": {
+                "kind": "core",
+                "contract": "helianthus.semantic.kernel/v1"
+              },
+              "id": "relation.storage_coupling",
+              "version": "1.0.0"
+            },
+            "from": "resource:inverter:01",
+            "to": "resource:inverter:02",
+            "state": "qualified",
+            "basis_class": "configuration",
+            "basis": [
+              {
+                "owner": "helianthus.example",
+                "kind": "evidence.synthetic",
+                "digest": "sha256:0e050625d6341b1346d805210a6fd28d734575c2248abd1a619e2265f0cbe0ad",
+                "contract": "helianthus.example.evidence/v1",
+                "access": "public",
+                "redaction": "none"
+              }
+            ],
+            "origin": {
+              "origin_id": "origin:operator:storage-coupling",
+              "kind": "operator",
+              "source_id": "source:configuration:energy:01",
+              "source_epoch_id": "source-epoch:configuration:energy:01",
+              "evidence": [
+                {
+                  "owner": "helianthus.example",
+                  "kind": "evidence.synthetic",
+                  "digest": "sha256:bb089f317fd36876e6047ef2bd10e8ecfa0596ab39d90962df35cc9945be945c",
+                  "contract": "helianthus.example.evidence/v1",
+                  "access": "public",
+                  "redaction": "none"
+                }
+              ]
+            },
+            "revision": "1"
+          }
+        ]
+      },
+      "expect": {
+        "result": "reject",
+        "error_id": "identity_drift",
+        "state_unchanged": true
+      },
+      "definitions": [
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "relation.storage_coupling",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.inverter",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.storage_interface",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        }
+      ],
+      "criterion": "A different current inverter is outside the admitted target kinds."
+    },
+    {
+      "id": "G-NEG-REL-8",
+      "polarity": "negative",
+      "record_type": "PublicationBatch",
+      "operation": "apply",
+      "coverage": [
+        "relation"
+      ],
+      "prior_state": "energy-asset-with-unknown-storage-coupling",
+      "input": {
+        "batch_id": "batch:energy:01:configuration:01:2",
+        "asset_id": "asset:energy:01",
+        "source_id": "source:configuration:energy:01",
+        "source_epoch_id": "source-epoch:configuration:energy:01",
+        "driver_generation": "1",
+        "sequence": "2",
+        "expected_semantic_revision": "1",
+        "relation_upserts": [
+          {
+            "definition": {
+              "owner": {
+                "kind": "core",
+                "contract": "helianthus.semantic.kernel/v1"
+              },
+              "id": "relation.storage_coupling",
+              "version": "1.0.0"
+            },
+            "from": "resource:inverter:01",
+            "to": "resource:storage-interface:01",
+            "state": "qualified",
+            "basis_class": "configuration",
+            "basis": [
+              {
+                "owner": "helianthus.example",
+                "kind": "evidence.synthetic",
+                "digest": "sha256:0e050625d6341b1346d805210a6fd28d734575c2248abd1a619e2265f0cbe0ad",
+                "contract": "helianthus.example.evidence/v1",
+                "access": "public",
+                "redaction": "none"
+              }
+            ],
+            "origin": {
+              "origin_id": "origin:operator:storage-coupling",
+              "kind": "operator",
+              "source_id": "source:configuration:energy:01",
+              "source_epoch_id": "source-epoch:configuration:energy:01",
+              "evidence": [
+                {
+                  "owner": "helianthus.example",
+                  "kind": "evidence.synthetic",
+                  "digest": "sha256:bb089f317fd36876e6047ef2bd10e8ecfa0596ab39d90962df35cc9945be945c",
+                  "contract": "helianthus.example.evidence/v1",
+                  "access": "public",
+                  "redaction": "none"
+                }
+              ]
+            },
+            "revision": "1"
+          }
+        ]
+      },
+      "expect": {
+        "result": "reject",
+        "error_id": "membership_missing",
+        "state_unchanged": true
+      },
+      "definitions": [
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "relation.storage_coupling",
+            "version": "1.0.0"
+          },
+          "disposition": "unknown"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.inverter",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.storage_interface",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        }
+      ],
+      "criterion": "An exact catalog reference with disposition unknown cannot admit an instance for valid endpoints."
+    },
+    {
+      "id": "G-POS-RET-6",
+      "polarity": "positive",
+      "record_type": "Read",
+      "operation": "retrieve_lens",
+      "coverage": [
+        "graph_cut",
+        "lens_result",
+        "retrieval"
+      ],
+      "prior_state": "catalog-registered-for-cut-assembly",
+      "input": {
+        "completeness": "complete",
+        "snapshots": [
+          {
+            "contract": "helianthus.semantic.kernel/v1",
+            "snapshot_id": "sha256:900987860aca866449ad0ed6a0c89f396a1ec0d14e319294046a950ff426e21a",
+            "asset_id": "asset:energy:01",
+            "revisions": {
+              "semantic": "2",
+              "identity": "1",
+              "facts": "1",
+              "services": "1",
+              "capabilities": "1",
+              "structure": "2"
+            },
+            "evaluated_at": {
+              "unix_nanoseconds": "1000000000000",
+              "clock_id": "clock.utc",
+              "uncertainty_ns": "0"
+            },
+            "evaluate_monotonic": {
+              "clock_epoch_id": "clock-epoch:publication",
+              "nanoseconds": "1000"
+            },
+            "sources": [
+              {
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "protocol_id": "protocol.synthetic.configuration",
+                "profile_id": "profile.synthetic.configuration",
+                "profile_version": "1",
+                "registry_evidence": {
+                  "owner": "helianthus.example",
+                  "kind": "evidence.synthetic",
+                  "digest": "sha256:a798c9f05409e98f65f92e9f3fb0cc29ae765ed8334ff26ca1b5697f5a15e52c",
+                  "contract": "helianthus.example.evidence/v1",
+                  "access": "public",
+                  "redaction": "none"
+                },
+                "started_at": {
+                  "unix_nanoseconds": "1000000000000",
+                  "clock_id": "clock.utc",
+                  "uncertainty_ns": "0"
+                },
+                "state": "current",
+                "revision": "1"
+              }
+            ],
+            "bindings": [],
+            "identity_links": [],
+            "facts": [],
+            "retained_observations": [],
+            "services": [],
+            "capabilities": [],
+            "fences": [],
+            "cursors": [
+              {
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "driver_generation": "1",
+                "last_sequence": "2",
+                "last_batch_digest": "sha256:38243e1bd554c0bb5652e173a876b0f03efed30fea25989632497350eee37188",
+                "fenced": false
+              }
+            ],
+            "resources": [
+              {
+                "resource_id": "resource:inverter:01",
+                "kind": "resource.inverter",
+                "anchor": {
+                  "class": "equipment",
+                  "basis": "operator_slot",
+                  "slot": "inverter-1",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:b31f07ac049a5d6b8b6a56a54d166d8541eb4d9900b5ea0d9831a497e74ae372",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "state": "current",
+                "origin": {
+                  "origin_id": "origin:operator:inverter-1",
+                  "kind": "operator",
+                  "source_id": "source:configuration:energy:01",
+                  "source_epoch_id": "source-epoch:configuration:energy:01",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:4d812204b184047ae68d70de4dafae685f403174be140cda59c68743e49755db",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "revision": "1"
+              },
+              {
+                "resource_id": "resource:inverter:02",
+                "kind": "resource.inverter",
+                "anchor": {
+                  "class": "equipment",
+                  "basis": "operator_slot",
+                  "slot": "inverter-2",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:91a39f883e751933b159e375e68bfdc40351b6a479b0b51ff975cf9ecd71bae4",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "state": "current",
+                "origin": {
+                  "origin_id": "origin:operator:inverter-2",
+                  "kind": "operator",
+                  "source_id": "source:configuration:energy:01",
+                  "source_epoch_id": "source-epoch:configuration:energy:01",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:517ab3db9338cdf917033f0c311e6b803ef19c231a9e7c54fc6f79a2c8356581",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "revision": "1"
+              },
+              {
+                "resource_id": "resource:storage-interface:01",
+                "kind": "resource.storage_interface",
+                "anchor": {
+                  "class": "component",
+                  "basis": "operator_slot",
+                  "parent": "resource:inverter:01",
+                  "slot": "interface-1",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:c9fd40553f1eedbcda7febdbeec2debee6775b4936f721833dde2f0244ddd058",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "state": "current",
+                "origin": {
+                  "origin_id": "origin:operator:interface-1",
+                  "kind": "operator",
+                  "source_id": "source:configuration:energy:01",
+                  "source_epoch_id": "source-epoch:configuration:energy:01",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:b29001180dbc3a108ceb8866ae9c07f2a5a9518a84939627346cbcf8ef6331c7",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "revision": "1"
+              }
+            ],
+            "relations": [
+              {
+                "definition": {
+                  "owner": {
+                    "kind": "core",
+                    "contract": "helianthus.semantic.kernel/v1"
+                  },
+                  "id": "relation.storage_coupling",
+                  "version": "1.0.0"
+                },
+                "from": "resource:inverter:01",
+                "to": "resource:storage-interface:01",
+                "state": "qualified",
+                "basis_class": "configuration",
+                "basis": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:0e050625d6341b1346d805210a6fd28d734575c2248abd1a619e2265f0cbe0ad",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ],
+                "origin": {
+                  "origin_id": "origin:operator:storage-coupling",
+                  "kind": "operator",
+                  "source_id": "source:configuration:energy:01",
+                  "source_epoch_id": "source-epoch:configuration:energy:01",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:bb089f317fd36876e6047ef2bd10e8ecfa0596ab39d90962df35cc9945be945c",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "revision": "1"
+              }
+            ]
+          }
+        ],
+        "request": {
+          "entry": {
+            "kind": "resource",
+            "resource_id": "resource:inverter:01"
+          },
+          "lens": "lens.energy_flow",
+          "direction": "outgoing",
+          "depth": 1
+        },
+        "findings": [
+          {
+            "kind": "anchor_parent_unresolved",
+            "subject": {
+              "resource_id": "resource:storage-interface:01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "result": "accept",
+        "assertions": [
+          "The exact qualified and coherent coupling reaches the interface at depth 1."
+        ],
+        "read": {
+          "contract": "helianthus.semantic.lens-result/v1",
+          "lens": "lens.energy_flow",
+          "catalog": "sha256:7f620b680a3057a58f5ea526546ea7801074fc6df2d876b17e8f05756c62a243",
+          "cut": {
+            "completeness": "complete",
+            "cut_id": "sha256:26640f4ae0db9b78cc2522332ffb242dc9bd7d7849c3d40c7bd6159d9ea01508",
+            "members": [
+              {
+                "asset_id": "asset:energy:01",
+                "snapshot_id": "sha256:900987860aca866449ad0ed6a0c89f396a1ec0d14e319294046a950ff426e21a"
+              }
+            ],
+            "not_included": []
+          },
+          "entry": {
+            "kind": "resource",
+            "resource_id": "resource:inverter:01"
+          },
+          "resources": [
+            {
+              "asset_id": "asset:energy:01",
+              "depth": 0,
+              "kind": "resource.inverter",
+              "resource_id": "resource:inverter:01",
+              "planes": [
+                "energy"
+              ]
+            },
+            {
+              "asset_id": "asset:energy:01",
+              "depth": 1,
+              "kind": "resource.storage_interface",
+              "resource_id": "resource:storage-interface:01",
+              "planes": [
+                "energy"
+              ]
+            }
+          ],
+          "findings": [
+            {
+              "kind": "anchor_parent_unresolved",
+              "subject": {
+                "resource_id": "resource:storage-interface:01"
+              }
+            }
+          ],
+          "relations": [
+            {
+              "definition": {
+                "owner": {
+                  "kind": "core",
+                  "contract": "helianthus.semantic.kernel/v1"
+                },
+                "id": "relation.storage_coupling",
+                "version": "1.0.0"
+              },
+              "from": "resource:inverter:01",
+              "to": "resource:storage-interface:01",
+              "coherence": "coherent",
+              "in_plane": true,
+              "state": "qualified"
+            }
+          ]
+        }
+      },
+      "definitions": [
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "relation.storage_coupling",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.inverter",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.storage_interface",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        }
+      ],
+      "criterion": "The exact qualified and coherent coupling reaches the interface at depth 1."
+    },
+    {
+      "id": "G-POS-RET-7",
+      "polarity": "positive",
+      "record_type": "Read",
+      "operation": "retrieve_lens",
+      "coverage": [
+        "graph_cut",
+        "lens_result",
+        "retrieval"
+      ],
+      "prior_state": "catalog-registered-for-cut-assembly",
+      "input": {
+        "completeness": "complete",
+        "snapshots": [
+          {
+            "contract": "helianthus.semantic.kernel/v1",
+            "snapshot_id": "sha256:7c033518dfdb6efa11827dbcd84254e9b1318564a9961f140ff744fffa1868fe",
+            "asset_id": "asset:energy:01",
+            "revisions": {
+              "semantic": "1",
+              "identity": "1",
+              "facts": "1",
+              "services": "1",
+              "capabilities": "1",
+              "structure": "1"
+            },
+            "evaluated_at": {
+              "unix_nanoseconds": "1000000000000",
+              "clock_id": "clock.utc",
+              "uncertainty_ns": "0"
+            },
+            "evaluate_monotonic": {
+              "clock_epoch_id": "clock-epoch:publication",
+              "nanoseconds": "1000"
+            },
+            "sources": [
+              {
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "protocol_id": "protocol.synthetic.configuration",
+                "profile_id": "profile.synthetic.configuration",
+                "profile_version": "1",
+                "registry_evidence": {
+                  "owner": "helianthus.example",
+                  "kind": "evidence.synthetic",
+                  "digest": "sha256:a798c9f05409e98f65f92e9f3fb0cc29ae765ed8334ff26ca1b5697f5a15e52c",
+                  "contract": "helianthus.example.evidence/v1",
+                  "access": "public",
+                  "redaction": "none"
+                },
+                "started_at": {
+                  "unix_nanoseconds": "1000000000000",
+                  "clock_id": "clock.utc",
+                  "uncertainty_ns": "0"
+                },
+                "state": "current",
+                "revision": "1"
+              }
+            ],
+            "bindings": [],
+            "identity_links": [],
+            "facts": [],
+            "retained_observations": [],
+            "services": [],
+            "capabilities": [],
+            "fences": [],
+            "cursors": [
+              {
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "driver_generation": "1",
+                "last_sequence": "1",
+                "last_batch_digest": "sha256:6b0df064e3ffaa9fcefa5a81dae536bff1218c14a778de900aeeaef4c777101b",
+                "fenced": false
+              }
+            ],
+            "resources": [
+              {
+                "resource_id": "resource:inverter:01",
+                "kind": "resource.inverter",
+                "anchor": {
+                  "class": "equipment",
+                  "basis": "operator_slot",
+                  "slot": "inverter-1",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:b31f07ac049a5d6b8b6a56a54d166d8541eb4d9900b5ea0d9831a497e74ae372",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "state": "current",
+                "origin": {
+                  "origin_id": "origin:operator:inverter-1",
+                  "kind": "operator",
+                  "source_id": "source:configuration:energy:01",
+                  "source_epoch_id": "source-epoch:configuration:energy:01",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:4d812204b184047ae68d70de4dafae685f403174be140cda59c68743e49755db",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "revision": "1"
+              },
+              {
+                "resource_id": "resource:inverter:02",
+                "kind": "resource.inverter",
+                "anchor": {
+                  "class": "equipment",
+                  "basis": "operator_slot",
+                  "slot": "inverter-2",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:91a39f883e751933b159e375e68bfdc40351b6a479b0b51ff975cf9ecd71bae4",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "state": "current",
+                "origin": {
+                  "origin_id": "origin:operator:inverter-2",
+                  "kind": "operator",
+                  "source_id": "source:configuration:energy:01",
+                  "source_epoch_id": "source-epoch:configuration:energy:01",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:517ab3db9338cdf917033f0c311e6b803ef19c231a9e7c54fc6f79a2c8356581",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "revision": "1"
+              },
+              {
+                "resource_id": "resource:storage-interface:01",
+                "kind": "resource.storage_interface",
+                "anchor": {
+                  "class": "component",
+                  "basis": "operator_slot",
+                  "parent": "resource:inverter:01",
+                  "slot": "interface-1",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:c9fd40553f1eedbcda7febdbeec2debee6775b4936f721833dde2f0244ddd058",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "state": "current",
+                "origin": {
+                  "origin_id": "origin:operator:interface-1",
+                  "kind": "operator",
+                  "source_id": "source:configuration:energy:01",
+                  "source_epoch_id": "source-epoch:configuration:energy:01",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:b29001180dbc3a108ceb8866ae9c07f2a5a9518a84939627346cbcf8ef6331c7",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "revision": "1"
+              }
+            ]
+          }
+        ],
+        "request": {
+          "entry": {
+            "kind": "resource",
+            "resource_id": "resource:inverter:01"
+          },
+          "lens": "lens.energy_flow",
+          "direction": "outgoing",
+          "depth": 1
+        },
+        "findings": [
+          {
+            "kind": "anchor_parent_unresolved",
+            "subject": {
+              "resource_id": "resource:storage-interface:01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "result": "accept",
+        "assertions": [
+          "A shared asset and an anchor do not create an edge or reach the interface."
+        ],
+        "read": {
+          "contract": "helianthus.semantic.lens-result/v1",
+          "lens": "lens.energy_flow",
+          "catalog": "sha256:7f620b680a3057a58f5ea526546ea7801074fc6df2d876b17e8f05756c62a243",
+          "cut": {
+            "completeness": "complete",
+            "cut_id": "sha256:48c081b9445058421026f21afb0479a4d743a429d893164cfd5b46d7a496e0a8",
+            "members": [
+              {
+                "asset_id": "asset:energy:01",
+                "snapshot_id": "sha256:7c033518dfdb6efa11827dbcd84254e9b1318564a9961f140ff744fffa1868fe"
+              }
+            ],
+            "not_included": []
+          },
+          "entry": {
+            "kind": "resource",
+            "resource_id": "resource:inverter:01"
+          },
+          "resources": [
+            {
+              "asset_id": "asset:energy:01",
+              "depth": 0,
+              "kind": "resource.inverter",
+              "resource_id": "resource:inverter:01",
+              "planes": []
+            }
+          ]
+        }
+      },
+      "definitions": [
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.inverter",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.storage_interface",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        }
+      ],
+      "criterion": "A shared asset and an anchor do not create an edge or reach the interface."
+    },
+    {
+      "id": "G-POS-RET-8",
+      "polarity": "positive",
+      "record_type": "Read",
+      "operation": "retrieve_lens",
+      "coverage": [
+        "graph_cut",
+        "lens_result",
+        "retrieval"
+      ],
+      "prior_state": "catalog-registered-for-cut-assembly",
+      "input": {
+        "completeness": "complete",
+        "snapshots": [
+          {
+            "contract": "helianthus.semantic.kernel/v1",
+            "snapshot_id": "sha256:04d5e835f479f39dd2b9a3bf3c72f08ea42521aa15953452942d6b2075391d14",
+            "asset_id": "asset:energy:01",
+            "revisions": {
+              "semantic": "2",
+              "identity": "1",
+              "facts": "1",
+              "services": "1",
+              "capabilities": "1",
+              "structure": "2"
+            },
+            "evaluated_at": {
+              "unix_nanoseconds": "1000000000000",
+              "clock_id": "clock.utc",
+              "uncertainty_ns": "0"
+            },
+            "evaluate_monotonic": {
+              "clock_epoch_id": "clock-epoch:publication",
+              "nanoseconds": "1000"
+            },
+            "sources": [
+              {
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "protocol_id": "protocol.synthetic.configuration",
+                "profile_id": "profile.synthetic.configuration",
+                "profile_version": "1",
+                "registry_evidence": {
+                  "owner": "helianthus.example",
+                  "kind": "evidence.synthetic",
+                  "digest": "sha256:a798c9f05409e98f65f92e9f3fb0cc29ae765ed8334ff26ca1b5697f5a15e52c",
+                  "contract": "helianthus.example.evidence/v1",
+                  "access": "public",
+                  "redaction": "none"
+                },
+                "started_at": {
+                  "unix_nanoseconds": "1000000000000",
+                  "clock_id": "clock.utc",
+                  "uncertainty_ns": "0"
+                },
+                "state": "current",
+                "revision": "1"
+              }
+            ],
+            "bindings": [],
+            "identity_links": [],
+            "facts": [],
+            "retained_observations": [],
+            "services": [],
+            "capabilities": [],
+            "fences": [],
+            "cursors": [
+              {
+                "source_id": "source:configuration:energy:01",
+                "source_epoch_id": "source-epoch:configuration:energy:01",
+                "driver_generation": "1",
+                "last_sequence": "2",
+                "last_batch_digest": "sha256:8bcda7d8888e787fc91dd78de28ad6afc10eb66b872fdec6b32a860f1e46b7c1",
+                "fenced": false
+              }
+            ],
+            "resources": [
+              {
+                "resource_id": "resource:inverter:01",
+                "kind": "resource.inverter",
+                "anchor": {
+                  "class": "equipment",
+                  "basis": "operator_slot",
+                  "slot": "inverter-1",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:b31f07ac049a5d6b8b6a56a54d166d8541eb4d9900b5ea0d9831a497e74ae372",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "state": "current",
+                "origin": {
+                  "origin_id": "origin:operator:inverter-1",
+                  "kind": "operator",
+                  "source_id": "source:configuration:energy:01",
+                  "source_epoch_id": "source-epoch:configuration:energy:01",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:4d812204b184047ae68d70de4dafae685f403174be140cda59c68743e49755db",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "revision": "1"
+              },
+              {
+                "resource_id": "resource:inverter:02",
+                "kind": "resource.inverter",
+                "anchor": {
+                  "class": "equipment",
+                  "basis": "operator_slot",
+                  "slot": "inverter-2",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:91a39f883e751933b159e375e68bfdc40351b6a479b0b51ff975cf9ecd71bae4",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "state": "current",
+                "origin": {
+                  "origin_id": "origin:operator:inverter-2",
+                  "kind": "operator",
+                  "source_id": "source:configuration:energy:01",
+                  "source_epoch_id": "source-epoch:configuration:energy:01",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:517ab3db9338cdf917033f0c311e6b803ef19c231a9e7c54fc6f79a2c8356581",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "revision": "1"
+              },
+              {
+                "resource_id": "resource:storage-interface:01",
+                "kind": "resource.storage_interface",
+                "anchor": {
+                  "class": "component",
+                  "basis": "operator_slot",
+                  "parent": "resource:inverter:01",
+                  "slot": "interface-1",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:c9fd40553f1eedbcda7febdbeec2debee6775b4936f721833dde2f0244ddd058",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "state": "current",
+                "origin": {
+                  "origin_id": "origin:operator:interface-1",
+                  "kind": "operator",
+                  "source_id": "source:configuration:energy:01",
+                  "source_epoch_id": "source-epoch:configuration:energy:01",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:b29001180dbc3a108ceb8866ae9c07f2a5a9518a84939627346cbcf8ef6331c7",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "revision": "1"
+              }
+            ],
+            "relations": [
+              {
+                "definition": {
+                  "owner": {
+                    "kind": "core",
+                    "contract": "helianthus.semantic.kernel/v1"
+                  },
+                  "id": "relation.storage_coupling",
+                  "version": "1.0.0"
+                },
+                "from": "resource:inverter:01",
+                "to": "resource:storage-interface:01",
+                "state": "candidate",
+                "basis_class": "configuration",
+                "basis": [
+                  {
+                    "owner": "helianthus.example",
+                    "kind": "evidence.synthetic",
+                    "digest": "sha256:0e050625d6341b1346d805210a6fd28d734575c2248abd1a619e2265f0cbe0ad",
+                    "contract": "helianthus.example.evidence/v1",
+                    "access": "public",
+                    "redaction": "none"
+                  }
+                ],
+                "origin": {
+                  "origin_id": "origin:operator:storage-coupling",
+                  "kind": "operator",
+                  "source_id": "source:configuration:energy:01",
+                  "source_epoch_id": "source-epoch:configuration:energy:01",
+                  "evidence": [
+                    {
+                      "owner": "helianthus.example",
+                      "kind": "evidence.synthetic",
+                      "digest": "sha256:bb089f317fd36876e6047ef2bd10e8ecfa0596ab39d90962df35cc9945be945c",
+                      "contract": "helianthus.example.evidence/v1",
+                      "access": "public",
+                      "redaction": "none"
+                    }
+                  ]
+                },
+                "revision": "1"
+              }
+            ]
+          }
+        ],
+        "request": {
+          "entry": {
+            "kind": "resource",
+            "resource_id": "resource:inverter:01"
+          },
+          "lens": "lens.energy_flow",
+          "direction": "outgoing",
+          "depth": 1
+        },
+        "findings": [
+          {
+            "kind": "anchor_parent_unresolved",
+            "subject": {
+              "resource_id": "resource:storage-interface:01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "result": "accept",
+        "assertions": [
+          "The candidate is visible with in_plane false and the interface is not reached."
+        ],
+        "read": {
+          "contract": "helianthus.semantic.lens-result/v1",
+          "lens": "lens.energy_flow",
+          "catalog": "sha256:7f620b680a3057a58f5ea526546ea7801074fc6df2d876b17e8f05756c62a243",
+          "cut": {
+            "completeness": "complete",
+            "cut_id": "sha256:ee69ad08e22b3e3af8d965e10d3d0971f14db1ce1acacde17e74ad9dff5010e1",
+            "members": [
+              {
+                "asset_id": "asset:energy:01",
+                "snapshot_id": "sha256:04d5e835f479f39dd2b9a3bf3c72f08ea42521aa15953452942d6b2075391d14"
+              }
+            ],
+            "not_included": []
+          },
+          "entry": {
+            "kind": "resource",
+            "resource_id": "resource:inverter:01"
+          },
+          "resources": [
+            {
+              "asset_id": "asset:energy:01",
+              "depth": 0,
+              "kind": "resource.inverter",
+              "resource_id": "resource:inverter:01",
+              "planes": []
+            }
+          ],
+          "relations": [
+            {
+              "definition": {
+                "owner": {
+                  "kind": "core",
+                  "contract": "helianthus.semantic.kernel/v1"
+                },
+                "id": "relation.storage_coupling",
+                "version": "1.0.0"
+              },
+              "from": "resource:inverter:01",
+              "to": "resource:storage-interface:01",
+              "coherence": "coherent",
+              "in_plane": false,
+              "state": "candidate"
+            }
+          ]
+        }
+      },
+      "definitions": [
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "relation.storage_coupling",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.inverter",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        },
+        {
+          "ref": {
+            "owner": {
+              "kind": "core",
+              "contract": "helianthus.semantic.kernel/v1"
+            },
+            "id": "resource.storage_interface",
+            "version": "1.0.0"
+          },
+          "disposition": "member"
+        }
+      ],
+      "criterion": "The candidate is visible with in_plane false and the interface is not reached."
     }
   ]
 }

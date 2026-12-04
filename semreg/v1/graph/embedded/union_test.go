@@ -97,7 +97,7 @@ func TestHydraulicLensReturnsOneFluidSupply(t *testing.T) {
 	}
 	supplies := 0
 	for _, relation := range result.Relations {
-		if relation.Definition == fluid && relation.InPlane {
+		if relation.Definition == semreg.PackElement(fluid) && relation.InPlane {
 			supplies++
 		}
 	}
@@ -153,7 +153,7 @@ func unionResource(id, kind string, class semreg.AnchorClass, slot string) semre
 
 func unionRelation(definition semreg.DefinitionRef, from, to string) semreg.RelationInstance {
 	return semreg.RelationInstance{
-		Definition: definition, From: semreg.ResourceID(from), To: semreg.ResourceID(to), State: semreg.LinkQualified,
+		Definition: semreg.PackElement(definition), From: semreg.ResourceID(from), To: semreg.ResourceID(to), State: semreg.LinkQualified,
 		BasisClass: semreg.RelationConfiguration, Basis: []semreg.EvidenceRef{unionEvidence("relation")},
 		Origin:   semreg.OriginRef{OriginID: semreg.OriginID("origin:operator:" + from), Kind: semreg.OriginOperator, Evidence: []semreg.EvidenceRef{unionEvidence("operator")}},
 		Revision: "1",

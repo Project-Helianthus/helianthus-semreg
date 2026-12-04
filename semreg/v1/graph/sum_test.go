@@ -46,7 +46,7 @@ func sumFact(subject, coefficient string, exponent int32, aggregation graph.Aggr
 
 func sumContains(from, to string, core graph.CoreType, orientation graph.Orientation) graph.LensRelation {
 	return graph.LensRelation{
-		AssetID: "asset:plant", Definition: sumRef("sum.relation.contains"),
+		AssetID: "asset:plant", Definition: semreg.PackElement(sumRef("sum.relation.contains")),
 		From: semreg.ResourceID(from), To: semreg.ResourceID(to),
 		State: semreg.LinkQualified, Coherence: graph.CoherenceCoherent, InPlane: true,
 		CoreType: core, Orientation: orientation,
@@ -372,9 +372,9 @@ func TestSumMembers(t *testing.T) {
 				continue
 			}
 			result.Facts[i].Direction = graph.DirectionSigned
-			sign := left
+			sign := semreg.PackElement(left)
 			if result.Facts[i].Subject == "resource:c" {
-				sign = right
+				sign = semreg.PackElement(right)
 			}
 			result.Facts[i].Sign = &graph.LensSign{Relation: &sign}
 		}
@@ -387,7 +387,7 @@ func TestSumMembers(t *testing.T) {
 
 	t.Run("one sign reference is added", func(t *testing.T) {
 		result := threeMemberResult()
-		sign := sumRef("sum.relation.supply")
+		sign := semreg.PackElement(sumRef("sum.relation.supply"))
 		for i := range result.Facts {
 			if result.Facts[i].Aggregation != graph.AggregationMember {
 				continue

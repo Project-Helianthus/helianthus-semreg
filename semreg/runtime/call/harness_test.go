@@ -167,7 +167,7 @@ func publishPlant(t *testing.T, spec publishSpec) *plant {
 			relation := op.Ref
 			relation.ID = "evse.relation.connector_phase"
 			plant.relations = []semreg.RelationInstance{{
-				Definition: relation, From: connector, To: resource, State: semreg.LinkQualified,
+				Definition: semreg.PackElement(relation), From: connector, To: resource, State: semreg.LinkQualified,
 				BasisClass: semreg.RelationGateRule, Basis: []semreg.EvidenceRef{pubEvidence("phase-relation")},
 				Origin: plant.candidate(key, spec.value, base, "1000", "candidate:phase", "1").Origin, Revision: "1",
 			}}
@@ -195,7 +195,7 @@ func publishPlant(t *testing.T, spec publishSpec) *plant {
 				definition := op.Ref
 				definition.ID = edge.id
 				plant.relations = append(plant.relations, semreg.RelationInstance{
-					Definition: definition, From: edge.from, To: edge.to, State: semreg.LinkQualified,
+					Definition: semreg.PackElement(definition), From: edge.from, To: edge.to, State: semreg.LinkQualified,
 					BasisClass: semreg.RelationConfiguration, Basis: []semreg.EvidenceRef{pubEvidence(string(edge.id))},
 					Origin: plant.resources[0].Origin, Revision: "1",
 				})

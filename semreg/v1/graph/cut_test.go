@@ -213,7 +213,7 @@ func withState(resource semreg.Resource, state semreg.ResourceState) semreg.Reso
 
 func relation(definition semreg.DefinitionRef, from, to string, state semreg.LinkState) semreg.RelationInstance {
 	return semreg.RelationInstance{
-		Definition: definition, From: semreg.ResourceID(from), To: semreg.ResourceID(to), State: state,
+		Definition: semreg.PackElement(definition), From: semreg.ResourceID(from), To: semreg.ResourceID(to), State: state,
 		BasisClass: semreg.RelationConfiguration, Basis: []semreg.EvidenceRef{cutEvidence("relation")},
 		Origin: operatorOrigin(from + "-" + to), Revision: "1",
 	}
@@ -225,7 +225,7 @@ func qualified(definition semreg.DefinitionRef, from, to string) semreg.Relation
 
 func absence(definition semreg.DefinitionRef, resource string, side semreg.AbsenceSide) semreg.RelationAbsence {
 	return semreg.RelationAbsence{
-		Definition: definition, Resource: semreg.ResourceID(resource), Side: side, State: semreg.LinkQualified,
+		Definition: semreg.PackElement(definition), Resource: semreg.ResourceID(resource), Side: side, State: semreg.LinkQualified,
 		BasisClass: semreg.RelationConfiguration, Basis: []semreg.EvidenceRef{cutEvidence("absence")},
 		Origin: operatorOrigin("absence-" + resource), Revision: "1",
 	}
@@ -261,7 +261,7 @@ type jsonObject map[string]any
 
 func (jsonObject) Validate() error { return nil }
 
-func canonicalDefinition(t *testing.T, ref semreg.DefinitionRef) string {
+func canonicalDefinition(t *testing.T, ref semreg.ElementRef) string {
 	t.Helper()
 	canonical, err := semreg.CanonicalJSON(ref)
 	if err != nil {
@@ -405,7 +405,7 @@ func assemble(t *testing.T, completeness graph.Completeness, assets ...cutAsset)
 }
 
 func relationKey(definition semreg.DefinitionRef, from, to string) semreg.RelationKey {
-	return semreg.RelationKey{Definition: definition, From: semreg.ResourceID(from), To: semreg.ResourceID(to)}
+	return semreg.RelationKey{Definition: semreg.PackElement(definition), From: semreg.ResourceID(from), To: semreg.ResourceID(to)}
 }
 
 func requireRelation(t *testing.T, cut *graph.Cut, key semreg.RelationKey, state semreg.LinkState, coherence graph.RelationCoherence) {
@@ -693,8 +693,8 @@ func TestAssembleCutContradictedAbsence(t *testing.T) {
 	requireRelation(t, cut, key, semreg.LinkConflict, graph.CoherenceConflict)
 	requireFindings(t, cut, graph.CutContradictedAbsence, graph.CutFinding{
 		Kind:     graph.CutContradictedAbsence,
-		Relation: &graph.CutRelationRef{AssetID: "asset:cut-a", Definition: relDevicePart, From: "resource:d", To: "resource:p"},
-		Absence:  &graph.CutAbsenceRef{AssetID: "asset:cut-b", Definition: relDevicePart, Resource: "resource:p", Side: semreg.AbsenceTo},
+		Relation: &graph.CutRelationRef{AssetID: "asset:cut-a", Definition: semreg.PackElement(relDevicePart), From: "resource:d", To: "resource:p"},
+		Absence:  &graph.CutAbsenceRef{AssetID: "asset:cut-b", Definition: semreg.PackElement(relDevicePart), Resource: "resource:p", Side: semreg.AbsenceTo},
 	})
 	if planes := cut.PlanesOfRelation(key); len(planes) != 0 {
 		t.Fatalf("PlanesOfRelation(contradicted) = %v", planes)
@@ -816,7 +816,7 @@ func TestAssembleCutCrossMemberConflicts(t *testing.T) {
 				if tc.conflict {
 					state, coherence = semreg.LinkConflict, graph.CoherenceConflict
 				}
-				requireRelation(t, cut, relationKey(instance.Definition, string(instance.From), string(instance.To)), state, coherence)
+				requireRelation(t, cut, semreg.RelationKey{Definition: instance.Definition, From: instance.From, To: instance.To}, state, coherence)
 			}
 		})
 	}

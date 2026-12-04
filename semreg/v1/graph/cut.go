@@ -67,18 +67,18 @@ type CutResourceRef struct {
 
 // CutRelationRef names a relation instance and the member holding it.
 type CutRelationRef struct {
-	AssetID    semreg.AssetID       `json:"asset_id"`
-	Definition semreg.DefinitionRef `json:"definition"`
-	From       semreg.ResourceID    `json:"from"`
-	To         semreg.ResourceID    `json:"to"`
+	AssetID    semreg.AssetID    `json:"asset_id"`
+	Definition ElementRef        `json:"definition"`
+	From       semreg.ResourceID `json:"from"`
+	To         semreg.ResourceID `json:"to"`
 }
 
 // CutAbsenceRef names an absence statement and the member holding it.
 type CutAbsenceRef struct {
-	AssetID    semreg.AssetID       `json:"asset_id"`
-	Definition semreg.DefinitionRef `json:"definition"`
-	Resource   semreg.ResourceID    `json:"resource"`
-	Side       semreg.AbsenceSide   `json:"side"`
+	AssetID    semreg.AssetID     `json:"asset_id"`
+	Definition ElementRef         `json:"definition"`
+	Resource   semreg.ResourceID  `json:"resource"`
+	Side       semreg.AbsenceSide `json:"side"`
 }
 
 // CutFinding is one finding with its subject. An ungraphed finding names its
@@ -98,12 +98,12 @@ type CutFinding struct {
 // State is the instance's state in its snapshot, except that a qualified
 // instance the cut finds in conflict is conflict.
 type CutRelation struct {
-	AssetID    semreg.AssetID       `json:"asset_id"`
-	Definition semreg.DefinitionRef `json:"definition"`
-	From       semreg.ResourceID    `json:"from"`
-	To         semreg.ResourceID    `json:"to"`
-	State      semreg.LinkState     `json:"state"`
-	Coherence  RelationCoherence    `json:"coherence"`
+	AssetID    semreg.AssetID    `json:"asset_id"`
+	Definition ElementRef        `json:"definition"`
+	From       semreg.ResourceID `json:"from"`
+	To         semreg.ResourceID `json:"to"`
+	State      semreg.LinkState  `json:"state"`
+	Coherence  RelationCoherence `json:"coherence"`
 }
 
 // CutResult is the canonical output of a cut. Members lists every snapshot
@@ -127,9 +127,9 @@ type CutResult struct {
 // its identifier digests the vector of member snapshot identifiers.
 type Cut struct {
 	result         CutResult
-	relationIndex  map[string]int
+	relationIndex  map[semreg.RelationKey]int
 	resourcePlanes map[semreg.ResourceID][]PlaneID
-	relationPlanes map[string][]PlaneID
+	relationPlanes map[semreg.RelationKey][]PlaneID
 	factPlanes     map[string][]PlaneID
 }
 
@@ -235,13 +235,13 @@ func (a *assembly) kept() []*cutMember {
 
 // relationDefinition returns the catalog entry of a member relation
 // definition.
-func (a *assembly) relationDefinition(ref semreg.DefinitionRef) *Element {
-	at, ok := a.catalog.byRef[PackElement(ref)]
+func (a *assembly) relationDefinition(ref ElementRef) *Element {
+	at, ok := a.catalog.byRef[ref]
 	if !ok {
 		return nil
 	}
 	element := &a.catalog.elements[at]
-	if element.Relation == nil || element.Disposition != DispositionMember {
+	if element.ElementKind != KindRelation || element.Relation == nil || element.Disposition != DispositionMember {
 		return nil
 	}
 	return element
@@ -410,12 +410,13 @@ func (a *assembly) build() (*Cut, error) {
 		}
 		return relations[i].member.asset < relations[j].member.asset
 	})
-	cut := &Cut{relationIndex: make(map[string]int, len(relations))}
+	cut := &Cut{relationIndex: make(map[semreg.RelationKey]int, len(relations))}
 	for _, relation := range relations {
-		if _, seen := cut.relationIndex[relation.key]; !seen {
-			cut.relationIndex[relation.key] = len(result.Relations)
-		}
 		instance := relation.instance
+		key := semreg.RelationKey{Definition: instance.Definition, From: instance.From, To: instance.To}
+		if _, seen := cut.relationIndex[key]; !seen {
+			cut.relationIndex[key] = len(result.Relations)
+		}
 		result.Relations = append(result.Relations, CutRelation{
 			AssetID: relation.member.asset, Definition: instance.Definition, From: instance.From, To: instance.To,
 			State: relation.state(), Coherence: relation.coherence,
@@ -514,7 +515,7 @@ func (c *Cut) Relation(key semreg.RelationKey) (CutRelation, bool) {
 	if c == nil {
 		return CutRelation{}, false
 	}
-	at, ok := c.relationIndex[relationLookupKey(canonicalKey(key.Definition), key.From, key.To)]
+	at, ok := c.relationIndex[key]
 	if !ok {
 		return CutRelation{}, false
 	}

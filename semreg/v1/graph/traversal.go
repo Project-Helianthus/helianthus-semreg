@@ -87,15 +87,15 @@ type TraversalPage struct {
 // optional set of relation definitions, a direction, a depth and a page size
 // (ENT-1, TRV-1). Planes alone follow every member relation of those planes.
 type TraversalRequest struct {
-	CutID       *semreg.Digest         `json:"cut_id,omitempty"`
-	Entry       EntryPoint             `json:"entry"`
-	Lens        semreg.DefinitionID    `json:"lens,omitempty"`
-	Planes      []PlaneID              `json:"planes,omitempty"`
-	Definitions []semreg.DefinitionRef `json:"definitions,omitempty"`
-	Direction   TraversalDirection     `json:"direction"`
-	Depth       int                    `json:"depth"`
-	PageSize    int                    `json:"page_size"`
-	PageToken   string                 `json:"page_token,omitempty"`
+	CutID       *semreg.Digest      `json:"cut_id,omitempty"`
+	Entry       EntryPoint          `json:"entry"`
+	Lens        semreg.DefinitionID `json:"lens,omitempty"`
+	Planes      []PlaneID           `json:"planes,omitempty"`
+	Definitions []ElementRef        `json:"definitions,omitempty"`
+	Direction   TraversalDirection  `json:"direction"`
+	Depth       int                 `json:"depth"`
+	PageSize    int                 `json:"page_size"`
+	PageToken   string              `json:"page_token,omitempty"`
 }
 
 // CanonicalJSON is the one encoder of a traversal page.
@@ -344,14 +344,14 @@ func normalizePlanesMust(planes []PlaneID) []PlaneID {
 }
 
 type traverseIdentity struct {
-	EntryKind   string                 `json:"entry_kind"`
-	Resource    string                 `json:"resource,omitempty"`
-	Lens        string                 `json:"lens,omitempty"`
-	Planes      []PlaneID              `json:"planes,omitempty"`
-	Definitions []semreg.DefinitionRef `json:"definitions,omitempty"`
-	Direction   string                 `json:"direction"`
-	Depth       int                    `json:"depth"`
-	PageSize    int                    `json:"page_size"`
+	EntryKind   string       `json:"entry_kind"`
+	Resource    string       `json:"resource,omitempty"`
+	Lens        string       `json:"lens,omitempty"`
+	Planes      []PlaneID    `json:"planes,omitempty"`
+	Definitions []ElementRef `json:"definitions,omitempty"`
+	Direction   string       `json:"direction"`
+	Depth       int          `json:"depth"`
+	PageSize    int          `json:"page_size"`
 }
 
 func (id traverseIdentity) Validate() error {
@@ -374,7 +374,7 @@ func (id traverseIdentity) Validate() error {
 // resolveWalk returns the definitions to follow, the depth bound, the entry
 // resources and an entry status when the entry is empty.
 func resolveWalk(catalog *Catalog, index *cutIndex, request TraversalRequest) (map[string]struct{}, int, []semreg.ResourceID, string, error) {
-	var followed []semreg.DefinitionRef
+	var followed []ElementRef
 	var depthBound int
 	var entries []semreg.ResourceID
 	status := ""
@@ -451,26 +451,19 @@ func lensByID(catalog *Catalog, id semreg.DefinitionID) (Lens, bool) {
 	return Lens{}, false
 }
 
-func lensDefinitions(catalog *Catalog, lens Lens) ([]semreg.DefinitionRef, error) {
+func lensDefinitions(catalog *Catalog, lens Lens) ([]ElementRef, error) {
 	if len(lens.Relations) == 0 {
 		return relationsOnPlanes(catalog, lens.Planes), nil
 	}
-	var out []semreg.DefinitionRef
 	for _, ref := range lens.Relations {
-		element, ok := catalog.Entry(ref)
-		if !ok || element.ElementKind != KindRelation || element.Disposition != DispositionMember || element.Relation == nil {
+		if _, ok := memberRelation(catalog, ref); !ok {
 			return nil, readError(semreg.MembershipMissing, "lens relation")
 		}
-		// The lens catalog includes core relations. Published graph instances
-		// use pack-owned DefinitionRef keys, so only those can be followed.
-		if definition, ok := ref.DefinitionRef(); ok {
-			out = append(out, definition)
-		}
 	}
-	return sortDefinitions(out), nil
+	return sortDefinitions(lens.Relations), nil
 }
 
-func planeDefinitions(catalog *Catalog, planes []PlaneID, requested []semreg.DefinitionRef) ([]semreg.DefinitionRef, error) {
+func planeDefinitions(catalog *Catalog, planes []PlaneID, requested []ElementRef) ([]ElementRef, error) {
 	if len(requested) == 0 {
 		return relationsOnPlanes(catalog, planes), nil
 	}
@@ -483,8 +476,8 @@ func planeDefinitions(catalog *Catalog, planes []PlaneID, requested []semreg.Def
 	return sortDefinitions(requested), nil
 }
 
-func relationsOnPlanes(catalog *Catalog, planes []PlaneID) []semreg.DefinitionRef {
-	var out []semreg.DefinitionRef
+func relationsOnPlanes(catalog *Catalog, planes []PlaneID) []ElementRef {
+	var out []ElementRef
 	for _, element := range catalog.Elements() {
 		if element.ElementKind != KindRelation || element.Disposition != DispositionMember || element.Relation == nil {
 			continue
@@ -492,17 +485,13 @@ func relationsOnPlanes(catalog *Catalog, planes []PlaneID) []semreg.DefinitionRe
 		if !intersectPlanes(element.Planes, planes) {
 			continue
 		}
-		definition, ok := element.Ref.DefinitionRef()
-		if !ok {
-			continue
-		}
-		out = append(out, definition)
+		out = append(out, element.Ref)
 	}
 	return sortDefinitions(out)
 }
 
-func memberRelation(catalog *Catalog, definition semreg.DefinitionRef) (Element, bool) {
-	element, ok := catalog.PackEntry(definition)
+func memberRelation(catalog *Catalog, definition ElementRef) (Element, bool) {
+	element, ok := catalog.Entry(definition)
 	if !ok || element.ElementKind != KindRelation || element.Disposition != DispositionMember || element.Relation == nil {
 		return Element{}, false
 	}

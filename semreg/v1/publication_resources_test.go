@@ -134,7 +134,7 @@ func (c *resourceTestCatalog) ServiceSubject(ref DefinitionRef) (DefinitionID, [
 	return kind, nil, true
 }
 
-func (c *resourceTestCatalog) RelationDefinition(DefinitionRef) (GraphRelationDefinition, bool) {
+func (c *resourceTestCatalog) RelationDefinition(ElementRef) (GraphRelationDefinition, bool) {
 	return GraphRelationDefinition{}, false
 }
 

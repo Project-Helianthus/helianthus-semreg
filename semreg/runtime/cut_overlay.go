@@ -21,7 +21,7 @@ type OverlayLink struct {
 // for the missing end.
 func (v View) Coherence(key driver.LinkKey) (graph.RelationCoherence, bool) {
 	if v.Cut != nil {
-		if rel, ok := v.Cut.Relation(v1.RelationKey{Definition: key.Type, From: key.From.ID, To: key.To.ID}); ok {
+		if rel, ok := v.Cut.Relation(v1.RelationKey{Definition: v1.PackElement(key.Type), From: key.From.ID, To: key.To.ID}); ok {
 			return rel.Coherence, true
 		}
 	}

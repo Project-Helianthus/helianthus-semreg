@@ -384,7 +384,7 @@ type relationEdge struct {
 // contains or hosts across definitions, or a cycle of contains, groups, hosts
 // or relays across definitions. The result is a set, so it does not depend on
 // map order.
-func relationConflicts(relations map[string]RelationInstance, lookup func(DefinitionRef) (GraphRelationDefinition, bool)) map[string]struct{} {
+func relationConflicts(relations map[string]RelationInstance, lookup func(ElementRef) (GraphRelationDefinition, bool)) map[string]struct{} {
 	conflicts := make(map[string]struct{})
 	byFrom := make(map[string][]string)
 	byTo := make(map[string][]string)
