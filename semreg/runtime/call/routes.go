@@ -7,6 +7,7 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/energymanagement"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
 )
 
@@ -23,6 +24,7 @@ const (
 func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Selection, resource semreg.ResourceID) []driver.SettingRoute {
 	setting := sel.Operation.Argument
 	phase := isEVSEPhaseCurrentOperation(sel.Operation.Ref)
+	seriesSlot := energymanagement.IsSeriesSlotOperation(sel.Operation.Ref)
 	if phase {
 		setting = sel.Operation.Parameters[0]
 	}
@@ -57,6 +59,10 @@ func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Sel
 			route.Validate() != nil) {
 			continue
 		}
+		if seriesSlot && (route.For.Subject.ID != resource || route.For.Key.PackID != setting.Pack.ID ||
+			route.For.Key.PackVersion != setting.Pack.Version || route.Validate() != nil) {
+			continue
+		}
 		if vehicle && (route.For.Subject.ID != resource || !reflect.DeepEqual(route.For.Key, vehicleKey) || route.Validate() != nil) {
 			continue
 		}
@@ -86,7 +92,7 @@ func scopedDispatchCurrent(chosen driver.SettingRoute, before semreg.Snapshot, c
 	vehicle := selection.Operation.EffectFact != (semreg.DefinitionRef{})
 	setpoint := isAddressedSetpointOperation(selection.Operation.Ref)
 	mode := isHVACModeOperation(selection.Operation.Ref)
-	if !phase && !vehicle && !setpoint && !mode && !isDHWOverrunOperation(selection.Operation.Ref) {
+	if !phase && !vehicle && !setpoint && !mode && !isDHWOverrunOperation(selection.Operation.Ref) && !energymanagement.IsSeriesSlotOperation(selection.Operation.Ref) {
 		return true
 	}
 	if !scopedRouteStillCurrent(chosen, cut, request, selection, resource) {

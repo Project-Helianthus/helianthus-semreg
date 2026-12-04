@@ -6,6 +6,7 @@ import (
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/energymanagement"
 )
 
 // Scope is the session scope and generation SS10 passes to registration.
@@ -44,7 +45,7 @@ func newExecutorRegistry() *executorRegistry {
 }
 
 func scopedSetting(ref semreg.DefinitionRef) bool {
-	if isAddressedSetpointOperation(ref) || isHVACModeOperation(ref) || isDHWOverrunOperation(ref) {
+	if energymanagement.IsSeriesSlotOperation(ref) || isAddressedSetpointOperation(ref) || isHVACModeOperation(ref) || isDHWOverrunOperation(ref) {
 		return true
 	}
 	op, ok := findOperation(ref)

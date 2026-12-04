@@ -84,3 +84,37 @@ func unionCandidate(key semreg.FactKey, value semreg.Value) semreg.FactCandidate
 	source := semreg.SourceID("source:1")
 	return semreg.FactCandidate{CandidateID: "candidate:1", Key: key, Value: &value, Quality: semreg.Quality{Assertion: semreg.AssertionObserved, Qualification: semreg.QualificationQualified, Promotion: semreg.PromotionPromoted, Validity: semreg.ValidityGood, Availability: semreg.AvailabilityAvailable, Freshness: semreg.FreshnessFresh, Reasons: []semreg.DefinitionID{}}, Times: semreg.Times{ReceivedAt: unionTime("1"), ReceiptMonotonic: semreg.MonotonicPoint{ClockEpochID: "clock-epoch:1", Nanoseconds: "1"}, EvaluatedAt: unionTime("1"), EvaluateMonotonic: semreg.MonotonicPoint{ClockEpochID: "clock-epoch:1", Nanoseconds: "1"}}, FreshnessPolicy: semreg.FreshnessPolicy{PolicyID: "policy:1", Version: "1.0.0", FreshForNS: "1", RetainForNS: "2", MaxWallUncertaintyNS: "0"}, BindingID: &binding, SourceEpochID: &epoch, DriverGeneration: &generation, Origin: semreg.OriginRef{OriginID: "origin:1", Kind: semreg.OriginNativeObservation, SourceID: &source, SourceEpochID: &epoch, BindingID: &binding, Evidence: []semreg.EvidenceRef{unionEvidence()}}, Evidence: []semreg.EvidenceRef{unionEvidence()}, Revision: "1"}
 }
+
+func TestSeriesSlotMaximumEffect(t *testing.T) {
+	v := New().(operation.OperationPackValidator)
+	intent := unionIntent(modifySeriesSlot, false)
+	field := mustUnionField(maximumSlotPower)
+	maximum := unionValue(field)
+	maximum.Quantity.Number = semreg.Decimal{Coefficient: "27", Exponent10: 2}
+	intent.Arguments = []semreg.TypedField{
+		{ID: "energy.series.slot_duration", Value: unionValue(mustUnionField("energy.series.slot_duration"))},
+		{ID: maximumSlotPower, Value: maximum},
+	}
+	intent.ExpectedEffect.Fact = unionKey(field)
+	intent.ExpectedEffect.Expected = maximum
+	candidate := unionCandidate(intent.ExpectedEffect.Fact, maximum)
+	if got, err := v.EvaluateReadback(intent, candidate); err != nil || got != operation.ReadbackConfirms {
+		t.Fatalf("maximum readback %s, error %v", got, err)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*operation.ExpectedEffect)
+	}{
+		{"wrong field", func(e *operation.ExpectedEffect) { e.Fact.FactID = nominalSlotPower }},
+		{"wrong value", func(e *operation.ExpectedEffect) { e.Expected = unionValue(field) }},
+		{"missing qualifiers", func(e *operation.ExpectedEffect) { e.Fact.Dimensions = e.Fact.Dimensions[2:] }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			altered := intent
+			tc.change(&altered.ExpectedEffect)
+			if err := v.ValidateIntent(altered); semreg.ErrorIdentifier(err) != semreg.InvalidValue {
+				t.Fatalf("invalid effect accepted or wrong error: %v", err)
+			}
+		})
+	}
+}

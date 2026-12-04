@@ -113,6 +113,35 @@ func (validator) ValidateField(ref semreg.DefinitionRef, field semreg.TypedField
 	return valueOK(spec, field.Value)
 }
 
+const (
+	modifySeriesSlot = "energy.operation.modify_series_slot"
+	nominalSlotPower = "energy.series.slot_power_nominal"
+	maximumSlotPower = "energy.series.slot_power_maximum"
+)
+
+// IsSeriesSlotOperation identifies the released Energy Management slot change.
+func IsSeriesSlotOperation(ref semreg.DefinitionRef) bool {
+	return ref == definition(modifySeriesSlot)
+}
+
+// SeriesSlotPowerArgument selects the power field for a slot change.
+// Combined requests retain the nominal effect used by existing callers.
+func SeriesSlotPowerArgument(arguments []semreg.TypedField) semreg.DefinitionID {
+	if _, nominal := argumentField(nominalSlotPower, arguments); !nominal {
+		if _, maximum := argumentField(maximumSlotPower, arguments); maximum {
+			return maximumSlotPower
+		}
+	}
+	return nominalSlotPower
+}
+
+func primaryArgument(operationID, defaultArgument semreg.DefinitionID, arguments []semreg.TypedField) semreg.DefinitionID {
+	if operationID == modifySeriesSlot {
+		return SeriesSlotPowerArgument(arguments)
+	}
+	return defaultArgument
+}
+
 func (v validator) MatchConstraints(capability semreg.CapabilityInstance, fields []semreg.TypedField) error {
 	if err := v.ValidateCapability(capability); err != nil {
 		return err
@@ -123,7 +152,7 @@ func (v validator) MatchConstraints(capability semreg.CapabilityInstance, fields
 	spec := capabilities[capability.Definition.ID]
 	if len(spec.constraints) == 0 && len(fields) != 0 {
 		for operationID, op := range operations {
-			if op.capability == capability.Definition.ID && argumentsOK(v, operationID, op.argument, fields) == nil {
+			if op.capability == capability.Definition.ID && argumentsOK(v, operationID, primaryArgument(operationID, op.argument, fields), fields) == nil {
 				return nil
 			}
 		}
@@ -195,18 +224,19 @@ func (v validator) ValidateIntent(intent operation.Intent) error {
 	if intent.RequiredCapability.Pack != pack || intent.RequiredCapability.DefinitionID != spec.capability || intent.RequiredCapability.Versions.Minimum != packVersion || intent.RequiredCapability.Versions.MaximumExclusive != "2.0.0" {
 		return fail(semreg.InvalidValue, "energymanagement required capability")
 	}
-	if err := argumentsOK(v, intent.Kind.ID, spec.argument, intent.Arguments); err != nil {
+	primary := primaryArgument(intent.Kind.ID, spec.argument, intent.Arguments)
+	if err := argumentsOK(v, intent.Kind.ID, primary, intent.Arguments); err != nil {
 		return err
 	}
-	argument, ok := argumentField(spec.argument, intent.Arguments)
+	argument, ok := argumentField(primary, intent.Arguments)
 	if !ok {
 		return fail(semreg.InvalidValue, "energymanagement operation arguments")
 	}
 	effect := intent.ExpectedEffect
-	if effect.Rule != definition(spec.effect) || effect.Fact.PackID != pack.ID || effect.Fact.PackVersion != packVersion || effect.Fact.FactID != spec.argument || effect.Operator != semreg.PredicateEqual {
+	if effect.Rule != definition(spec.effect) || effect.Fact.PackID != pack.ID || effect.Fact.PackVersion != packVersion || effect.Fact.FactID != primary || effect.Operator != semreg.PredicateEqual {
 		return fail(semreg.InvalidValue, "energymanagement expected effect")
 	}
-	field, _ := findField(spec.argument)
+	field, _ := findField(primary)
 	if err := dimensionsOK(effect.Fact.Dimensions, field); err != nil {
 		return err
 	}
