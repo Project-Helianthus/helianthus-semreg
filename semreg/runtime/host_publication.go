@@ -434,6 +434,11 @@ type hostTransaction struct {
 	samplesStaged bool
 }
 
+// RetireOwnedDeclaredCandidate forwards a committed ID without epoch stamping.
+func (t *hostTransaction) RetireOwnedDeclaredCandidate(key v1.FactKey, id v1.CandidateID) error {
+	return t.PublicationTransaction.(*transaction).RetireOwnedDeclaredCandidate(key, id)
+}
+
 // StageSample records the driver's own sample. The host stamps a batch and
 // rewrites the candidate ids of its facts, so the sample is handed to the
 // transaction at commit, carrying the stamped candidate of the fact it names.

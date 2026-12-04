@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -286,6 +287,8 @@ type transaction struct {
 	self    driver.InputRef
 	hasLine bool
 	closed  bool
+
+	retirements []declaredRetirement
 }
 
 func (t *transaction) OperatorLinks(upserts []v1.NativeBinding) []v1.IdentityLink {
@@ -332,6 +335,43 @@ func (t *transaction) Stage(batch v1.PublicationBatch) error {
 		return errors.New("runtime: a batch is already staged")
 	}
 	t.batch = &batch
+	return nil
+}
+
+type declaredRetirement struct {
+	key v1.FactKey
+	id  v1.CandidateID
+}
+
+type declaredRetirementReplay struct {
+	owner    life.InstanceID
+	prepared v1.Digest
+	requests []declaredRetirement
+}
+
+func (r declaredRetirementReplay) matches(other declaredRetirementReplay) bool {
+	return r.owner == other.owner && r.prepared == other.prepared &&
+		slices.EqualFunc(r.requests, other.requests, func(a, b declaredRetirement) bool {
+			return a.id == b.id && sameFactKey(a.key, b.key)
+		})
+}
+
+// RetireOwnedDeclaredCandidate stages an exact committed declared candidate
+// for retirement. Commit checks the issuing owner and fact key.
+func (t *transaction) RetireOwnedDeclaredCandidate(key v1.FactKey, id v1.CandidateID) error {
+	if err := id.Validate(); err != nil {
+		return err
+	}
+	frozen, err := cloneValue(key)
+	if err != nil {
+		return err
+	}
+	t.session.mu.Lock()
+	defer t.session.mu.Unlock()
+	if t.closed {
+		return errors.New("runtime: the transaction is closed")
+	}
+	t.retirements = append(t.retirements, declaredRetirement{key: frozen, id: id})
 	return nil
 }
 
@@ -458,9 +498,15 @@ func (t *transaction) Commit(ctx context.Context) error {
 		return errors.New("runtime: no batch is staged")
 	}
 	staged := t.snapshot()
+	retirements := t.retirements
 	session.mu.Unlock()
 	if err := staged.owns(session.spec); err != nil {
 		return err
+	}
+	if len(retirements) != 0 {
+		if err := session.svc.sealDeclaredRetirements(session, &staged, retirements); err != nil {
+			return err
+		}
 	}
 	if session.observation != nil {
 		if err := session.observation.admits(staged); err != nil {
@@ -484,6 +530,102 @@ func (t *transaction) Commit(ctx context.Context) error {
 	return session.svc.apply(ctx, session, staged, livePublication)
 }
 
+// sealDeclaredRetirements converts authorized requests into ordinary batch
+// withdrawals before journaling. An intervening publication is checked by the
+// kernel's expected semantic revision when it applies the sealed batch.
+func (s *Service) sealDeclaredRetirements(session *Session, staged *stagedCommit, requests []declaredRetirement) error {
+	if session.delegated {
+		return &v1.Error{ID: v1.InvalidValue, Detail: "declared retirement requires an owner session"}
+	}
+	batch := &staged.batch
+	if err := batch.Validate(); err != nil {
+		return err
+	}
+	replay := declaredRetirementReplay{owner: session.id, prepared: batch.BatchDigest, requests: requests}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, _, present := s.kernels[batch.AssetID].Current()
+	cursor := publicationCursor(current, *batch)
+	replaying := cursor.LastSequence == batch.Sequence
+	if replaying && !s.declaredReplays[cursor.LastBatchDigest].matches(replay) {
+		return &v1.Error{ID: v1.SequenceConflict, Detail: "declared retirement replay"}
+	}
+	if !replaying && present && batch.ExpectedSemanticRevision != current.Revisions.Semantic {
+		return &v1.Error{ID: v1.RevisionConflict, Detail: "declared retirement semantic revision"}
+	}
+	issuers := s.declaredIssuers[batch.AssetID]
+	withdrawals := slices.Clone(batch.FactWithdrawals)
+	for _, request := range requests {
+		if !replaying && (issuers[request.id] != session.id || !hasDeclaredCandidate(current, request)) {
+			return &v1.Error{ID: v1.InvalidValue, Detail: "declared retirement candidate, key or issuing owner"}
+		}
+		withdrawals = append(withdrawals, request.id)
+	}
+	slices.Sort(withdrawals)
+	batch.FactWithdrawals = slices.Compact(withdrawals)
+	digest, err := batch.ComputedDigest()
+	if err != nil {
+		return err
+	}
+	batch.BatchDigest = digest
+	staged.declaredReplay = replay
+	return nil
+}
+
+func hasDeclaredCandidate(snapshot v1.Snapshot, request declaredRetirement) bool {
+	for _, envelope := range snapshot.Facts {
+		if !sameFactKey(envelope.Key, request.key) {
+			continue
+		}
+		for _, candidate := range envelope.Candidates {
+			if candidate.CandidateID == request.id && candidate.Origin.Kind == v1.OriginDeclared {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// rememberDeclaredIssuers projects accepted upserts into an index of current
+// declarations. Journal replay supplies the same issuing owner as live apply.
+func (s *Service) rememberDeclaredIssuers(owner life.InstanceID, batch v1.PublicationBatch, before, after v1.Snapshot) {
+	issuers := s.declaredIssuers[batch.AssetID]
+	if len(issuers) == 0 && len(batch.FactUpserts) == 0 {
+		return
+	}
+	live := make(map[v1.CandidateID]v1.Uint64)
+	for _, envelope := range after.Facts {
+		for _, candidate := range envelope.Candidates {
+			if candidate.Origin.Kind == v1.OriginDeclared {
+				live[candidate.CandidateID] = candidate.Revision
+			}
+		}
+	}
+	for id := range issuers {
+		if _, ok := live[id]; !ok {
+			delete(issuers, id)
+		}
+	}
+	for _, candidate := range batch.FactUpserts {
+		if candidate.Origin.Kind != v1.OriginDeclared || live[candidate.CandidateID] != candidate.Revision ||
+			factCandidate(before, candidate.CandidateID, candidate.Revision) != nil {
+			continue
+		}
+		if issuers == nil {
+			issuers = make(map[v1.CandidateID]life.InstanceID)
+		}
+		issuers[candidate.CandidateID] = owner
+	}
+	if len(issuers) == 0 {
+		delete(s.declaredIssuers, batch.AssetID)
+		return
+	}
+	if s.declaredIssuers == nil {
+		s.declaredIssuers = make(map[v1.AssetID]map[v1.CandidateID]life.InstanceID)
+	}
+	s.declaredIssuers[batch.AssetID] = issuers
+}
+
 type stagedCommit struct {
 	batch          v1.PublicationBatch
 	sources        []driver.Source
@@ -496,6 +638,7 @@ type stagedCommit struct {
 	origin         driver.Origin
 	self           driver.InputRef
 	hasLine        bool
+	declaredReplay declaredRetirementReplay
 	ops            []identity.OperatorLink
 	formulaLineage []sources.Lineage
 }
@@ -728,7 +871,11 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	// An equal sequence is this source's accepted batch. Apply returns the
 	// historical snapshot and leaves the kernel's current member unchanged,
 	// so admission and the runtime cursor must not follow that snapshot.
-	if acceptedSequence(before, staged.batch) {
+	cursor := publicationCursor(before, staged.batch)
+	if cursor.LastSequence != "" && cursor.LastSequence == staged.batch.Sequence {
+		if len(staged.declaredReplay.requests) != 0 && !s.declaredReplays[cursor.LastBatchDigest].matches(staged.declaredReplay) {
+			return &v1.Error{ID: v1.SequenceConflict, Detail: "declared retirement replay"}
+		}
 		_, _, err := apply(kernel)
 		return err
 	}
@@ -760,6 +907,14 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	if err := s.admitLocked(session, staged, before, current); err != nil {
 		return err
 	}
+	s.rememberDeclaredIssuers(session.id, staged.batch, before, current)
+	delete(s.declaredReplays, cursor.LastBatchDigest)
+	if len(staged.declaredReplay.requests) != 0 {
+		if s.declaredReplays == nil {
+			s.declaredReplays = make(map[v1.Digest]declaredRetirementReplay)
+		}
+		s.declaredReplays[staged.batch.BatchDigest] = staged.declaredReplay
+	}
 	session.mu.Lock()
 	session.lineages = staged.formulaLineage
 	session.factLineages = staged.declaredLineages(current)
@@ -784,15 +939,13 @@ func (s *Service) publicationMono() (v1.MonotonicPoint, error) {
 	return s.liveMono()
 }
 
-// acceptedSequence reports that this source's cursor already accepted the
-// batch sequence. The kernel then replays that digest or rejects a conflict.
-func acceptedSequence(current v1.Snapshot, batch v1.PublicationBatch) bool {
+func publicationCursor(current v1.Snapshot, batch v1.PublicationBatch) v1.PublicationCursor {
 	for _, cursor := range current.Cursors {
 		if cursor.SourceID == batch.SourceID && cursor.SourceEpochID == batch.SourceEpochID && cursor.DriverGeneration == batch.DriverGeneration {
-			return cursor.LastSequence == batch.Sequence
+			return cursor
 		}
 	}
-	return false
+	return v1.PublicationCursor{}
 }
 
 func cursorSequence(snap v1.Snapshot, spec SessionSpec) uint64 {
