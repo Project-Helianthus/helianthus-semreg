@@ -177,7 +177,20 @@ func (p trackedPublisher) Begin(ctx context.Context) (driver.PublicationTransact
 		p.track.end()
 		return nil, err
 	}
-	return &trackedTransaction{PublicationTransaction: tx, track: p.track}, nil
+	tracked := &trackedTransaction{PublicationTransaction: tx, track: p.track}
+	if retirement, ok := tx.(declaredRetirement); ok {
+		return &trackedDeclaredRetirementTransaction{trackedTransaction: tracked, declaredRetirement: retirement}, nil
+	}
+	return tracked, nil
+}
+
+type declaredRetirement interface {
+	RetireOwnedDeclaredCandidate(v1.FactKey, v1.CandidateID) error
+}
+
+type trackedDeclaredRetirementTransaction struct {
+	*trackedTransaction
+	declaredRetirement
 }
 
 type trackedTransaction struct {
