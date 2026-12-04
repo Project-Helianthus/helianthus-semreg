@@ -139,6 +139,8 @@ type Service struct {
 	nodes        []placedNode
 	installation string
 	bridge       driver.BridgeID
+
+	declaredIssuers map[v1.AssetID]map[v1.CandidateID]life.InstanceID
 }
 
 // placedNode is one node this runtime allocated for the installation.
