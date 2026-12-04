@@ -10,6 +10,7 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/energymanagement"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
 )
 
@@ -153,6 +154,14 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if refusal != nil {
 		return refusal.result(), nil
 	}
+	seriesSlot := energymanagement.IsSeriesSlotOperation(request.Operation)
+	chosen, routeRefusal := chooseRoute(matchingRoutes(cut, request, selection, resource), snap)
+	if seriesSlot {
+		if routeRefusal != nil {
+			return routeRefusal.result(), nil
+		}
+		selection.settingKey = &chosen.For.Key
+	}
 	vehicle := selection.Operation.EffectFact != (semreg.DefinitionRef{})
 	var vehicleEffect operation.ExpectedEffect
 	if vehicle {
@@ -178,7 +187,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	}
 	if altered(request, intent) || (vehicle && !reflect.DeepEqual(intent.ExpectedEffect, vehicleEffect)) ||
 		(addressedSetpoint && !reflect.DeepEqual(intent.ExpectedEffect, scopedEffect)) ||
-		((directRoomSetpoint || isDHWOverrunOperation(request.Operation)) && !reflect.DeepEqual(intent.ExpectedEffect, expectedEffect(selection.Operation, selection, string(resource)))) {
+		((seriesSlot || directRoomSetpoint || isDHWOverrunOperation(request.Operation)) && !reflect.DeepEqual(intent.ExpectedEffect, expectedEffect(selection.Operation, selection, string(resource)))) {
 		return failed(ReasonOwnerAltered).result(), nil
 	}
 	qualification := ""
@@ -190,10 +199,8 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	r.mu.Unlock()
 	current := semreg.EvaluationContext{EvaluatedAt: timePoint(r.now()), EvaluateMonotonic: semreg.MonotonicPoint{ClockEpochID: "clock-epoch:call", Nanoseconds: "1"}}
 	admission, kernel, admitErr := r.admit(snap, current, intent, callBound)
-	routes := matchingRoutes(cut, request, selection, resource)
-	chosen, refusal := chooseRoute(routes, snap)
-	if refusal != nil {
-		return refusal.result(), nil
+	if routeRefusal != nil {
+		return routeRefusal.result(), nil
 	}
 	if admitErr != nil {
 		return failed("semantic.operation.reason.admission:" + string(semreg.ErrorIdentifier(admitErr))).result(), nil
@@ -546,7 +553,7 @@ func resourceOf(snap semreg.Snapshot, request driver.OperationRequest, selection
 					vehicleTopology(snap, request.Operation, *service.Resource) == (vehiclePath{})) {
 				return "", failed(ReasonRouteMismatch)
 			}
-			if (isDirectRoomSetpointOperation(selection.Operation.Ref) || isAddressedSetpointOperation(selection.Operation.Ref) || isHVACModeOperation(selection.Operation.Ref) || isDHWOverrunOperation(selection.Operation.Ref)) &&
+			if (energymanagement.IsSeriesSlotOperation(selection.Operation.Ref) || isDirectRoomSetpointOperation(selection.Operation.Ref) || isAddressedSetpointOperation(selection.Operation.Ref) || isHVACModeOperation(selection.Operation.Ref) || isDHWOverrunOperation(selection.Operation.Ref)) &&
 				(snap.AssetID != request.AssetID || service.Definition != selection.Operation.Service) {
 				return "", failed(ReasonRouteMismatch)
 			}

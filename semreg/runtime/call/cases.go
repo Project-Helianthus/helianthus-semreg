@@ -7,6 +7,7 @@ import (
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/energymanagement"
 )
 
 // Selection is the one pack case matched to a request's arguments.
@@ -16,6 +17,7 @@ type Selection struct {
 	EffectRule semreg.DefinitionRef
 	Dimension  semreg.DefinitionID
 	Value      semreg.Value
+	settingKey *semreg.FactKey
 }
 
 var (
@@ -76,6 +78,9 @@ func selectCase(req driver.OperationRequest) (Selection, *routeRefusal) {
 	op, ok := findOperation(req.Operation)
 	if !ok {
 		return Selection{}, failed(ReasonInvalidArgument)
+	}
+	if energymanagement.IsSeriesSlotOperation(op.Ref) {
+		op.Argument.ID = energymanagement.SeriesSlotPowerArgument(req.Arguments)
 	}
 	dimension := fieldDimension(op.Ref.Pack, op.Argument.ID)
 	args := indexArgs(req.Arguments)

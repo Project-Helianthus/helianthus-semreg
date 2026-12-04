@@ -143,14 +143,18 @@ func expectedEffect(op semreg.OperationMetadata, sel Selection, resource string)
 	if readback, ok := thermal.DHWOverrunReadback(op.Ref); ok {
 		value = readback
 	}
+	fact := semreg.FactKey{
+		PackID:      op.Ref.Pack.ID,
+		PackVersion: op.Ref.Pack.Version,
+		FactID:      op.Argument.ID,
+		Dimensions:  []semreg.Dimension{{ID: sel.Dimension, Value: textValue(resource)}},
+	}
+	if sel.settingKey != nil {
+		fact = *sel.settingKey
+	}
 	return operation.ExpectedEffect{
-		Rule: sel.EffectRule,
-		Fact: semreg.FactKey{
-			PackID:      op.Ref.Pack.ID,
-			PackVersion: op.Ref.Pack.Version,
-			FactID:      op.Argument.ID,
-			Dimensions:  []semreg.Dimension{{ID: sel.Dimension, Value: textValue(resource)}},
-		},
+		Rule:     sel.EffectRule,
+		Fact:     fact,
 		Operator: semreg.PredicateEqual,
 		Expected: value,
 	}
