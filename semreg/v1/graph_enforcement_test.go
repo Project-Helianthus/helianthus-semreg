@@ -58,7 +58,7 @@ func (c *fakeGraphCatalog) ServiceSubjectKind(DefinitionRef) (DefinitionID, bool
 	return "", false
 }
 
-func (c *fakeGraphCatalog) RelationDefinition(DefinitionRef) (GraphRelationDefinition, bool) {
+func (c *fakeGraphCatalog) RelationDefinition(ElementRef) (GraphRelationDefinition, bool) {
 	c.lookups++
 	return GraphRelationDefinition{}, false
 }

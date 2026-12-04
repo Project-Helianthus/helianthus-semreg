@@ -37,7 +37,7 @@ func vehicleTopology(snap semreg.Snapshot, ref semreg.DefinitionRef, vehicle sem
 func relationParent(snap semreg.Snapshot, ref semreg.DefinitionRef, child semreg.ResourceID) semreg.ResourceID {
 	var parent semreg.ResourceID
 	for _, relation := range snap.Relations {
-		if relation.Definition == ref && relation.To == child && relation.State == semreg.LinkQualified {
+		if relation.Definition == semreg.PackElement(ref) && relation.To == child && relation.State == semreg.LinkQualified {
 			if parent != "" {
 				return ""
 			}

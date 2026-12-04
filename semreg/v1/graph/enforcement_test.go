@@ -1,8 +1,10 @@
 package graph_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
@@ -100,6 +102,75 @@ func TestGraphEnforcementEnforcedAcceptsTheAcceptedPacks(t *testing.T) {
 	kernel, err := semreg.NewGraphPublicationKernel("asset:site", catalog, acceptedValidators()...)
 	if err != nil || kernel == nil {
 		t.Fatalf("NewGraphPublicationKernel = %v", err)
+	}
+}
+
+func TestGraphEnforcementStorageCouplingDisposition(t *testing.T) {
+	const asset = "asset:energy"
+	const inverter, storageInterface = "resource:inverter", "resource:storage-interface"
+	ref := semreg.CoreElement("relation.storage_coupling", "1.0.0")
+	key := semreg.RelationKey{Definition: ref, From: inverter, To: storageInterface}
+	instance := semreg.RelationInstance{
+		Definition: ref, From: inverter, To: storageInterface, State: semreg.LinkQualified,
+		BasisClass: semreg.RelationConfiguration, Basis: []semreg.EvidenceRef{cutEvidence("storage coupling")},
+		Origin: operatorOrigin("coupling"), Revision: "1",
+	}
+
+	for _, disposition := range []graph.Disposition{graph.DispositionMember, graph.DispositionUnknown} {
+		t.Run(string(disposition), func(t *testing.T) {
+			registry := &gvRegistry{ElementCatalog: "registered"}
+			if disposition == graph.DispositionUnknown {
+				registry.CatalogMutations = []map[string]json.RawMessage{{
+					"set_disposition": gvMarshal(t, map[string]any{
+						"ref": ref, "disposition": disposition, "reason": "catalog.reason.qualification_review",
+						"tracking": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/382",
+					}),
+				}}
+			}
+			c := &vectorCase{t: t, state: gvPriorState{Registry: registry}}
+			p := c.publisher(asset, nil)
+			batch := func(sequence, revision string) map[string]any {
+				return map[string]any{
+					"batch_id": "batch:configuration:" + sequence, "asset_id": asset,
+					"source_id": "source:configuration", "source_epoch_id": "epoch:configuration",
+					"driver_generation": "1", "sequence": sequence, "expected_semantic_revision": revision,
+				}
+			}
+			initial := batch("1", "0")
+			initial["resource_upserts"] = []semreg.Resource{
+				slotResource(inverter, "resource.inverter", semreg.AnchorEquipment, "", "inverter"),
+				slotResource(storageInterface, "resource.storage_interface", semreg.AnchorComponent, inverter, "storage"),
+			}
+			if _, err := p.apply(gvMarshal(t, initial), nil); err != nil {
+				t.Fatal(err)
+			}
+			_, beforeBytes, _ := p.current()
+			upsert := batch("2", "1")
+			upsert["relation_upserts"] = []semreg.RelationInstance{instance}
+			qualified, err := p.apply(gvMarshal(t, upsert), nil)
+			if disposition == graph.DispositionUnknown {
+				_, afterBytes, _ := p.current()
+				if semreg.ErrorIdentifier(err) != semreg.MembershipMissing || !bytes.Equal(beforeBytes, afterBytes) {
+					t.Fatalf("unknown catalog relation: apply = %v, committed snapshot changed = %t", err, !bytes.Equal(beforeBytes, afterBytes))
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(qualified.Relations, []semreg.RelationInstance{instance}) {
+				t.Fatalf("member catalog relation: apply = %v, relations = %+v", err, qualified.Relations)
+			}
+			withdrawal := batch("3", "2")
+			withdrawal["relation_withdrawals"] = []semreg.RelationKey{key}
+			withdrawn, err := p.apply(gvMarshal(t, withdrawal), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := applyResult{before: qualified, after: withdrawn, batch: p.last}
+			for _, name := range []string{"withdrawn_relation_key_absent", "resources_unaffected"} {
+				if err := applyAssertions[name](c, result); err != nil {
+					t.Errorf("%s: %v", name, err)
+				}
+			}
+		})
 	}
 }
 
@@ -319,26 +390,25 @@ func TestGraphEnforcementLookupsAgreeWithTheCatalog(t *testing.T) {
 			if subject != wantSubject || ok != wantSubjectOK {
 				t.Fatalf("ServiceSubjectKind(%s) = %s %v", element.Ref, subject, ok)
 			}
-			definition, ok := asInterface.RelationDefinition(ref)
-			if (element.Relation != nil) != ok {
-				t.Fatalf("RelationDefinition(%s) found %v", element.Ref, ok)
+		}
+		definition, ok := asInterface.RelationDefinition(element.Ref)
+		if (element.Relation != nil) != ok {
+			t.Fatalf("RelationDefinition(%s) found %v", element.Ref, ok)
+		}
+		if ok {
+			relations++
+			want := element.Relation
+			if definition.CoreType != string(want.CoreType) || !reflect.DeepEqual(definition.FromKinds, want.FromKinds) || !reflect.DeepEqual(definition.ToKinds, want.ToKinds) ||
+				definition.Cardinality != string(want.Cardinality) || definition.OverTime != want.OverTime || definition.Medium != string(want.Medium) ||
+				!reflect.DeepEqual(definition.BasisClasses, want.BasisClasses) || string(definition.Membership.Disposition) != string(element.Disposition) ||
+				!samePlaneNames(definition.Membership.Planes, element.Planes) {
+				t.Fatalf("RelationDefinition(%s) = %#v", element.Ref, definition)
 			}
-			if ok {
-				relations++
-				want := element.Relation
-				if definition.CoreType != string(want.CoreType) || !reflect.DeepEqual(definition.FromKinds, want.FromKinds) || !reflect.DeepEqual(definition.ToKinds, want.ToKinds) ||
-					definition.Cardinality != string(want.Cardinality) || definition.OverTime != want.OverTime || definition.Medium != string(want.Medium) ||
-					!reflect.DeepEqual(definition.BasisClasses, want.BasisClasses) || string(definition.Membership.Disposition) != string(element.Disposition) ||
-					!samePlaneNames(definition.Membership.Planes, element.Planes) {
-					t.Fatalf("RelationDefinition(%s) = %#v", element.Ref, definition)
-				}
-				definition.FromKinds[0] = "mutated"
-				again, _ := asInterface.RelationDefinition(ref)
-				if again.FromKinds[0] == "mutated" {
-					t.Fatal("RelationDefinition returned shared kinds")
-				}
+			definition.FromKinds[0] = "mutated"
+			again, _ := asInterface.RelationDefinition(element.Ref)
+			if again.FromKinds[0] == "mutated" {
+				t.Fatal("RelationDefinition returned shared kinds")
 			}
-			continue
 		}
 		if element.ElementKind == graph.KindResourceKind {
 			kinds++

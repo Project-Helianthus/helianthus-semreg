@@ -709,7 +709,7 @@ func assertSourceGraph(t *testing.T, cfg Config, cut driver.SemanticCut) {
 			t.Fatalf("graph of the owner: %+v %+v", snap.Relations, snap.IdentityLinks)
 		}
 		link := snap.Relations[0]
-		if link.Definition != (v1.DefinitionRef{ID: "thermal.relation.system_member", Version: "1.0.0", Pack: v1.PackRef{ID: "helianthus.pack.thermal", Version: "1.0.0"}}) ||
+		if link.Definition != v1.PackElement(v1.DefinitionRef{ID: "thermal.relation.system_member", Version: "1.0.0", Pack: v1.PackRef{ID: "helianthus.pack.thermal", Version: "1.0.0"}}) ||
 			link.From != "resource:thermal:synthetic" || link.To != zoneResource || link.State != v1.LinkQualified || link.BasisClass != v1.RelationConfiguration || !reflect.DeepEqual(link.Basis, []v1.EvidenceRef{evidenceOf("zone member")}) {
 			t.Fatalf("member link %+v", link)
 		}

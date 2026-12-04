@@ -319,12 +319,12 @@ func normalizePlanes(planes []PlaneID) ([]PlaneID, error) {
 	return out, nil
 }
 
-func sortDefinitions(definitions []semreg.DefinitionRef) []semreg.DefinitionRef {
-	out := append([]semreg.DefinitionRef(nil), definitions...)
+func sortDefinitions(definitions []ElementRef) []ElementRef {
+	out := append([]ElementRef(nil), definitions...)
 	sort.Slice(out, func(i, j int) bool { return canonicalKey(out[i]) < canonicalKey(out[j]) })
 	unique := out[:0]
 	for _, definition := range out {
-		if len(unique) != 0 && canonicalKey(unique[len(unique)-1]) == canonicalKey(definition) {
+		if len(unique) != 0 && unique[len(unique)-1] == definition {
 			continue
 		}
 		unique = append(unique, definition)

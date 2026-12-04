@@ -295,11 +295,11 @@ func runProject(c *vectorCase) {
 	c.compareRead(projected)
 }
 
-func (c *vectorCase) definitionRefs(raws []json.RawMessage) ([]semreg.DefinitionRef, error) {
+func (c *vectorCase) definitionRefs(raws []json.RawMessage) ([]semreg.ElementRef, error) {
 	c.t.Helper()
-	refs := make([]semreg.DefinitionRef, 0, len(raws))
+	refs := make([]semreg.ElementRef, 0, len(raws))
 	for _, raw := range raws {
-		ref, err := semreg.Decode[semreg.DefinitionRef](raw)
+		ref, err := semreg.Decode[semreg.ElementRef](raw)
 		c.checkRecord("request definition", raw, err, false)
 		if err != nil {
 			return nil, err

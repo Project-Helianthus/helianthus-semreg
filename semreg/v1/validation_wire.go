@@ -168,6 +168,7 @@ func validateShapeWithNumberDomain(node jsonNode, t reflect.Type, errors *[]erro
 		*errors = append(*errors, errID(MissingMember, "null"))
 		return
 	}
+	t = elementReferenceWireType(node, t)
 	switch t.Kind() {
 	case reflect.Struct:
 		if node.kind != 'o' {

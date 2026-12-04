@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+The 0.7 graph contract uses catalog `ElementRef` identities for relation
+publication, withdrawals, cut lookup, traversal and lens reads. The ordinary
+owner transaction retains qualified core `relation.storage_coupling` edges
+from inverters to storage interfaces with their basis and origin. Both
+`lens.energy_flow` and `lens.electrical` follow qualified, coherent coupling
+edges. Pack callers convert their existing Go relation references with
+`semreg.PackElement`. Historical pack snapshots retain their canonical bytes
+and identifiers, and pack definitions outside the graph continue to use
+`DefinitionRef`. Rollback requires a pre-upgrade graph snapshot and journal
+boundary because earlier readers expect pack-only graph references.
+[Graph contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/382)
+[Consumer follow-up](https://github.com/Project-Helianthus/helianthus-eebusreg/issues/423)
+
 In place before the 0.7 release: `helianthus.pack.thermal` gains the ten
 overrun statuses `thermal.overrun.one_time_dhw`, `thermal.overrun.party`,
 `thermal.overrun.sg_ready_condition_1`, `thermal.overrun.sg_ready_condition_3`,

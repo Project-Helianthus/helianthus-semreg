@@ -157,7 +157,7 @@ func installationSourceDescriptor(started v1.TimePoint) v1.SourceDescriptor {
 
 func relationOf(claim driver.LinkClaim) v1.RelationInstance {
 	return v1.RelationInstance{
-		Definition: claim.Key.Type, From: claim.Key.From.ID, To: claim.Key.To.ID,
+		Definition: v1.PackElement(claim.Key.Type), From: claim.Key.From.ID, To: claim.Key.To.ID,
 		State: v1.LinkQualified, BasisClass: v1.RelationConfiguration, Basis: append([]v1.EvidenceRef(nil), claim.Basis...),
 		Origin:   v1.OriginRef{OriginID: "origin:operator:relation", Kind: v1.OriginOperator, Evidence: append([]v1.EvidenceRef(nil), claim.Basis...)},
 		Revision: "1",
@@ -165,7 +165,8 @@ func relationOf(claim driver.LinkClaim) v1.RelationInstance {
 }
 
 func relationGraphKey(r v1.RelationInstance) string {
-	return string(r.Definition.ID) + "\x00" + string(r.From) + "\x00" + string(r.To)
+	definition, _ := v1.CanonicalJSON(r.Definition)
+	return string(definition) + "\x00" + string(r.From) + "\x00" + string(r.To)
 }
 
 func nodeText(key driver.NodeKey) string {

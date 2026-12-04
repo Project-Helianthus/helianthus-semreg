@@ -38,7 +38,7 @@ func resourceOf(id, kind string, class semreg.AnchorClass, slot string, state se
 
 func relationOf(definition semreg.DefinitionRef, from, to string) semreg.RelationInstance {
 	return semreg.RelationInstance{
-		Definition: definition, From: semreg.ResourceID(from), To: semreg.ResourceID(to), State: semreg.LinkQualified,
+		Definition: semreg.PackElement(definition), From: semreg.ResourceID(from), To: semreg.ResourceID(to), State: semreg.LinkQualified,
 		BasisClass: semreg.RelationConfiguration, Basis: proof("relation"), Origin: operatorOrigin(from + to), Revision: "1",
 	}
 }

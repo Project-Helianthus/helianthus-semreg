@@ -32,7 +32,7 @@ func TestTraverse(t *testing.T) {
 	cut, snaps := mustCut(t, catalog, graph.CutComplete, diamond)
 	energy := graph.TraversalRequest{
 		Entry:  graph.EntryPoint{Kind: graph.EntryResource, Resource: "resource:a"},
-		Planes: []graph.PlaneID{graph.PlaneEnergy}, Definitions: []semreg.DefinitionRef{relSupplies},
+		Planes: []graph.PlaneID{graph.PlaneEnergy}, Definitions: []graph.ElementRef{graph.PackElement(relSupplies)},
 		Direction: graph.DirectionOutgoing, Depth: 4, PageSize: 10,
 	}
 	page, err := graph.Traverse(cut, snaps, catalog, energy)
@@ -151,9 +151,9 @@ func TestTraverse(t *testing.T) {
 		const spans = 17
 		const children = graph.MaxFrontierEntries + 1
 		wide := readCatalog(t, spans)
-		var defs []semreg.DefinitionRef
+		var defs []graph.ElementRef
 		for i := 0; i < spans; i++ {
-			defs = append(defs, cutRef(spanDefinition(i)))
+			defs = append(defs, graph.PackElement(cutRef(spanDefinition(i))))
 		}
 		root := cutAsset{id: "asset:span-root", resources: []semreg.Resource{device("resource:root", "root")}}
 		left := cutAsset{id: "asset:span-a"}
@@ -161,9 +161,9 @@ func TestTraverse(t *testing.T) {
 		for i := 0; i < children; i++ {
 			id := fmt.Sprintf("resource:c%04d", i)
 			child := device(id, id)
-			definition := defs[i/graph.MaxFanout]
+			definition, _ := defs[i/graph.MaxFanout].DefinitionRef()
 			root.relations = append(root.relations, qualified(definition, "resource:root", id))
-			back := qualified(defs[0], id, "resource:root")
+			back := qualified(cutRef(spanDefinition(0)), id, "resource:root")
 			if i < graph.MaxPageSize {
 				left.resources = append(left.resources, child)
 				left.relations = append(left.relations, back)
@@ -197,7 +197,7 @@ func TestTraverse(t *testing.T) {
 		request.Planes = []graph.PlaneID{graph.PlanePhysical}
 		_, err := graph.Traverse(cut, snaps, catalog, request)
 		requireReadError(t, err, semreg.MembershipMissing)
-		request.Definitions = []semreg.DefinitionRef{cutRef("cut.relation.missing")}
+		request.Definitions = []graph.ElementRef{graph.PackElement(cutRef("cut.relation.missing"))}
 		request.Planes = []graph.PlaneID{graph.PlaneEnergy}
 		_, err = graph.Traverse(cut, snaps, catalog, request)
 		requireReadError(t, err, semreg.MembershipMissing)
@@ -214,7 +214,7 @@ func TestTraverse(t *testing.T) {
 		ownedCut, ownedSnaps := mustCut(t, catalog, graph.CutComplete, owned)
 		out := graph.TraversalRequest{
 			Entry:  graph.EntryPoint{Kind: graph.EntryResource, Resource: "resource:p"},
-			Planes: []graph.PlaneID{graph.PlanePhysical}, Definitions: []semreg.DefinitionRef{relInverse},
+			Planes: []graph.PlaneID{graph.PlanePhysical}, Definitions: []graph.ElementRef{graph.PackElement(relInverse)},
 			Direction: graph.DirectionOutgoing, Depth: 2, PageSize: 10,
 		}
 		page, err := graph.Traverse(ownedCut, ownedSnaps, catalog, out)
@@ -266,7 +266,7 @@ func TestTraverse(t *testing.T) {
 		requireReadError(t, err, semreg.MembershipMissing)
 		page, err = graph.Traverse(lensCut, lensSnaps, catalog, graph.TraversalRequest{
 			Entry:  graph.EntryPoint{Kind: graph.EntrySites},
-			Planes: []graph.PlaneID{graph.PlanePhysical}, Definitions: []semreg.DefinitionRef{relDevicePart},
+			Planes: []graph.PlaneID{graph.PlanePhysical}, Definitions: []graph.ElementRef{graph.PackElement(relDevicePart)},
 			Direction: graph.DirectionOutgoing, Depth: 1, PageSize: 10,
 		})
 		if err != nil {
@@ -282,7 +282,7 @@ func TestTraverse(t *testing.T) {
 		empty, emptySnaps := mustCut(t, catalog, graph.CutComplete, cutAsset{id: "asset:empty", resources: []semreg.Resource{device("resource:only", "only")}})
 		page, err = graph.Traverse(empty, emptySnaps, catalog, graph.TraversalRequest{
 			Entry:  graph.EntryPoint{Kind: graph.EntrySites},
-			Planes: []graph.PlaneID{graph.PlanePhysical}, Definitions: []semreg.DefinitionRef{relDevicePart},
+			Planes: []graph.PlaneID{graph.PlanePhysical}, Definitions: []graph.ElementRef{graph.PackElement(relDevicePart)},
 			Direction: graph.DirectionOutgoing, Depth: 1, PageSize: 10,
 		})
 		if err != nil {
@@ -329,7 +329,7 @@ func TestTraverse(t *testing.T) {
 		cases := []graph.TraversalRequest{
 			withToken(first, func(r *graph.TraversalRequest) { r.Entry.Resource = "resource:b" }),
 			withToken(first, func(r *graph.TraversalRequest) { r.Planes = []graph.PlaneID{graph.PlanePhysical, graph.PlaneEnergy} }),
-			withToken(first, func(r *graph.TraversalRequest) { r.Definitions = []semreg.DefinitionRef{relDevicePart} }),
+			withToken(first, func(r *graph.TraversalRequest) { r.Definitions = []graph.ElementRef{graph.PackElement(relDevicePart)} }),
 			withToken(first, func(r *graph.TraversalRequest) { r.Direction = graph.DirectionIncoming }),
 			withToken(first, func(r *graph.TraversalRequest) { r.Depth = 3 }),
 			withToken(first, func(r *graph.TraversalRequest) { r.PageSize = 2 }),
@@ -391,7 +391,7 @@ func TestTraverseDeterministic(t *testing.T) {
 	request := graph.TraversalRequest{
 		Entry:       graph.EntryPoint{Kind: graph.EntryResource, Resource: "resource:a"},
 		Planes:      []graph.PlaneID{graph.PlaneEnergy, graph.PlanePhysical},
-		Definitions: []semreg.DefinitionRef{relSupplies, relDevicePart},
+		Definitions: []graph.ElementRef{graph.PackElement(relSupplies), graph.PackElement(relDevicePart)},
 		Direction:   graph.DirectionBoth, Depth: 3, PageSize: 2,
 	}
 	first, err := graph.Traverse(cut, snaps, catalog, request)
@@ -404,7 +404,7 @@ func TestTraverseDeterministic(t *testing.T) {
 	}
 	swapped := request
 	swapped.Planes = []graph.PlaneID{graph.PlanePhysical, graph.PlaneEnergy}
-	swapped.Definitions = []semreg.DefinitionRef{relDevicePart, relSupplies}
+	swapped.Definitions = []graph.ElementRef{graph.PackElement(relDevicePart), graph.PackElement(relSupplies)}
 	second, err := graph.Traverse(cut, snaps, catalog, swapped)
 	if err != nil {
 		t.Fatal(err)

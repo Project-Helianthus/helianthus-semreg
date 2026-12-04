@@ -82,11 +82,13 @@ GOWORK=off go test -count=1 -v -run 'TestGraphAcceptanceVectors' ./semreg/v1/gra
 GOWORK=off go test -count=1 ./semreg/v1/ ./semreg/v1/operation/ ./semreg/v1/projection/
 ```
 
-The first runs every graph vector by identifier through `construct_registry`,
+The first runs the graph publication and read vectors through `construct_registry`,
 `register_catalog`, `apply`, `assemble_cut`, `admit`, `list_resources`,
-`traverse`, `retrieve_lens`, `sum_members` and `project` on the public API; no
-vector is skipped or selected by identifier, and a vector whose operation the
-harness does not implement fails. The harness completes the abbreviated
+`traverse`, `retrieve_lens`, `sum_members` and `project` on the public API.
+The shared harness pins the abstract `subject_check` cases with the corpus.
+`TestVehicleCoordinationSubjectVectors` exercises the two coordination cases
+through the graph fact validator. An operation the harness cannot execute
+fails its vector. The harness completes the abbreviated
 records of the document only by adding absent members (the kernel contract,
 times, empty required collections, a source descriptor for a new source epoch,
 a fact candidate's time axes and freshness policy, derivation source paths
@@ -109,22 +111,20 @@ kernel refuses that record with exactly the stable error and detail of that
 rule. A refusal no rule explains fails, and so does a record that breaks a
 rule but is accepted. The test log lists every finding by rule and vector.
 
-Conformance is not reached yet: it requires every vector to pass. 86
-vectors execute and none are skipped. 6 pass: `G-NEG-ACT-2`, `G-NEG-CAT-1`,
+Conformance requires every vector to pass. The shared harness executes 94
+vectors and pins 6 subject checks. 6 pass: `G-NEG-ACT-2`, `G-NEG-CAT-1`,
 `G-NEG-CAT-2`, `G-POS-ACT-1`, `G-POS-CAT-1` and `G-POS-CAT-2`. None fail.
 The copied document records the element-catalog digest of the seed it was
 written against. `catalog_digest_exposed` and `digest_equals_pinned_digest`
-require the loaded catalog digest to equal `graph.PinnedDigest`; the recorded
-citation is not an input to either assertion. The pinned catalog is unchanged.
-The other 80 vectors end as document findings: relation definitions are
-written as owner-tagged catalog references instead of a definition reference
-(35); operator origins carry native source fields (33); decimals are not
-canonical (2); snapshot identifiers digest an empty retained-observation list
-the kernel omits (3); and a read snapshot's identifier is of the abbreviated
-object rather than the kernel snapshot (7). Each finding is resolved by an
-in-place edit of the vector document, of the contract, of the kernel or of
-the catalog copy; behind the first refusal further disagreements may remain,
-and they surface as findings or failures once the first is resolved.
+compare the loaded catalog digest with `graph.PinnedDigest`. The other 88
+vectors end as document findings: operator origins carry native source fields
+(60), decimals are not canonical (6), snapshot identifiers digest an empty
+retained-observation list the kernel omits (3), a read snapshot's identifier
+is of the abbreviated object rather than the kernel snapshot (8), snapshot
+resources are out of `resource_id` order (9), a symbol value has a non-object
+payload (1), and a kernel snapshot relation omits its required origin (1).
+Each finding records the first explained refusal. Corrections can expose
+further disagreements in the same vector.
 
 ## Storage/BMS capability pack v1.1
 

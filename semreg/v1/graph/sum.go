@@ -377,7 +377,7 @@ func signReason(facts []LensFact) (SumReason, error) {
 	if signed != len(facts) {
 		return SumMixedSign, nil
 	}
-	var relation *semreg.DefinitionRef
+	var relation *ElementRef
 	native := 0
 	assets := map[semreg.AssetID]struct{}{}
 	for _, fact := range facts {

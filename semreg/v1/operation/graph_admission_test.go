@@ -55,7 +55,7 @@ func (c *admissionCatalog) ServiceSubjectKind(semreg.DefinitionRef) (semreg.Defi
 	return "", false
 }
 
-func (c *admissionCatalog) RelationDefinition(semreg.DefinitionRef) (semreg.GraphRelationDefinition, bool) {
+func (c *admissionCatalog) RelationDefinition(semreg.ElementRef) (semreg.GraphRelationDefinition, bool) {
 	c.lookups++
 	return semreg.GraphRelationDefinition{}, false
 }

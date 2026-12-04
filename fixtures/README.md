@@ -419,20 +419,21 @@ fixture creates no resource, relation instance, membership record, route or
 authority.
 
 [`v1/graph-acceptance-vectors.json`](v1/graph-acceptance-vectors.json) is the
-`helianthus.semantic.graph.acceptance/v1` document exercised by this module.
+`helianthus.semantic.graph.acceptance/v1` document copied byte for byte from the
+merged [ZR02 graph owner contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/383).
 `TestGraphAcceptanceVectorsPin` in `semreg/v1/graph` checks the fixture
 digest. The document records the catalog digest of the pinned catalog copy.
 The active graph vectors use the synchronized digest in the header and lens
 expectations.
 The element catalog copy and `graph.PinnedDigest` are that pin. The document holds
-92 vectors over 25 prior states, the coverage areas it lists and the operations
+100 vectors over 28 prior states, the coverage areas it lists and the operations
 `construct_registry`,
 `register_catalog`, `apply`, `assemble_cut`, `admit`, `list_resources`,
 `traverse`, `retrieve_lens`, `sum_members` and `project`. Six `admit` vectors
 whose input is `subject_check` are pinned by the shared harness.
 `TestVehicleCoordinationSubjectVectors` executes the two coordination cases
 through the graph fact validator. `TestVehiclePeerDiagnosisCut` runs the
-EVSE peer read vectors through publication and graph cut assembly. Three prior states
+EVSE peer read vectors through publication and graph cut assembly. Four prior states
 register the catalog with stated `set_disposition` mutations, each setting
 one member entry to `unknown` with no plane, a reason and a tracking issue;
 the harness applies them to a copy of the pinned catalog.

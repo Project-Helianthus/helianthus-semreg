@@ -102,8 +102,8 @@ func graphIdentityKey(t *testing.T, scheme, issuer, token string) Digest {
 	return Digest("sha256:" + graphSHA256Hex(canonical))
 }
 
-func graphDefinition(id DefinitionID) DefinitionRef {
-	return DefinitionRef{Pack: PackRef{ID: "pack.test", Version: "1.0.0"}, ID: id, Version: "1.0.0"}
+func graphDefinition(id DefinitionID) ElementRef {
+	return PackElement(DefinitionRef{Pack: PackRef{ID: "pack.test", Version: "1.0.0"}, ID: id, Version: "1.0.0"})
 }
 
 func graphOperatorOrigin() OriginRef {
@@ -138,11 +138,11 @@ func graphComponentResource(id, parent ResourceID) Resource {
 	return r
 }
 
-func graphRelation(definition DefinitionRef, from, to ResourceID) RelationInstance {
+func graphRelation(definition ElementRef, from, to ResourceID) RelationInstance {
 	return RelationInstance{Definition: definition, From: from, To: to, State: LinkQualified, BasisClass: RelationConfiguration, Basis: []EvidenceRef{publicEvidence("9")}, Origin: graphOperatorOrigin(), Revision: "1"}
 }
 
-func graphAbsence(definition DefinitionRef, resource ResourceID, side AbsenceSide) RelationAbsence {
+func graphAbsence(definition ElementRef, resource ResourceID, side AbsenceSide) RelationAbsence {
 	return RelationAbsence{Definition: definition, Resource: resource, Side: side, State: LinkCandidate, BasisClass: RelationConfiguration, Basis: []EvidenceRef{publicEvidence("9")}, Origin: graphOperatorOrigin(), Revision: "1"}
 }
 
@@ -447,6 +447,9 @@ func graphWireMembers(t reflect.Type) []graphWireMember {
 	var members []graphWireMember
 	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
+		if !field.IsExported() || field.Tag.Get("json") == "-" {
+			continue
+		}
 		parts := strings.Split(field.Tag.Get("json"), ",")
 		members = append(members, graphWireMember{parts[0], field.Type.String(), len(parts) > 1 && parts[1] == "omitempty"})
 	}
@@ -456,7 +459,7 @@ func graphWireMembers(t reflect.Type) []graphWireMember {
 // (e) Every member of every new struct, in the order of the contract's
 // sketches, and the exact graph members added to the existing records.
 func TestGraphRecordMembersMatchContractSketches(t *testing.T) {
-	definition, evidence, origin, revision := graphWireMember{"definition", "semreg.DefinitionRef", false}, "[]semreg.EvidenceRef", graphWireMember{"origin", "semreg.OriginRef", false}, graphWireMember{"revision", "semreg.Uint64", false}
+	definition, evidence, origin, revision := graphWireMember{"definition", "semreg.ElementRef", false}, "[]semreg.EvidenceRef", graphWireMember{"origin", "semreg.OriginRef", false}, graphWireMember{"revision", "semreg.Uint64", false}
 	want := map[reflect.Type][]graphWireMember{
 		reflect.TypeOf(Resource{}): {
 			{"resource_id", "semreg.ResourceID", false}, {"kind", "semreg.DefinitionID", false}, {"anchor", "semreg.ResourceAnchor", false},
@@ -661,7 +664,7 @@ func TestGraphRecordValueShapes(t *testing.T) {
 		{"absence basis empty", absence(func(a *RelationAbsence) { a.Basis = []EvidenceRef{} }), RelationNotQualified},
 		{"absence revision", absence(func(a *RelationAbsence) { a.Revision = "" }), InvalidIdentifier},
 		{"relation key definition", func() Record {
-			return RelationKey{Definition: DefinitionRef{Pack: PackRef{ID: "Pack", Version: "1.0.0"}, ID: "pack.relation.contains", Version: "1.0.0"}, From: "resource:a", To: "resource:b"}
+			return RelationKey{Definition: PackElement(DefinitionRef{Pack: PackRef{ID: "Pack", Version: "1.0.0"}, ID: "pack.relation.contains", Version: "1.0.0"}), From: "resource:a", To: "resource:b"}
 		}, InvalidIdentifier},
 		{"absence key side", func() Record {
 			return RelationAbsenceKey{Definition: graphDefinition("pack.relation.supplies"), Resource: "resource:a", Side: "middle"}
@@ -779,11 +782,17 @@ func TestGraphRecordSnapshotBounds(t *testing.T) {
 // ascending pair and accept the descending one.
 func TestGraphRecordCanonicalOrderAndDuplicates(t *testing.T) {
 	base := graphDefinition("pack.relation.contains")
-	definitions := map[string][2]DefinitionRef{
-		"definition.pack.id":      {base, {Pack: PackRef{ID: "pack.zzz", Version: "1.0.0"}, ID: base.ID, Version: base.Version}},
-		"definition.pack.version": {base, {Pack: PackRef{ID: "pack.test", Version: "2.0.0"}, ID: base.ID, Version: base.Version}},
-		"definition.id":           {base, {Pack: base.Pack, ID: "pack.relation.supplies", Version: base.Version}},
-		"definition.version":      {base, {Pack: base.Pack, ID: base.ID, Version: "2.0.0"}},
+	packID, packVersion, id, version := base, base, base, base
+	packID.Owner.Pack.ID = "pack.zzz"
+	packVersion.Owner.Pack.Version = "2.0.0"
+	id.ID = "pack.relation.supplies"
+	version.Version = "2.0.0"
+	definitions := map[string][2]ElementRef{
+		"definition.owner.kind":         {CoreElement(base.ID, base.Version), base},
+		"definition.owner.pack.id":      {base, packID},
+		"definition.owner.pack.version": {base, packVersion},
+		"definition.id":                 {base, id},
+		"definition.version":            {base, version},
 	}
 	type pair struct {
 		field       string
@@ -1070,5 +1079,190 @@ func TestGraphRecordErrorPrecedence(t *testing.T) {
 		if got := ErrorIdentifier(errID(id, "graph")); got != id {
 			t.Fatalf("%s is not stable: %s", id, got)
 		}
+	}
+}
+
+func TestGraphElementReferenceWire(t *testing.T) {
+	const coreWire = `{"id":"relation.storage_coupling","owner":{"contract":"helianthus.semantic.kernel/v1","kind":"core"},"version":"1.0.0"}`
+	const packWire = `{"id":"pack.relation.contains","owner":{"kind":"pack","pack":{"id":"pack.test","version":"1.0.0"}},"version":"1.0.0"}`
+	const legacyWire = `{"id":"pack.relation.contains","pack":{"id":"pack.test","version":"1.0.0"},"version":"1.0.0"}`
+	for _, test := range []struct {
+		name      string
+		wire      string
+		canonical string
+		ref       ElementRef
+	}{
+		{"core", coreWire, coreWire, CoreElement("relation.storage_coupling", "1.0.0")},
+		{"pack", packWire, packWire, graphDefinition("pack.relation.contains")},
+		{"historical pack", legacyWire, packWire, graphDefinition("pack.relation.contains")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := Decode[ElementRef]([]byte(test.wire))
+			if err != nil || got != test.ref {
+				t.Fatalf("Decode = %+v, %v, want %+v", got, err, test.ref)
+			}
+			raw, err := CanonicalJSON(got)
+			if err != nil || string(raw) != test.canonical {
+				t.Fatalf("CanonicalJSON = %s, %v, want %s", raw, err, test.canonical)
+			}
+		})
+	}
+	for _, test := range []struct {
+		name string
+		wire string
+		want ErrorID
+	}{
+		{"missing core contract", strings.Replace(coreWire, `"contract":"helianthus.semantic.kernel/v1",`, "", 1), MissingMember},
+		{"wrong core contract", strings.Replace(coreWire, "helianthus.semantic.kernel/v1", "helianthus.example.kernel/v1", 1), InvalidContract},
+		{"missing owner kind", strings.Replace(coreWire, `,"kind":"core"`, "", 1), MissingMember},
+		{"invalid owner kind", strings.Replace(coreWire, `"core"`, `"other"`, 1), InvalidEnum},
+		{"native owner", strings.Replace(coreWire, `"contract":"helianthus.semantic.kernel/v1","kind":"core"`,
+			`"kind":"native","repository":"example/repo"`, 1), MembershipMissing},
+		{"extra pack arm", strings.Replace(coreWire, `"kind":"core"`, `"kind":"core","pack":{"id":"pack.test","version":"1.0.0"}`, 1), UnknownMember},
+		{"extra contract arm", strings.Replace(packWire, `"kind":"pack"`, `"kind":"pack","contract":"helianthus.semantic.kernel/v1"`, 1), UnknownMember},
+		{"missing pack", strings.Replace(packWire, `,"pack":{"id":"pack.test","version":"1.0.0"}`, "", 1), MissingMember},
+		{"bad pack ID", strings.Replace(packWire, "pack.test", "PACK", 1), InvalidIdentifier},
+		{"bad pack version", strings.Replace(packWire, "1.0.0", "version", 1), InvalidIdentifier},
+		{"bad definition ID", strings.Replace(coreWire, "relation.storage_coupling", "UPPER", 1), InvalidIdentifier},
+		{"bad definition version", strings.Replace(coreWire, "1.0.0", "version", 1), InvalidIdentifier},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := Decode[ElementRef]([]byte(test.wire))
+			requireID(t, err, test.want)
+		})
+	}
+
+	// A decoder binding a graph request through encoding/json must also
+	// reject ambiguous owner arms before the reference can reach lookup.
+	for _, test := range []struct {
+		name string
+		wire string
+		want ErrorID
+	}{
+		{"legacy pack beside core owner", strings.Replace(coreWire, `"version":"1.0.0"}`,
+			`"pack":{"id":"pack.test","version":"1.0.0"},"version":"1.0.0"}`, 1), UnknownMember},
+		{"null owner beside legacy pack", strings.Replace(legacyWire, `"pack":{`, `"owner":null,"pack":{`, 1), MissingMember},
+		{"empty contract beside pack owner", strings.Replace(packWire, `"kind":"pack"`, `"kind":"pack","contract":""`, 1), UnknownMember},
+		{"repeated definition ID", strings.Replace(coreWire, `"owner":{`, `"id":"relation.storage_coupling","owner":{`, 1), DuplicateKey},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw := []byte(test.wire)
+			var ref ElementRef
+			requireID(t, json.Unmarshal(raw, &ref), test.want)
+			_, err := Decode[ElementRef](raw)
+			requireID(t, err, test.want)
+		})
+	}
+
+	key := RelationKey{Definition: CoreElement("relation.storage_coupling", "1.0.0"), From: "resource:inverter", To: "resource:interface"}
+	graphRoundTrip(t, key)
+	graphRoundTrip(t, graphRelation(key.Definition, key.From, key.To))
+	graphRoundTrip(t, RelationAbsenceKey{Definition: key.Definition, Resource: key.From, Side: AbsenceFrom})
+	graphRoundTrip(t, graphAbsence(key.Definition, key.From, AbsenceFrom))
+
+	// A historical pack key and its owner-tagged form identify one relation,
+	// even when another batch member prevents binding the whole record.
+	batch := graphBatch(t, true)
+	instance := batch.RelationUpserts[0]
+	tagged := graphCanonical(t, instance)
+	def, _ := instance.Definition.DefinitionRef()
+	legacy := bytes.Replace(tagged, graphCanonical(t, instance.Definition), graphCanonical(t, def), 1)
+	raw := graphReplaceOnce(t, graphCanonical(t, batch), string(tagged), string(tagged)+","+string(legacy))
+	raw = graphReplaceOnce(t, raw, `"sequence":"1"`, `"sequence":1`)
+	_, err := Decode[PublicationBatch](raw)
+	requireID(t, err, DuplicateKey)
+}
+
+func TestGraphHistoricalRelationSnapshotAndBatchPreserveIdentity(t *testing.T) {
+	// Build historical preimages independently of the compatibility encoder.
+	legacyRefs := func(raw []byte, refs ...ElementRef) []byte {
+		t.Helper()
+		for _, ref := range refs {
+			def, ok := ref.DefinitionRef()
+			if !ok {
+				t.Fatalf("expected pack definition: %s", ref)
+			}
+			raw = bytes.ReplaceAll(raw, graphCanonical(t, ref), graphCanonical(t, def))
+		}
+		return raw
+	}
+	withHistoricalID := func(record Record, member string, refs ...ElementRef) ([]byte, string) {
+		t.Helper()
+		body := graphWithoutMember(t, legacyRefs(graphCanonical(t, record), refs...), member)
+		id := "sha256:" + graphSHA256Hex(body)
+		all := append(append([]byte(nil), body[:len(body)-1]...), []byte(fmt.Sprintf(`,"%s":"%s"}`, member, id))...)
+		canonical, err := canonicalize(all)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return canonical, id
+	}
+
+	kernel := newRelationKernel(t)
+	base := resourceConfigBatch("1", "0")
+	base.ResourceUpserts = []Resource{
+		operatorResource("resource:inverter:01", "resource.inverter", AnchorEquipment, "inverter-1", nil),
+		operatorResource("resource:pv-system:01", "resource.pv_system", AnchorFunction, "system-1", nil),
+		operatorResource("resource:pv-system:02", "resource.pv_system", AnchorFunction, "system-2", nil),
+	}
+	base.RelationUpserts = []RelationInstance{configRelation("relation.system_inverter", "resource:pv-system:01", "resource:inverter:01")}
+	base.AbsenceUpserts = []RelationAbsence{configAbsence("relation.system_inverter", "resource:pv-system:02", AbsenceFrom)}
+	ref := base.RelationUpserts[0].Definition
+	sealPublicationBatch(t, &base)
+	legacyBatchBytes, legacyDigest := withHistoricalID(base, "batch_digest", ref)
+	batch, err := Decode[PublicationBatch](legacyBatchBytes)
+	if err != nil || string(batch.BatchDigest) != legacyDigest ||
+		!reflect.DeepEqual(batch.RelationUpserts, base.RelationUpserts) || !reflect.DeepEqual(batch.AbsenceUpserts, base.AbsenceUpserts) {
+		t.Fatalf("historical batch decode = %+v, %v", batch, err)
+	}
+	if encoded := graphCanonical(t, batch); !bytes.Equal(encoded, legacyBatchBytes) {
+		t.Fatal("historical batch canonical bytes changed")
+	}
+
+	modern := applyResourceBatch(t, kernel, base)
+	modern.Cursors[0].LastBatchDigest = Digest(legacyDigest)
+	recomputeSnapshotID(t, &modern)
+	expectedBytes, expectedID := withHistoricalID(modern, "snapshot_id", ref)
+	historical, err := Decode[Snapshot](expectedBytes)
+	if err != nil || string(historical.SnapshotID) != expectedID ||
+		!reflect.DeepEqual(historical.Relations, modern.Relations) || !reflect.DeepEqual(historical.RelationAbsences, modern.RelationAbsences) {
+		t.Fatalf("historical snapshot decode = %+v, %v", historical, err)
+	}
+	if encoded := graphCanonical(t, historical); !bytes.Equal(encoded, expectedBytes) {
+		t.Fatal("historical snapshot canonical bytes changed")
+	}
+
+	restored := newRelationKernel(t)
+	first := AcceptedPublication{Batch: batch, PublicationMonotonic: publicationMonotonic}
+	if err := restored.RestoreAccepted([]AcceptedPublication{first}); err != nil {
+		t.Fatal(err)
+	}
+	if current, restoredBytes, ok := restored.Current(); !ok ||
+		current.SnapshotID != historical.SnapshotID || !bytes.Equal(restoredBytes, expectedBytes) {
+		t.Fatal("journal restore changed the historical snapshot")
+	}
+	next := relationConfigBatch(t, restored)
+	sealPublicationBatch(t, &next)
+	unrelated, unrelatedBytes, err := restored.Apply(next, publicationMonotonic)
+	if err != nil || !bytes.Contains(unrelatedBytes, graphCanonical(t, DefinitionRef{
+		Pack: ref.Owner.Pack, ID: ref.ID, Version: ref.Version,
+	})) {
+		t.Fatalf("unrelated journal entry lost the historical representation: %v", err)
+	}
+	replayed := newRelationKernel(t)
+	if err := replayed.RestoreAccepted([]AcceptedPublication{first, {Batch: next, PublicationMonotonic: publicationMonotonic}}); err != nil {
+		t.Fatal(err)
+	}
+	if replay, raw, ok := replayed.Current(); !ok || replay.SnapshotID != unrelated.SnapshotID || !bytes.Equal(raw, unrelatedBytes) {
+		t.Fatal("replay following an unrelated batch drifted")
+	}
+
+	withdrawal := relationConfigBatch(t, restored)
+	withdrawal.RelationWithdrawals = []RelationKey{{Definition: ref, From: "resource:pv-system:01", To: "resource:inverter:01"}}
+	sealPublicationBatch(t, &withdrawal)
+	withdrawn, withdrawnBytes, err := restored.Apply(withdrawal, publicationMonotonic)
+	if err != nil || len(withdrawn.Relations) != 0 || !reflect.DeepEqual(withdrawn.RelationAbsences, modern.RelationAbsences) ||
+		!bytes.Contains(withdrawnBytes, graphCanonical(t, ref)) {
+		t.Fatalf("owner-tagged withdrawal failed to match the historical key or migrate retained records: %v", err)
 	}
 }

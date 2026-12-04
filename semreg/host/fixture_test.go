@@ -504,7 +504,7 @@ func (i *ownerInstance) Start(ctx context.Context, s driver.Session) (err error)
 		measurement := i.memberMeasurement("1", initial)
 		batch.FactUpserts = append(batch.FactUpserts, measurement)
 		batch.RelationUpserts = []v1.RelationInstance{{
-			Definition: v1.DefinitionRef{Pack: i.facts.op.Ref.Pack, ID: "thermal.relation.system_member", Version: "1.0.0"},
+			Definition: v1.PackElement(v1.DefinitionRef{Pack: i.facts.op.Ref.Pack, ID: "thermal.relation.system_member", Version: "1.0.0"}),
 			From:       systemID, To: zoneResource, State: v1.LinkQualified, Revision: "1", BasisClass: v1.RelationConfiguration,
 			Basis: []v1.EvidenceRef{evidenceOf("zone member")}, Origin: v1.OriginRef{OriginID: "origin:operator:system-member", Kind: v1.OriginOperator, Evidence: []v1.EvidenceRef{evidenceOf("member origin")}},
 		}}

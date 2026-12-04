@@ -64,7 +64,7 @@ func slotResource(id, kind string, class semreg.AnchorClass, slot string) semreg
 
 func qualified(from, to string) semreg.RelationInstance {
 	return semreg.RelationInstance{
-		Definition: relSiteGrid, From: semreg.ResourceID(from), To: semreg.ResourceID(to), State: semreg.LinkQualified,
+		Definition: semreg.PackElement(relSiteGrid), From: semreg.ResourceID(from), To: semreg.ResourceID(to), State: semreg.LinkQualified,
 		BasisClass: semreg.RelationConfiguration, Basis: []semreg.EvidenceRef{evidence("relation")},
 		Origin: operatorOrigin(from + "-" + to), Revision: "1",
 	}

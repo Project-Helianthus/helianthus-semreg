@@ -114,14 +114,13 @@ func (c *Catalog) ResourceKindMembership(kind semreg.DefinitionID) (semreg.Graph
 	return membershipOf(c.elements[at[0]]), true
 }
 
-// RelationDefinition returns the attributes and membership of a pack-owned
-// relation definition.
-func (c *Catalog) RelationDefinition(ref semreg.DefinitionRef) (semreg.GraphRelationDefinition, bool) {
+// RelationDefinition returns the attributes and membership of an exact relation definition.
+func (c *Catalog) RelationDefinition(ref ElementRef) (semreg.GraphRelationDefinition, bool) {
 	if c == nil {
 		return semreg.GraphRelationDefinition{}, false
 	}
-	at, ok := c.byRef[PackElement(ref)]
-	if !ok || c.elements[at].Relation == nil {
+	at, ok := c.byRef[ref]
+	if !ok || c.elements[at].ElementKind != KindRelation || c.elements[at].Relation == nil {
 		return semreg.GraphRelationDefinition{}, false
 	}
 	element := c.elements[at]
