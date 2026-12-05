@@ -152,10 +152,10 @@ func (c *TreeCut) RetrieveLens(ctx context.Context, request graph.LensRequest) (
 	if err != nil {
 		return graph.LensResult{}, err
 	}
-	return retrieveLens(view, digest, request)
+	return retrieveLens(view, digest, request, false)
 }
 
-func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest) (graph.LensResult, error) {
+func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest, sessionOwned bool) (graph.LensResult, error) {
 	if request.PageToken != "" && view.UnwrapLensToken != nil {
 		token, ok := view.UnwrapLensToken(request.PageToken)
 		if !ok {
@@ -163,12 +163,13 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 		}
 		request.PageToken = token
 	}
-	// The graph function shares the resource bodies and candidate values of the
-	// members it is handed with the result it returns, so it is handed a copy:
-	// a consumer's edit of the result never reaches the retained capture.
-	members, err := cloneSnapshots(view.Members)
-	if err != nil {
-		return graph.LensResult{}, err
+	members := view.Members
+	if !sessionOwned {
+		var err error
+		members, err = cloneSnapshots(view.Members)
+		if err != nil {
+			return graph.LensResult{}, err
+		}
 	}
 	type attempt struct {
 		ref         graph.CutRef
@@ -192,6 +193,7 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 			store := view.Store
 			body := members
 			if extra.Cut != nil {
+				var err error
 				body, err = cloneSnapshots(extra.Members)
 				if err != nil {
 					return graph.LensResult{}, err
@@ -238,6 +240,9 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 					token := view.OnToken(attempt.ref, eval, *result.NextPage)
 					result.NextPage = &token
 				}
+				if sessionOwned {
+					return detachLensPage(result)
+				}
 				return result, nil
 			}
 			last = err
@@ -247,6 +252,21 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest)
 		}
 	}
 	return graph.LensResult{}, conflict(digest, last)
+}
+
+// Session captures already hold private, wire-normalized snapshots. The graph
+// reads them without mutation, but the page can share their nested values.
+// Round-trip only the returned page to give the caller its own values.
+func detachLensPage(page graph.LensResult) (graph.LensResult, error) {
+	raw, err := json.Marshal(page)
+	if err != nil {
+		return graph.LensResult{}, err
+	}
+	var detached graph.LensResult
+	if err := json.Unmarshal(raw, &detached); err != nil {
+		return graph.LensResult{}, err
+	}
+	return detached, nil
 }
 
 func lensEvals(view CutView, token bool) []semreg.EvaluationContext {
@@ -302,7 +322,7 @@ func (t *Tree) RetrieveLens(ctx context.Context, request graph.LensRequest) (gra
 	if err != nil {
 		return graph.LensResult{}, err
 	}
-	return retrieveLens(view, digest, request)
+	return retrieveLens(view, digest, request, false)
 }
 
 // Catalog is the catalog read of the newest cut.
@@ -608,7 +628,7 @@ func (s *ScopedInput) RetrieveLens(ctx context.Context, ref graph.CutRef, reques
 	if err != nil {
 		return graph.LensResult{}, err
 	}
-	return retrieveLens(view, view.Ref.CutID, request)
+	return retrieveLens(view, view.Ref.CutID, request, true)
 }
 
 // SumMembers runs the frozen sum on the scoped lens result. A scope resource
@@ -625,7 +645,7 @@ func (s *ScopedInput) SumMembers(ctx context.Context, ref graph.CutRef, request 
 	if !currentIn(view, scope) {
 		return graph.MemberSum{}, treeError(semreg.DanglingReference, "sum scope is outside the captured filter")
 	}
-	result, err := retrieveLens(view, view.Ref.CutID, request)
+	result, err := retrieveLens(view, view.Ref.CutID, request, true)
 	if err != nil {
 		return graph.MemberSum{}, err
 	}
