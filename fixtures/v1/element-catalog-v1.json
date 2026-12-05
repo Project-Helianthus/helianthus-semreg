@@ -71044,6 +71044,57 @@
             "version": "1.0.0"
           }
         },
+        "id": "thermal.capability.set_heat_generator_dhw_charging_flow_temperature_maximum",
+        "version": "1.0.0"
+      },
+      "element_kind": "capability",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "two_vendors",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "api/v1/mappings/ebus-boiler-flow-temperature-limits.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+        ],
+        "research_report": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.service.heat_generator",
+          "version": "1.0.0"
+        },
+        "operation": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.operation.set_heat_generator_dhw_charging_flow_temperature_maximum",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
         "id": "thermal.capability.set_heat_generator_flow_temperature",
         "version": "1.0.0"
       },
@@ -71080,6 +71131,57 @@
             }
           },
           "id": "thermal.operation.set_heat_generator_flow_temperature",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.capability.set_heat_generator_heating_flow_temperature_maximum",
+        "version": "1.0.0"
+      },
+      "element_kind": "capability",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "two_vendors",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "api/v1/mappings/ebus-boiler-flow-temperature-limits.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+        ],
+        "research_report": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.service.heat_generator",
+          "version": "1.0.0"
+        },
+        "operation": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.operation.set_heat_generator_heating_flow_temperature_maximum",
           "version": "1.0.0"
         }
       }
@@ -77963,6 +78065,57 @@
             "version": "1.0.0"
           }
         },
+        "id": "thermal.effect.set_heat_generator_dhw_charging_flow_temperature_maximum",
+        "version": "1.0.0"
+      },
+      "element_kind": "effect_rule",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "two_vendors",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "api/v1/mappings/ebus-boiler-flow-temperature-limits.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+        ],
+        "research_report": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+      },
+      "attributes": {
+        "operation": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.operation.set_heat_generator_dhw_charging_flow_temperature_maximum",
+          "version": "1.0.0"
+        },
+        "fact": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.limit.heat_generator_dhw_charging_flow_temperature_maximum",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
         "id": "thermal.effect.set_heat_generator_flow_temperature",
         "version": "1.0.0"
       },
@@ -77999,6 +78152,57 @@
             }
           },
           "id": "thermal.setpoint.heat_generator_flow_temperature",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.effect.set_heat_generator_heating_flow_temperature_maximum",
+        "version": "1.0.0"
+      },
+      "element_kind": "effect_rule",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "two_vendors",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "api/v1/mappings/ebus-boiler-flow-temperature-limits.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+        ],
+        "research_report": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+      },
+      "attributes": {
+        "operation": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.operation.set_heat_generator_heating_flow_temperature_maximum",
+          "version": "1.0.0"
+        },
+        "fact": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.limit.heat_generator_heating_flow_temperature_maximum",
           "version": "1.0.0"
         }
       }
@@ -82685,6 +82889,100 @@
             "version": "1.0.0"
           },
           "kind": "resource.thermal_circuit"
+        },
+        "aggregation": "not_applicable",
+        "direction": "not_applicable"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.limit.heat_generator_dhw_charging_flow_temperature_maximum",
+        "version": "1.0.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "two_vendors",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "api/v1/mappings/ebus-boiler-flow-temperature-limits.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+        ],
+        "research_report": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+      },
+      "attributes": {
+        "value_kind": "quantity",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.heat_generator",
+            "version": "1.0.0"
+          },
+          "kind": "resource.heat_generator"
+        },
+        "aggregation": "not_applicable",
+        "direction": "not_applicable"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.limit.heat_generator_heating_flow_temperature_maximum",
+        "version": "1.0.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "two_vendors",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "api/v1/mappings/ebus-boiler-flow-temperature-limits.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+        ],
+        "research_report": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+      },
+      "attributes": {
+        "value_kind": "quantity",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dimension.heat_generator",
+            "version": "1.0.0"
+          },
+          "kind": "resource.heat_generator"
         },
         "aggregation": "not_applicable",
         "direction": "not_applicable"
@@ -88123,6 +88421,68 @@
             "version": "1.0.0"
           }
         },
+        "id": "thermal.operation.set_heat_generator_dhw_charging_flow_temperature_maximum",
+        "version": "1.0.0"
+      },
+      "element_kind": "operation",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "two_vendors",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "api/v1/mappings/ebus-boiler-flow-temperature-limits.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+        ],
+        "research_report": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+      },
+      "attributes": {
+        "capability": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.capability.set_heat_generator_dhw_charging_flow_temperature_maximum",
+          "version": "1.0.0"
+        },
+        "argument": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.limit.heat_generator_dhw_charging_flow_temperature_maximum",
+          "version": "1.0.0"
+        },
+        "effect_rule": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.effect.set_heat_generator_dhw_charging_flow_temperature_maximum",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
         "id": "thermal.operation.set_heat_generator_flow_temperature",
         "version": "1.0.0"
       },
@@ -88170,6 +88530,68 @@
             }
           },
           "id": "thermal.effect.set_heat_generator_flow_temperature",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.operation.set_heat_generator_heating_flow_temperature_maximum",
+        "version": "1.0.0"
+      },
+      "element_kind": "operation",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "two_vendors",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "api/v1/mappings/ebus-boiler-flow-temperature-limits.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+        ],
+        "research_report": "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/418"
+      },
+      "attributes": {
+        "capability": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.capability.set_heat_generator_heating_flow_temperature_maximum",
+          "version": "1.0.0"
+        },
+        "argument": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.limit.heat_generator_heating_flow_temperature_maximum",
+          "version": "1.0.0"
+        },
+        "effect_rule": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.effect.set_heat_generator_heating_flow_temperature_maximum",
           "version": "1.0.0"
         }
       }

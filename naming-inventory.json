@@ -252278,6 +252278,266 @@
       "consumer_files": []
     },
     {
+      "identity": "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.limit.heat_generator_heating_flow_temperature_maximum",
+      "owning_file": "semreg/v1/packs/thermal/union_gen.go",
+      "kind": "definition_literal",
+      "current_name": "thermal.limit.heat_generator_heating_flow_temperature_maximum",
+      "target": "thermal.limit.heat_generator_heating_flow_temperature_maximum",
+      "role_decomposition": [
+        "thermal",
+        "limit",
+        "heat_generator_heating_flow_temperature_maximum"
+      ],
+      "public_evidence": [
+        "semreg/v1/packs/thermal/union_gen.go",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json"
+      ],
+      "value_class": "ValueQuantity",
+      "unit_metadata": "unit.kelvin",
+      "status": "provisional",
+      "open_question": "Confirm consumer applicability before adoption.",
+      "consumer_files": [
+        "docs-semantic/api/v1/element-catalog-v1.json",
+        "docs-semantic/api/v1/pack-metadata-v1.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+        "docs-semantic/api/v1/targets/eebus-spine-1.3.0-v1.json",
+        "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
+        "fixtures/v1/element-catalog-v1.json",
+        "fixtures/v1/thermal-hvac-pack-vectors.json",
+        "semreg/v1/graph/embedded/element-catalog-v1.json",
+        "semreg/v1/packs/thermal/contract_vectors_test.go",
+        "semreg/v1/packs/thermal/validator.go"
+      ],
+      "emitted_name": "thermal.limit.heat_generator_heating_flow_temperature_maximum"
+    },
+    {
+      "identity": "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.limit.heat_generator_dhw_charging_flow_temperature_maximum",
+      "owning_file": "semreg/v1/packs/thermal/union_gen.go",
+      "kind": "definition_literal",
+      "current_name": "thermal.limit.heat_generator_dhw_charging_flow_temperature_maximum",
+      "target": "thermal.limit.heat_generator_dhw_charging_flow_temperature_maximum",
+      "role_decomposition": [
+        "thermal",
+        "limit",
+        "heat_generator_dhw_charging_flow_temperature_maximum"
+      ],
+      "public_evidence": [
+        "semreg/v1/packs/thermal/union_gen.go",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json"
+      ],
+      "value_class": "ValueQuantity",
+      "unit_metadata": "unit.kelvin",
+      "status": "provisional",
+      "open_question": "Confirm consumer applicability before adoption.",
+      "consumer_files": [
+        "docs-semantic/api/v1/element-catalog-v1.json",
+        "docs-semantic/api/v1/pack-metadata-v1.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+        "docs-semantic/api/v1/targets/eebus-spine-1.3.0-v1.json",
+        "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
+        "fixtures/v1/element-catalog-v1.json",
+        "fixtures/v1/thermal-hvac-pack-vectors.json",
+        "semreg/v1/graph/embedded/element-catalog-v1.json",
+        "semreg/v1/packs/thermal/contract_vectors_test.go",
+        "semreg/v1/packs/thermal/validator.go"
+      ],
+      "emitted_name": "thermal.limit.heat_generator_dhw_charging_flow_temperature_maximum"
+    },
+    {
+      "identity": "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.capability.set_heat_generator_heating_flow_temperature_maximum",
+      "owning_file": "semreg/v1/packs/thermal/union_gen.go",
+      "kind": "definition_literal",
+      "current_name": "thermal.capability.set_heat_generator_heating_flow_temperature_maximum",
+      "target": "thermal.capability.set_heat_generator_heating_flow_temperature_maximum",
+      "role_decomposition": [
+        "thermal",
+        "capability",
+        "set_heat_generator_heating_flow_temperature_maximum"
+      ],
+      "public_evidence": [
+        "semreg/v1/packs/thermal/union_gen.go",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json"
+      ],
+      "value_class": "unknown",
+      "unit_metadata": "unknown",
+      "status": "provisional",
+      "open_question": "Confirm consumer applicability before adoption.",
+      "consumer_files": [
+        "docs-semantic/api/v1/element-catalog-v1.json",
+        "docs-semantic/api/v1/pack-metadata-v1.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+        "docs-semantic/api/v1/targets/eebus-spine-1.3.0-v1.json",
+        "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
+        "fixtures/v1/element-catalog-v1.json",
+        "fixtures/v1/thermal-hvac-pack-vectors.json",
+        "semreg/v1/graph/embedded/element-catalog-v1.json",
+        "semreg/v1/packs/thermal/validator.go"
+      ],
+      "emitted_name": "thermal.capability.set_heat_generator_heating_flow_temperature_maximum"
+    },
+    {
+      "identity": "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.capability.set_heat_generator_dhw_charging_flow_temperature_maximum",
+      "owning_file": "semreg/v1/packs/thermal/union_gen.go",
+      "kind": "definition_literal",
+      "current_name": "thermal.capability.set_heat_generator_dhw_charging_flow_temperature_maximum",
+      "target": "thermal.capability.set_heat_generator_dhw_charging_flow_temperature_maximum",
+      "role_decomposition": [
+        "thermal",
+        "capability",
+        "set_heat_generator_dhw_charging_flow_temperature_maximum"
+      ],
+      "public_evidence": [
+        "semreg/v1/packs/thermal/union_gen.go",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json"
+      ],
+      "value_class": "unknown",
+      "unit_metadata": "unknown",
+      "status": "provisional",
+      "open_question": "Confirm consumer applicability before adoption.",
+      "consumer_files": [
+        "docs-semantic/api/v1/element-catalog-v1.json",
+        "docs-semantic/api/v1/pack-metadata-v1.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+        "docs-semantic/api/v1/targets/eebus-spine-1.3.0-v1.json",
+        "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
+        "fixtures/v1/element-catalog-v1.json",
+        "fixtures/v1/thermal-hvac-pack-vectors.json",
+        "semreg/v1/graph/embedded/element-catalog-v1.json",
+        "semreg/v1/packs/thermal/validator.go"
+      ],
+      "emitted_name": "thermal.capability.set_heat_generator_dhw_charging_flow_temperature_maximum"
+    },
+    {
+      "identity": "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.operation.set_heat_generator_heating_flow_temperature_maximum",
+      "owning_file": "semreg/v1/packs/thermal/union_gen.go",
+      "kind": "definition_literal",
+      "current_name": "thermal.operation.set_heat_generator_heating_flow_temperature_maximum",
+      "target": "thermal.operation.set_heat_generator_heating_flow_temperature_maximum",
+      "role_decomposition": [
+        "thermal",
+        "operation",
+        "set_heat_generator_heating_flow_temperature_maximum"
+      ],
+      "public_evidence": [
+        "semreg/v1/packs/thermal/union_gen.go",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json"
+      ],
+      "value_class": "unknown",
+      "unit_metadata": "unknown",
+      "status": "provisional",
+      "open_question": "Confirm consumer applicability before adoption.",
+      "consumer_files": [
+        "docs-semantic/api/v1/element-catalog-v1.json",
+        "docs-semantic/api/v1/pack-metadata-v1.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+        "docs-semantic/api/v1/targets/eebus-spine-1.3.0-v1.json",
+        "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
+        "fixtures/v1/element-catalog-v1.json",
+        "fixtures/v1/thermal-hvac-pack-vectors.json",
+        "semreg/v1/graph/embedded/element-catalog-v1.json",
+        "semreg/v1/packs/thermal/validator.go"
+      ],
+      "emitted_name": "thermal.operation.set_heat_generator_heating_flow_temperature_maximum"
+    },
+    {
+      "identity": "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.operation.set_heat_generator_dhw_charging_flow_temperature_maximum",
+      "owning_file": "semreg/v1/packs/thermal/union_gen.go",
+      "kind": "definition_literal",
+      "current_name": "thermal.operation.set_heat_generator_dhw_charging_flow_temperature_maximum",
+      "target": "thermal.operation.set_heat_generator_dhw_charging_flow_temperature_maximum",
+      "role_decomposition": [
+        "thermal",
+        "operation",
+        "set_heat_generator_dhw_charging_flow_temperature_maximum"
+      ],
+      "public_evidence": [
+        "semreg/v1/packs/thermal/union_gen.go",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json"
+      ],
+      "value_class": "unknown",
+      "unit_metadata": "unknown",
+      "status": "provisional",
+      "open_question": "Confirm consumer applicability before adoption.",
+      "consumer_files": [
+        "docs-semantic/api/v1/element-catalog-v1.json",
+        "docs-semantic/api/v1/pack-metadata-v1.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+        "docs-semantic/api/v1/targets/eebus-spine-1.3.0-v1.json",
+        "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
+        "fixtures/v1/element-catalog-v1.json",
+        "fixtures/v1/thermal-hvac-pack-vectors.json",
+        "semreg/v1/graph/embedded/element-catalog-v1.json",
+        "semreg/v1/packs/thermal/validator.go"
+      ],
+      "emitted_name": "thermal.operation.set_heat_generator_dhw_charging_flow_temperature_maximum"
+    },
+    {
+      "identity": "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.effect.set_heat_generator_heating_flow_temperature_maximum",
+      "owning_file": "semreg/v1/packs/thermal/union_gen.go",
+      "kind": "definition_literal",
+      "current_name": "thermal.effect.set_heat_generator_heating_flow_temperature_maximum",
+      "target": "thermal.effect.set_heat_generator_heating_flow_temperature_maximum",
+      "role_decomposition": [
+        "thermal",
+        "effect",
+        "set_heat_generator_heating_flow_temperature_maximum"
+      ],
+      "public_evidence": [
+        "semreg/v1/packs/thermal/union_gen.go",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json"
+      ],
+      "value_class": "unknown",
+      "unit_metadata": "unknown",
+      "status": "provisional",
+      "open_question": "Confirm consumer applicability before adoption.",
+      "consumer_files": [
+        "docs-semantic/api/v1/element-catalog-v1.json",
+        "docs-semantic/api/v1/pack-metadata-v1.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+        "fixtures/v1/element-catalog-v1.json",
+        "fixtures/v1/thermal-hvac-pack-vectors.json",
+        "semreg/v1/graph/embedded/element-catalog-v1.json"
+      ],
+      "emitted_name": "thermal.effect.set_heat_generator_heating_flow_temperature_maximum"
+    },
+    {
+      "identity": "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.effect.set_heat_generator_dhw_charging_flow_temperature_maximum",
+      "owning_file": "semreg/v1/packs/thermal/union_gen.go",
+      "kind": "definition_literal",
+      "current_name": "thermal.effect.set_heat_generator_dhw_charging_flow_temperature_maximum",
+      "target": "thermal.effect.set_heat_generator_dhw_charging_flow_temperature_maximum",
+      "role_decomposition": [
+        "thermal",
+        "effect",
+        "set_heat_generator_dhw_charging_flow_temperature_maximum"
+      ],
+      "public_evidence": [
+        "semreg/v1/packs/thermal/union_gen.go",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json"
+      ],
+      "value_class": "unknown",
+      "unit_metadata": "unknown",
+      "status": "provisional",
+      "open_question": "Confirm consumer applicability before adoption.",
+      "consumer_files": [
+        "docs-semantic/api/v1/element-catalog-v1.json",
+        "docs-semantic/api/v1/pack-metadata-v1.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+        "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+        "fixtures/v1/element-catalog-v1.json",
+        "fixtures/v1/thermal-hvac-pack-vectors.json",
+        "semreg/v1/graph/embedded/element-catalog-v1.json"
+      ],
+      "emitted_name": "thermal.effect.set_heat_generator_dhw_charging_flow_temperature_maximum"
+    },
+    {
       "identity": "semreg/v1/projection/availability.go::go_identifier::PackAvailabilityView",
       "owning_file": "semreg/v1/projection/availability.go",
       "kind": "go_identifier",

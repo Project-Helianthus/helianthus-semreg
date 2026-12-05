@@ -137,6 +137,8 @@ var unionFields = []fieldSpec{
 	{"thermal.limit.absolute_minimum_heating_setpoint", semreg.ValueQuantity, "unit.kelvin", "thermal.dimension.zone", nil, nil, nil},
 	{"thermal.limit.circuit_flow_temperature_maximum", semreg.ValueQuantity, "unit.kelvin", "thermal.dimension.circuit", nil, nil, nil},
 	{"thermal.limit.circuit_flow_temperature_minimum", semreg.ValueQuantity, "unit.kelvin", "thermal.dimension.circuit", nil, nil, nil},
+	{"thermal.limit.heat_generator_dhw_charging_flow_temperature_maximum", semreg.ValueQuantity, "unit.kelvin", "thermal.dimension.heat_generator", nil, nil, nil},
+	{"thermal.limit.heat_generator_heating_flow_temperature_maximum", semreg.ValueQuantity, "unit.kelvin", "thermal.dimension.heat_generator", nil, nil, nil},
 	{"thermal.limit.maximum_cooling_setpoint", semreg.ValueQuantity, "unit.kelvin", "thermal.dimension.zone", nil, nil, nil},
 	{"thermal.limit.maximum_heating_setpoint", semreg.ValueQuantity, "unit.kelvin", "thermal.dimension.zone", nil, nil, nil},
 	{"thermal.limit.minimum_cooling_setpoint", semreg.ValueQuantity, "unit.kelvin", "thermal.dimension.zone", nil, nil, nil},
@@ -421,6 +423,9 @@ var unionCapabilities = map[semreg.DefinitionID]capabilitySpec{
 	"thermal.room.capability_set_temperature":                 {"thermal.service.room", nil},
 	"thermal.room.capability_set_zone_cooling_mode":           {"thermal.service.room", nil},
 	"thermal.room.capability_set_zone_mode":                   {"thermal.service.room", nil},
+
+	"thermal.capability.set_heat_generator_dhw_charging_flow_temperature_maximum": {"thermal.service.heat_generator", nil},
+	"thermal.capability.set_heat_generator_heating_flow_temperature_maximum":      {"thermal.service.heat_generator", nil},
 }
 
 var unionOperations = map[semreg.DefinitionID]operationSpec{
@@ -498,6 +503,9 @@ var unionOperations = map[semreg.DefinitionID]operationSpec{
 	"thermal.room.operation_set_temperature":                 {"thermal.room.capability_set_temperature", "thermal.room.setpoint_temperature_setpoint", "thermal.room.effect_set_temperature"},
 	"thermal.room.operation_set_zone_cooling_mode":           {"thermal.room.capability_set_zone_cooling_mode", "thermal.room.mode_zone_cooling", "thermal.room.effect_set_zone_cooling_mode"},
 	"thermal.room.operation_set_zone_mode":                   {"thermal.room.capability_set_zone_mode", "thermal.room.mode_zone", "thermal.room.effect_set_zone_mode"},
+
+	"thermal.operation.set_heat_generator_dhw_charging_flow_temperature_maximum": {"thermal.capability.set_heat_generator_dhw_charging_flow_temperature_maximum", "thermal.limit.heat_generator_dhw_charging_flow_temperature_maximum", "thermal.effect.set_heat_generator_dhw_charging_flow_temperature_maximum"},
+	"thermal.operation.set_heat_generator_heating_flow_temperature_maximum":      {"thermal.capability.set_heat_generator_heating_flow_temperature_maximum", "thermal.limit.heat_generator_heating_flow_temperature_maximum", "thermal.effect.set_heat_generator_heating_flow_temperature_maximum"},
 }
 
 var unionFieldQualifiers = map[semreg.DefinitionID][]semreg.DefinitionID{
