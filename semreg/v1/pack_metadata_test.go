@@ -71,7 +71,7 @@ func TestPackMetadataBuiltinQueries(t *testing.T) {
 			"helianthus.pack.infrastructure":    {10, 75, 8, 6, 0, 2},
 			"helianthus.pack.pv":                {13, 103, 6, 8, 2, 0},
 			"helianthus.pack.storage":           {9, 105, 7, 20, 17, 2},
-			"helianthus.pack.thermal":           {12, 293, 21, 92, 79, 15},
+			"helianthus.pack.thermal":           {12, 295, 21, 94, 81, 15},
 		}[metadata.Pack.ID]
 		if got := struct{ units, fields, services, capabilities, operations, events int }{len(metadata.Units), len(metadata.Fields), len(metadata.Services), len(metadata.Capabilities), len(metadata.Operations), len(metadata.Events)}; got != want {
 			t.Fatalf("metadata shape for %s = %+v, want %+v", metadata.Pack.ID, got, want)

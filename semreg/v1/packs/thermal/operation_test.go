@@ -45,6 +45,92 @@ func TestBothOperationsEffectsAndReadback(t *testing.T) {
 	}
 }
 
+func TestBoilerCeilingEffectsAreIndependent(t *testing.T) {
+	validator := New().(operation.OperationPackValidator)
+	const heating = "heat_generator_heating_flow_temperature_maximum"
+	const dhw = "heat_generator_dhw_charging_flow_temperature_maximum"
+	for setting, other := range map[string]string{heating: dhw, dhw: heating} {
+		t.Run(setting, func(t *testing.T) {
+			id := semreg.DefinitionID("thermal.operation.set_" + setting)
+			if _, ok := operations[id]; !ok {
+				t.Fatalf("operation %s is missing", id)
+			}
+			fixture := newThermalFixture(t, id)
+			intent := fixture.intent
+			requested := semreg.Value{Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{
+				Number: semreg.Decimal{Coefficient: "3282125", Exponent10: -4}, Unit: kelvin,
+			}}
+			intent.Arguments[0].Value = requested
+			intent.ExpectedEffect.Expected = requested
+			fact := semreg.DefinitionID("thermal.limit." + setting)
+			if len(intent.Arguments) != 1 || intent.Arguments[0].ID != fact ||
+				intent.ExpectedEffect.Fact.FactID != fact ||
+				intent.ExpectedEffect.Rule != definition(semreg.DefinitionID("thermal.effect.set_"+setting)) ||
+				intent.RequiredCapability.DefinitionID != semreg.DefinitionID("thermal.capability.set_"+setting) {
+				t.Fatalf("unexpected operation definition: %+v", intent)
+			}
+			kernel, err := operation.NewKernel(New())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := kernel.ValidateIntent(intent); err != nil {
+				t.Fatal(err)
+			}
+			fixture.intent = intent
+			admitThermal(t, fixture)
+			unqualified := validCapability(intent.RequiredCapability.DefinitionID)
+			unqualified.Qualification = semreg.QualificationCandidate
+			requireID(t, New().MatchConstraints(unqualified, intent.Arguments), semreg.CapabilityNotQualified)
+			candidate := validCandidate(intent.ExpectedEffect.Fact, intent.ExpectedEffect.Expected)
+			for _, check := range []struct {
+				fact semreg.DefinitionID
+				want operation.ReadbackRelation
+			}{
+				{fact, operation.ReadbackConfirms},
+				{semreg.DefinitionID("thermal.limit." + other), operation.ReadbackInconclusive},
+				{"thermal.setpoint.heat_generator_flow_temperature", operation.ReadbackInconclusive},
+			} {
+				candidate.Key.FactID = check.fact
+				got, err := validator.EvaluateReadback(intent, candidate)
+				if err != nil || got != check.want {
+					t.Fatalf("readback of %s: %s, %v; want %s", check.fact, got, err, check.want)
+				}
+			}
+			for _, c := range []struct {
+				name   string
+				mutate func(*semreg.FactKey)
+			}{
+				{"pack", func(key *semreg.FactKey) { key.PackID = "helianthus.pack.equipment" }},
+				{"version", func(key *semreg.FactKey) { key.PackVersion = "1.0.1" }},
+				{"dimension", func(key *semreg.FactKey) { key.Dimensions[0].ID = circuitDimension }},
+				{"owner", func(key *semreg.FactKey) {
+					other := "another-generator"
+					key.Dimensions[0].Value.Text = &other
+				}},
+			} {
+				t.Run(c.name, func(t *testing.T) {
+					key := intent.ExpectedEffect.Fact
+					key.Dimensions = append([]semreg.Dimension(nil), key.Dimensions...)
+					c.mutate(&key)
+					got, err := validator.EvaluateReadback(intent, validCandidate(key, requested))
+					if err != nil || got != operation.ReadbackInconclusive {
+						t.Fatalf("readback: %s, %v; want inconclusive", got, err)
+					}
+				})
+			}
+			intent.ExpectedEffect.Fact.FactID = semreg.DefinitionID("thermal.limit." + other)
+			requireID(t, kernel.ValidateIntent(intent), semreg.InvalidValue)
+			intent.ExpectedEffect.Fact.FactID = fact
+			intent.Arguments[0].Value = semreg.Value{Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{
+				Number: semreg.Decimal{Coefficient: "3282125", Exponent10: -4}, Unit: "unit.one",
+			}}
+			if err := kernel.ValidateIntent(intent); err == nil {
+				t.Fatal("dimensionless request accepted")
+			}
+		})
+	}
+}
+
 func TestOperationRejectsIncorrectEffectAndArguments(t *testing.T) {
 	validator := New().(operation.OperationPackValidator)
 	cases := []struct {

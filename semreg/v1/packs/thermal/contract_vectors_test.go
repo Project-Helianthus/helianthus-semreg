@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -14,10 +15,10 @@ import (
 
 // thermalFixtureSHA256 is the SHA-256 of fixtures/v1/thermal-hvac-pack-vectors.json.
 var thermalFixtureSHA256 = [sha256.Size]byte{
-	0x89, 0x19, 0x79, 0x2f, 0xeb, 0x83, 0x49, 0xf2,
-	0xb8, 0x1e, 0x64, 0x22, 0x84, 0xe5, 0x89, 0x80,
-	0x01, 0xb7, 0x36, 0xb6, 0xa9, 0xbd, 0xed, 0xde,
-	0x60, 0x18, 0x9f, 0xfd, 0x63, 0x88, 0xf4, 0xfb,
+	0xe1, 0x02, 0xda, 0x49, 0xcb, 0x7b, 0x3c, 0xa9,
+	0x9e, 0xe8, 0x18, 0xcd, 0x87, 0x5a, 0x5d, 0x3f,
+	0x75, 0xbf, 0xe7, 0xf7, 0x78, 0x64, 0x22, 0x03,
+	0x8f, 0x6b, 0x47, 0xe5, 0xcb, 0x09, 0x1d, 0x39,
 }
 
 type machineVector struct {
@@ -57,7 +58,7 @@ func TestThermalMachineFixtureVectors(t *testing.T) {
 	if err := json.Unmarshal(bytes, &header); err != nil {
 		t.Fatal(err)
 	}
-	if header.Contract != "helianthus.semantic.pack.thermal.acceptance/v1" || header.PackContract != "helianthus.pack.thermal/v1" || len(header.Vectors) != 19 {
+	if header.Contract != "helianthus.semantic.pack.thermal.acceptance/v1" || header.PackContract != "helianthus.pack.thermal/v1" || len(header.Vectors) != 37 {
 		t.Fatalf("fixture header: %+v", header)
 	}
 	for _, vector := range header.Vectors {
@@ -132,7 +133,7 @@ func validateBaseline(t *testing.T, document map[string]any) {
 	for _, count := range []struct {
 		value any
 		want  int
-	}{{definitions["fields"], 293}, {definitions["fact_dimensions"], 21}, {definitions["qualifier_dimensions"], 12}, {definitions["services"], 21}, {definitions["relations"], 15}, {definitions["capabilities"], 92}, {definitions["operations"], 79}, {definitions["effect_rules"], 79}, {definitions["portal_contributions"], 23}, {definitions["events"], 15}} {
+	}{{definitions["fields"], 295}, {definitions["fact_dimensions"], 21}, {definitions["qualifier_dimensions"], 12}, {definitions["services"], 21}, {definitions["relations"], 15}, {definitions["capabilities"], 94}, {definitions["operations"], 81}, {definitions["effect_rules"], 81}, {definitions["portal_contributions"], 23}, {definitions["events"], 15}} {
 		if len(array(t, count.value)) != count.want {
 			t.Fatalf("catalog count %d", count.want)
 		}
@@ -205,6 +206,14 @@ func baselineFailure(t *testing.T, definitions map[string]any) string {
 		if field["dimension"] != string(spec.dimension) {
 			return "field subject differs"
 		}
+		if isBoilerCeilingFact(id) {
+			if field["kind"] != string(spec.kind) || field["optional"] != true {
+				return "optional quantity"
+			}
+			if field["unit"] != string(spec.unit) {
+				return "field unit differs"
+			}
+		}
 		if field["kind"] != string(spec.kind) {
 			t.Fatalf("field %s kind: %#v", id, field["kind"])
 		}
@@ -266,7 +275,60 @@ func baselineFailure(t *testing.T, definitions map[string]any) string {
 		if !ok || capabilitiesSeen[id] || capability["service"] != string(spec.service) || capability["order"] != float64(10*(index+1)) {
 			t.Fatalf("capability %d: %#v", index, capability)
 		}
+		if len(spec.constraints) == 1 && isBoilerCeilingFact(string(spec.constraints[0])) {
+			if capability["activation"] != "qualified_current_binding" ||
+				!reflect.DeepEqual(stringList(t, capability["constraints"]), ids(spec.constraints)) {
+				t.Fatalf("boiler ceiling capability %s: %#v", id, capability)
+			}
+		}
 		capabilitiesSeen[id] = true
+	}
+	return boilerCeilingDefinitionFailure(t, definitions)
+}
+
+func isBoilerCeilingFact(id string) bool {
+	switch id {
+	case "thermal.limit.heat_generator_heating_flow_temperature_maximum",
+		"thermal.limit.heat_generator_dhw_charging_flow_temperature_maximum":
+		return true
+	}
+	return false
+}
+
+func boilerCeilingDefinitionFailure(t *testing.T, definitions map[string]any) string {
+	t.Helper()
+	effects := map[string]map[string]any{}
+	for _, entry := range array(t, definitions["effect_rules"]) {
+		effect := object(t, entry)
+		effects[stringValue(t, effect["id"])] = effect
+	}
+	checked := 0
+	for _, entry := range array(t, definitions["operations"]) {
+		op := object(t, entry)
+		id := stringValue(t, op["id"])
+		spec := operations[semreg.DefinitionID(id)]
+		if !isBoilerCeilingFact(string(spec.argument)) {
+			continue
+		}
+		checked++
+		if op["capability"] != string(spec.capability) {
+			return "operation capability differs"
+		}
+		want := []string{string(spec.argument)}
+		if !reflect.DeepEqual(stringList(t, op["arguments"]), want) ||
+			!reflect.DeepEqual(stringList(t, op["argument_constraints"]), want) {
+			return "operation argument differs"
+		}
+		if op["effect_rule"] != string(spec.effect) {
+			return "operation effect differs"
+		}
+		effect := effects[string(spec.effect)]
+		if effect["fact"] != string(spec.argument) || effect["operation"] != id || effect["operator"] != "equal" {
+			return "effect must confirm its own quantity fact"
+		}
+	}
+	if checked != 2 {
+		t.Fatalf("checked %d boiler ceiling operations, want 2", checked)
 	}
 	return ""
 }
@@ -306,6 +368,9 @@ func vectorFailure(t *testing.T, id string, document map[string]any) string {
 	catalog := object(t, document["catalog"])
 	definitions := object(t, catalog["definitions"])
 	fields := array(t, definitions["fields"])
+	if strings.HasPrefix(id, "TH-BOILER-DEF-") {
+		return baselineFailure(t, definitions)
+	}
 	switch id {
 	case "TH-NEG-001":
 		if object(t, fields[0])["kind"] != "quantity" {

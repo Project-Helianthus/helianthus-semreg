@@ -1,7 +1,7 @@
 {
   "contract": "helianthus.semantic.graph.acceptance/v1",
   "kernel_contract": "helianthus.semantic.kernel/v1",
-  "element_catalog": {"path": "api/v1/element-catalog-v1.json", "contract": "helianthus.semantic.element-catalog/v1", "sha256": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07"},
+  "element_catalog": {"path": "api/v1/element-catalog-v1.json", "contract": "helianthus.semantic.element-catalog/v1", "sha256": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0"},
   "synthetic_identification_schemes": ["synthetic.serial"],
   "error_ids": [
     "ambiguous_route",
@@ -15781,7 +15781,7 @@
         "read": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.equipment_composition",
-          "catalog": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07",
+          "catalog": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0",
           "cut": {
             "cut_id": "sha256:86370fc807f91001f712805200ca71fd707bf148d730ac695b684d7d01387aaf",
             "completeness": "complete",
@@ -15909,7 +15909,7 @@
             {
               "contract": "helianthus.semantic.lens-result/v1",
               "lens": "lens.equipment_composition",
-              "catalog": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07",
+              "catalog": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0",
               "cut": {
                 "cut_id": "sha256:86370fc807f91001f712805200ca71fd707bf148d730ac695b684d7d01387aaf",
                 "completeness": "complete",
@@ -15991,12 +15991,12 @@
                   "orientation": "as_core"
                 }
               ],
-              "next_page": "pt1.eyJjdXJzb3IiOjEsImN1dF9pZCI6InNoYTI1Njo4NjM3MGZjODA3ZjkxMDAxZjcxMjgwNTIwMGNhNzFmZDcwN2JmMTQ4ZDczMGFjNjk1YjY4NGQ3ZDAxMzg3YWFmIiwicmVxdWVzdCI6InNoYTI1Njo4OGMwNmZmODU4YTlkMjU2ZGFmMmZiODQ5NWE1ZGM3MWUxNjAzNDcyM2E2MDNkOTcyNzBjOWZkMGNhODJiMDZiIn0"
+              "next_page": "pt1.eyJjdXJzb3IiOjEsImN1dF9pZCI6InNoYTI1Njo4NjM3MGZjODA3ZjkxMDAxZjcxMjgwNTIwMGNhNzFmZDcwN2JmMTQ4ZDczMGFjNjk1YjY4NGQ3ZDAxMzg3YWFmIiwicmVxdWVzdCI6InNoYTI1Njo0NjI0Mzc3NGM2MjZmMWI0MzVjODI0Y2IwOWJhZjc4ZjlhOGUzNDMyNzU3OGNiNjgwNmYxYTYwNTI2NmI5ZTZjIn0"
             },
             {
               "contract": "helianthus.semantic.lens-result/v1",
               "lens": "lens.equipment_composition",
-              "catalog": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07",
+              "catalog": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0",
               "cut": {
                 "cut_id": "sha256:86370fc807f91001f712805200ca71fd707bf148d730ac695b684d7d01387aaf",
                 "completeness": "complete",
@@ -16279,7 +16279,7 @@
         "read": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.energy_flow",
-          "catalog": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07",
+          "catalog": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0",
           "cut": {
             "cut_id": "sha256:b2ea0ce7c97978d74df536247f180e412733d6f0ff3af065992e9ff593be3c57",
             "completeness": "partial",
@@ -17107,7 +17107,7 @@
               "snapshot_id": "sha256:aa741ef8cd2f9b43efdb74bab53efbf02c847a44d5f8584316347a8474864c7b"
             }
           ],
-          "catalog": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07",
+          "catalog": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0",
           "entry": {
             "kind": "resource",
             "resource": "resource:pv-system:01"
@@ -17550,7 +17550,7 @@
               "snapshot_id": "sha256:12b63ccdc526557febebe164b548dde0f6be80af413ccc27bba801c6375e13e4"
             }
           ],
-          "catalog": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07",
+          "catalog": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0",
           "entry": {
             "kind": "resource",
             "resource": "resource:pv-system:01"
@@ -92708,7 +92708,7 @@
         "read": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.equipment_composition",
-          "catalog": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07",
+          "catalog": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0",
           "cut": {
             "cut_id": "sha256:c90bf71cf944ad66798884195099f5ac8b1ac98e2f6174f17d0cedc4833a0641",
             "completeness": "complete",
@@ -93573,7 +93573,7 @@
         "read": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.equipment_composition",
-          "catalog": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07",
+          "catalog": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0",
           "cut": {
             "cut_id": "sha256:b5a244354f5dc2dc424360ba8a246e5af5c39f7909e4c87a79b6db9ad666dcd9",
             "completeness": "complete",
@@ -93872,7 +93872,7 @@
         "read": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.equipment_composition",
-          "catalog": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07",
+          "catalog": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0",
           "cut": {
             "completeness": "complete",
             "cut_id": "sha256:c8c1b3d6a01d8b133b3de559e0915b353361857d495c0acf4aa499963ea4f647",
@@ -95671,7 +95671,7 @@
         "lens_result": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.energy_flow",
-          "catalog": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07",
+          "catalog": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0",
           "cut": {
             "cut_id": "sha256:8cc416bf93e453de1b13e14422cca19609a10b5fd109a8bd070ecd877af32c69",
             "completeness": "complete",
@@ -99195,7 +99195,7 @@
         "read": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.energy_flow",
-          "catalog": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07",
+          "catalog": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0",
           "cut": {
             "cut_id": "sha256:5a9ad31c84ce89044a69114342c72ae96539a292002035bdc4d3bd811311ac0d",
             "completeness": "complete",
@@ -99578,7 +99578,7 @@
         "read": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.energy_flow",
-          "catalog": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07",
+          "catalog": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0",
           "cut": {
             "cut_id": "sha256:e29f7f546494d23a8ca0780d8adbc24947e6c5c2a6797a9b500d4ab000eb7b93",
             "completeness": "complete",
@@ -99914,7 +99914,7 @@
         "read": {
           "contract": "helianthus.semantic.lens-result/v1",
           "lens": "lens.energy_flow",
-          "catalog": "sha256:644a08de8ce70e4662c6e11539bfdd8e2e506aef4bbd0589d0ddf40819169f07",
+          "catalog": "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0",
           "cut": {
             "cut_id": "sha256:06380fbbbeda5e3534b7cce4187334bb5cde4997b2b736e1a13f4c5fc49d52b5",
             "completeness": "complete",

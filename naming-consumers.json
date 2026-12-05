@@ -225141,6 +225141,98 @@
       "docs-semantic/scripts/kernel-validation-rules.json",
       "ebusgateway/internal/semanticoperations/semoptest/fixture.go"
     ],
+    "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.capability.set_heat_generator_dhw_charging_flow_temperature_maximum": [
+      "docs-semantic/api/v1/element-catalog-v1.json",
+      "docs-semantic/api/v1/pack-metadata-v1.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+      "docs-semantic/api/v1/targets/eebus-spine-1.3.0-v1.json",
+      "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
+      "fixtures/v1/element-catalog-v1.json",
+      "fixtures/v1/thermal-hvac-pack-vectors.json",
+      "semreg/v1/graph/embedded/element-catalog-v1.json",
+      "semreg/v1/packs/thermal/validator.go"
+    ],
+    "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.capability.set_heat_generator_heating_flow_temperature_maximum": [
+      "docs-semantic/api/v1/element-catalog-v1.json",
+      "docs-semantic/api/v1/pack-metadata-v1.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+      "docs-semantic/api/v1/targets/eebus-spine-1.3.0-v1.json",
+      "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
+      "fixtures/v1/element-catalog-v1.json",
+      "fixtures/v1/thermal-hvac-pack-vectors.json",
+      "semreg/v1/graph/embedded/element-catalog-v1.json",
+      "semreg/v1/packs/thermal/validator.go"
+    ],
+    "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.effect.set_heat_generator_dhw_charging_flow_temperature_maximum": [
+      "docs-semantic/api/v1/element-catalog-v1.json",
+      "docs-semantic/api/v1/pack-metadata-v1.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+      "fixtures/v1/element-catalog-v1.json",
+      "fixtures/v1/thermal-hvac-pack-vectors.json",
+      "semreg/v1/graph/embedded/element-catalog-v1.json"
+    ],
+    "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.effect.set_heat_generator_heating_flow_temperature_maximum": [
+      "docs-semantic/api/v1/element-catalog-v1.json",
+      "docs-semantic/api/v1/pack-metadata-v1.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+      "fixtures/v1/element-catalog-v1.json",
+      "fixtures/v1/thermal-hvac-pack-vectors.json",
+      "semreg/v1/graph/embedded/element-catalog-v1.json"
+    ],
+    "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.limit.heat_generator_dhw_charging_flow_temperature_maximum": [
+      "docs-semantic/api/v1/element-catalog-v1.json",
+      "docs-semantic/api/v1/pack-metadata-v1.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+      "docs-semantic/api/v1/targets/eebus-spine-1.3.0-v1.json",
+      "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
+      "fixtures/v1/element-catalog-v1.json",
+      "fixtures/v1/thermal-hvac-pack-vectors.json",
+      "semreg/v1/graph/embedded/element-catalog-v1.json",
+      "semreg/v1/packs/thermal/contract_vectors_test.go",
+      "semreg/v1/packs/thermal/validator.go"
+    ],
+    "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.limit.heat_generator_heating_flow_temperature_maximum": [
+      "docs-semantic/api/v1/element-catalog-v1.json",
+      "docs-semantic/api/v1/pack-metadata-v1.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+      "docs-semantic/api/v1/targets/eebus-spine-1.3.0-v1.json",
+      "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
+      "fixtures/v1/element-catalog-v1.json",
+      "fixtures/v1/thermal-hvac-pack-vectors.json",
+      "semreg/v1/graph/embedded/element-catalog-v1.json",
+      "semreg/v1/packs/thermal/contract_vectors_test.go",
+      "semreg/v1/packs/thermal/validator.go"
+    ],
+    "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.operation.set_heat_generator_dhw_charging_flow_temperature_maximum": [
+      "docs-semantic/api/v1/element-catalog-v1.json",
+      "docs-semantic/api/v1/pack-metadata-v1.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+      "docs-semantic/api/v1/targets/eebus-spine-1.3.0-v1.json",
+      "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
+      "fixtures/v1/element-catalog-v1.json",
+      "fixtures/v1/thermal-hvac-pack-vectors.json",
+      "semreg/v1/graph/embedded/element-catalog-v1.json",
+      "semreg/v1/packs/thermal/validator.go"
+    ],
+    "semreg/v1/packs/thermal/union_gen.go::definition_literal::thermal.operation.set_heat_generator_heating_flow_temperature_maximum": [
+      "docs-semantic/api/v1/element-catalog-v1.json",
+      "docs-semantic/api/v1/pack-metadata-v1.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-acceptance-vectors.json",
+      "docs-semantic/api/v1/packs/thermal-hvac-v1.md",
+      "docs-semantic/api/v1/targets/eebus-spine-1.3.0-v1.json",
+      "docs-semantic/api/v1/targets/matter-1.6.1-v1.json",
+      "fixtures/v1/element-catalog-v1.json",
+      "fixtures/v1/thermal-hvac-pack-vectors.json",
+      "semreg/v1/graph/embedded/element-catalog-v1.json",
+      "semreg/v1/packs/thermal/validator.go"
+    ],
     "semreg/v1/packs/thermal/validator.go::go_identifier::Definitions": [
       "docs-ebus/LICENSE",
       "docs-ebus/api/modbus-multi-endpoint-runtime.md",
