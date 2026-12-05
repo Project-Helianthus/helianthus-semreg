@@ -511,3 +511,62 @@ func TestCatalogOnACaptureWhoseCutExpiredIsRevisionConflict(t *testing.T) {
 		t.Fatalf("catalog on an expired cut names the revision and expiry: %q", coded.Detail)
 	}
 }
+
+func TestScopedLensPageDetachesResourcesAndCandidates(t *testing.T) {
+	w := threeResourceWorld(t)
+	tariff := assetSpec{
+		id: "asset.tariff",
+		resources: []semreg.Resource{
+			slotResource("res:tariff", "resource.tariff", semreg.AnchorFunction, "slot-tariff"),
+		},
+		facts: []semreg.FactKey{{
+			PackID: "helianthus.pack.energy_management", PackVersion: "1.0.0",
+			FactID: "energy.tariff.calendar_period_pattern",
+			Dimensions: []semreg.Dimension{{
+				ID:    "energy.dimension.tariff",
+				Value: semreg.Value{Kind: semreg.ValueText, Text: text("res:tariff")},
+			}},
+		}},
+	}
+	w.cuts.add(tariff)
+	w.cuts.declared["asset.pending"] = graph.NotIncludedSourceUnavailable
+	filter := driver.Filter{Assets: []semreg.AssetID{tariff.id, "asset.pending"}}
+	input := w.tree.SemanticInput(filter)
+	capture, err := input.Capture(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	comparison, err := w.tree.Capture(ctx, tree.CutOptions{Filter: filter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := graph.LensRequest{
+		Lens:      "lens.energy_flow",
+		Entry:     graph.EntryPoint{Kind: graph.EntryResource, Resource: "res:tariff"},
+		Direction: graph.DirectionBoth, Depth: 1, PageSize: 1,
+	}
+	want, err := comparison.RetrieveLens(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := input.RetrieveLens(ctx, capture.Ref, request)
+	if err != nil || !reflect.DeepEqual(page, want) {
+		t.Fatalf("scoped page differs from the captured tree page: %v", err)
+	}
+	if len(page.Resources) != 1 || len(page.Facts) != 1 || len(page.Facts[0].Candidates) != 1 ||
+		len(page.Cut.Members) != 1 || len(page.Cut.NotIncluded) != 1 {
+		t.Fatalf("expected one resource, fact candidate, member and omission: %+v", page)
+	}
+
+	*page.Resources[0].Resource.Anchor.Slot = "slot-edited"
+	page.Resources[0].Resource.Anchor.Evidence[0] = evidence("edited anchor")
+	*page.Facts[0].Candidates[0].Value.Boolean = true
+	page.Facts[0].Candidates[0].Evidence[0] = evidence("edited candidate")
+	page.Cut.Members[0].AssetID = "asset.edited"
+	page.Cut.NotIncluded[0].Reason = graph.NotIncludedExcluded
+
+	again, err := input.RetrieveLens(ctx, capture.Ref, request)
+	if err != nil || !reflect.DeepEqual(again, want) {
+		t.Fatalf("scoped page changed after the caller edited its previous result: %v", err)
+	}
+}
