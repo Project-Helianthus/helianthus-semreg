@@ -795,12 +795,12 @@ func TestCutIDPinContinuationUsesTheEvaluationThatIssuedTheToken(t *testing.T) {
 func lensPage(t *testing.T, view View, request graph.LensRequest) graph.LensResult {
 	t.Helper()
 	op := graph.NewCutStore(func() time.Time { return evaluationWall(view.Evaluation) })
-	if err := op.Retain(view.Cut, view.Members, view.Catalog); err != nil {
+	if err := op.Retain(view.Cut, view.graphMembers, view.Catalog); err != nil {
 		t.Fatal(err)
 	}
 	id := view.Ref.CutID
 	request.CutID = &id
-	request.Members = view.Members
+	request.Members = view.graphMembers
 	request.NotIncluded = append([]graph.NotIncludedAsset(nil), view.Omissions...)
 	page, err := graph.RetrieveLens(op, view.Catalog, request, view.Evaluation)
 	if err != nil {
