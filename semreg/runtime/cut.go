@@ -44,8 +44,9 @@ type Options struct {
 // Scope is part of the view, so two captures that share a graph digest and
 // differ in scope stay distinct.
 type View struct {
-	Ref        graph.CutRef
-	Cut        *graph.Cut
+	Ref graph.CutRef
+	Cut *graph.Cut
+	// Members contains only the snapshots visible to semantic consumers.
 	Members    []v1.Snapshot
 	Catalog    *graph.Catalog
 	Evaluation v1.EvaluationContext
@@ -58,6 +59,9 @@ type View struct {
 	Filter     driver.Filter
 	Nodes      []placedNode
 	Elements   []elementHold
+	// graphMembers is the full vector the cut was assembled from, including
+	// excluded members. Graph retention and reads validate against it.
+	graphMembers []v1.Snapshot
 	// evaluations are contexts a lens page token still names, other than
 	// Evaluation. Evaluation itself stays the context a read without a page
 	// token serves. until is the token retention of each of those contexts,
@@ -426,11 +430,11 @@ func (s *Service) CaptureView(ctx context.Context, filter driver.Filter) (View, 
 	if err != nil {
 		return View{}, err
 	}
-	evals, err := memberEvals(eval, scoped, declared, basis, stopped, assetOf)
+	visible := visibleSnaps(scoped, cut)
+	evals, err := memberEvals(eval, visible, declared, basis, stopped, assetOf)
 	if err != nil {
 		return View{}, err
 	}
-	visible := visibleSnaps(scoped, cut)
 	visibleRoutes, err := routeViews(routes, visible, cut)
 	if err != nil {
 		return View{}, err
@@ -439,8 +443,9 @@ func (s *Service) CaptureView(ctx context.Context, filter driver.Filter) (View, 
 		CutID: cut.ID(), Completeness: cut.Completeness(),
 		Members: cut.Members(), NotIncluded: sortOmissions(omissions),
 	}
+	members := cloneSnaps(scoped)
 	view := &View{
-		Ref: ref, Cut: cut, Members: cloneSnaps(visible), Catalog: catalog,
+		Ref: ref, Cut: cut, Members: visibleSnaps(members, cut), graphMembers: members, Catalog: catalog,
 		Evaluation: eval, Cursor: s.cursorAt(position),
 		Routes: visibleRoutes, Omissions: sortOmissions(omissions),
 		Evals: evals, Overlay: overlay, Sources: sourcesNow, Filter: cloneFilter(filter),
@@ -653,7 +658,7 @@ func (s *Service) retainCutLocked(id v1.Digest, view *View) (time.Time, error) {
 	if s.storeClock != nil {
 		s.storeClock.accept()
 	}
-	if err := s.store.Retain(body.Cut, body.Members, body.Catalog); err != nil {
+	if err := s.store.Retain(body.Cut, body.graphMembers, body.Catalog); err != nil {
 		if s.storeClock != nil {
 			s.storeClock.disarm()
 		}
@@ -679,7 +684,7 @@ func (s *Service) retainCutLocked(id v1.Digest, view *View) (time.Time, error) {
 		return at, nil
 	}
 	s.forgetUnfilteredLocked(id, view.Ref)
-	if err := s.store.Retain(view.Cut, view.Members, view.Catalog); err != nil {
+	if err := s.store.Retain(view.Cut, view.graphMembers, view.Catalog); err != nil {
 		return time.Time{}, err
 	}
 	return at, nil
@@ -1303,12 +1308,12 @@ func (s *Service) RetrieveLens(ctx context.Context, ref graph.CutRef, request gr
 
 func (s *Service) retrieveLensView(view View, request graph.LensRequest) (graph.LensResult, error) {
 	op := graph.NewCutStore(func() time.Time { return evaluationWall(view.Evaluation) })
-	if err := op.Retain(view.Cut, view.Members, view.Catalog); err != nil {
+	if err := op.Retain(view.Cut, view.graphMembers, view.Catalog); err != nil {
 		return graph.LensResult{}, err
 	}
 	id := view.Ref.CutID
 	request.CutID = &id
-	request.Members = view.Members
+	request.Members = view.graphMembers
 	request.NotIncluded = append([]graph.NotIncludedAsset(nil), view.Omissions...)
 	evals := []v1.EvaluationContext{view.Evaluation}
 	filtered := view.evalFiltered

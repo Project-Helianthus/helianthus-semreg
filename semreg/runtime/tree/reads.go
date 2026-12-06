@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -411,7 +412,16 @@ func (s *ScopedInput) Capture(ctx context.Context, filter driver.Filter) (driver
 }
 
 func semanticCutOf(view CutView) (driver.SemanticCut, error) {
-	handed, err := cloneSnapshots(view.Members)
+	visible := view.Members
+	if excluded := view.Cut.Excluded(); len(excluded) != 0 {
+		visible = make([]semreg.Snapshot, 0, len(view.Members))
+		for _, member := range view.Members {
+			if _, found := slices.BinarySearch(excluded, member.AssetID); !found {
+				visible = append(visible, member)
+			}
+		}
+	}
+	handed, err := cloneSnapshots(visible)
 	if err != nil {
 		return driver.SemanticCut{}, err
 	}

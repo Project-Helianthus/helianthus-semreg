@@ -28,7 +28,7 @@ func (h *hostCuts) ResumeViews(ctx context.Context, cursor driver.Cursor, filter
 			return driver.SemanticCut{}, err
 		}
 		views = append(views, tree.CutView{
-			Ref: view.Ref, Cut: view.Cut, Members: view.Members, Catalog: view.Catalog,
+			Ref: view.Ref, Cut: view.Cut, Members: view.graphMembers, Catalog: view.Catalog,
 			Evaluation: view.Evaluation, Cursor: view.Cursor, SettingRoutes: view.Routes,
 			CheckRetention: func() error { return h.svc.checkReplayRetention(view.Ref.CutID, rec.Position, filter) },
 		})
@@ -56,7 +56,7 @@ func (s *Service) replayView(rec histRec, filter driver.Filter) (View, error) {
 	}
 	return View{
 		Ref: graph.CutRef{CutID: cut.ID(), Completeness: cut.Completeness(), Members: cut.Members(), NotIncluded: omissions},
-		Cut: cut, Members: visible, Catalog: s.catalog, Evaluation: rec.Evaluation,
+		Cut: cut, Members: visible, graphMembers: snaps, Catalog: s.catalog, Evaluation: rec.Evaluation,
 		Cursor: s.cursorAt(rec.Position), Routes: routes, Omissions: omissions,
 	}, nil
 }

@@ -46,7 +46,7 @@ var _ tree.CutSource = (*hostCuts)(nil)
 
 func (h *hostCuts) viewOf(v View) tree.CutView {
 	return tree.CutView{
-		Ref: v.Ref, Cut: v.Cut, Members: v.Members, Store: h.svc.store, Catalog: v.Catalog,
+		Ref: v.Ref, Cut: v.Cut, Members: v.graphMembers, Store: h.svc.store, Catalog: v.Catalog,
 		Evaluation: v.Evaluation, Evaluations: lensContexts(v, v.evalFiltered), Cursor: v.Cursor, SettingRoutes: v.Routes,
 		Seq: v.seq,
 		UnwrapLensToken: func(token string) (string, bool) {
@@ -134,7 +134,7 @@ func (h *hostCuts) lensAttempts(id semreg.Digest, current graph.CutRef) []tree.L
 		out = append(out, tree.LensAttempt{
 			Ref:         view.Ref,
 			Cut:         view.Cut,
-			Members:     append([]semreg.Snapshot(nil), view.Members...),
+			Members:     append([]semreg.Snapshot(nil), view.graphMembers...),
 			NotIncluded: append([]graph.NotIncludedAsset(nil), view.Omissions...),
 			Evaluations: lensContexts(view, false),
 		})

@@ -105,6 +105,29 @@ func resourceIDs(entries []graph.ResourceEntry) []string {
 	return out
 }
 
+func TestListResourcesOfCutWithExcludedMembers(t *testing.T) {
+	catalog := readCatalog(t, 0)
+	a := cutAsset{id: "asset:one", resources: []semreg.Resource{device("resource:shared", "shared"), device("resource:a", "a")}}
+	b := cutAsset{id: "asset:two", resources: []semreg.Resource{device("resource:shared", "shared"), device("resource:b", "b")}}
+	c := cutAsset{id: "asset:three", resources: []semreg.Resource{device("resource:c", "c")}}
+	cut, members := mustCut(t, catalog, graph.CutComplete, a, b, c)
+	requireFindings(t, cut, graph.CutDuplicateIdentity, graph.CutFinding{Kind: graph.CutDuplicateIdentity, Resources: []graph.CutResourceRef{
+		ref(string(a.id), "resource:shared"), ref(string(b.id), "resource:shared"),
+	}})
+	request := graph.ListRequest{PageSize: 10}
+
+	page, err := graph.ListResources(cut, members, catalog, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Completeness != graph.CutPartial || len(page.Members) != len(members) ||
+		!sameStrings(resourceIDs(page.Resources), []string{"resource:c"}) {
+		t.Fatalf("listing = %+v", page)
+	}
+	_, err = graph.ListResources(cut, members[:len(members)-1], catalog, request)
+	requireReadError(t, err, semreg.InvalidValue)
+}
+
 func TestListResources(t *testing.T) {
 	catalog := readCatalog(t, 0)
 	one := cutAsset{id: "asset:one", resources: []semreg.Resource{
