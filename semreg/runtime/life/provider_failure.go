@@ -1,6 +1,10 @@
 package life
 
-import "context"
+import (
+	"context"
+
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+)
 
 type providerMonitor struct {
 	generation uint64
@@ -19,7 +23,7 @@ func (r *instanceRuntime) BindCorrelation(corr Correlation) {
 	if r.generation != corr.Generation || r.signal == nil {
 		return
 	}
-	signal := r.signal
+	signal, inst := r.signal, r.inst
 	r.signal = nil
 	publication := r.corr
 	ctx, cancel := context.WithCancel(r.manager.ctx)
@@ -32,12 +36,15 @@ func (r *instanceRuntime) BindCorrelation(corr Correlation) {
 		case <-ctx.Done():
 		case <-signal:
 			if ctx.Err() == nil {
-				reason := Reason{Code: ReasonProviderUnavailable}
+				failure := Failure{Reason: Reason{Code: ReasonProviderUnavailable}}
 				if policy := r.plan.RetryPolicy; policy.Budget > 0 || policy.Persistent.Enabled {
-					reason = Reason{Code: ReasonDependencyUnavailable, Retryable: true}
+					failure.Reason = Reason{Code: ReasonDependencyUnavailable, Retryable: true}
+					if source, ok := inst.(driver.TerminalFailureDetailSource); ok {
+						failure.Detail = driverFailureDetail(source.TerminalFailureDetail())
+					}
 				}
-				monitor.reported = r.manager.ReportFailure(string(r.id), corr, Failure{Reason: reason})
-				if monitor.reported && reason.Retryable {
+				monitor.reported = r.manager.ReportFailure(string(r.id), corr, failure)
+				if monitor.reported && failure.Reason.Retryable {
 					// Replace waits for this monitor in Stop before reopening a session.
 					ctx, cancel := context.WithTimeout(r.manager.ctx, r.manager.lateRetireTimeout)
 					monitor.withdrawErr = r.pub.Withdraw(ctx, publication)
