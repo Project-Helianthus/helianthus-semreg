@@ -6,7 +6,9 @@ type providerMonitor struct {
 	generation uint64
 	cancel     context.CancelFunc
 	done       chan struct{}
-	reported   bool // read after done closes
+	// reported and withdrawErr are read after done closes.
+	reported    bool
+	withdrawErr error
 }
 
 // BindCorrelation is called after the manager admits this exact generation.
@@ -19,6 +21,7 @@ func (r *instanceRuntime) BindCorrelation(corr Correlation) {
 	}
 	signal := r.signal
 	r.signal = nil
+	publication := r.corr
 	ctx, cancel := context.WithCancel(r.manager.ctx)
 	monitor := &providerMonitor{generation: corr.Generation, cancel: cancel, done: make(chan struct{})}
 	r.monitor = monitor
@@ -29,8 +32,17 @@ func (r *instanceRuntime) BindCorrelation(corr Correlation) {
 		case <-ctx.Done():
 		case <-signal:
 			if ctx.Err() == nil {
-				monitor.reported = r.manager.ReportFailure(string(r.id), corr,
-					Failure{Reason: Reason{Code: ReasonProviderUnavailable}})
+				reason := Reason{Code: ReasonProviderUnavailable}
+				if policy := r.plan.RetryPolicy; policy.Budget > 0 || policy.Persistent.Enabled {
+					reason = Reason{Code: ReasonDependencyUnavailable, Retryable: true}
+				}
+				monitor.reported = r.manager.ReportFailure(string(r.id), corr, Failure{Reason: reason})
+				if monitor.reported && reason.Retryable {
+					// Replace waits for this monitor in Stop before reopening a session.
+					ctx, cancel := context.WithTimeout(r.manager.ctx, r.manager.lateRetireTimeout)
+					monitor.withdrawErr = r.pub.Withdraw(ctx, publication)
+					cancel()
+				}
 			}
 		}
 	}()
@@ -43,16 +55,19 @@ func (r *instanceRuntime) cancelMonitoringLocked() {
 	}
 }
 
-// providerFailed distinguishes an admitted provider signal from a start
-// failure that uses the same reason. The manager publishes before ReportFailure
-// returns, so the observer waits for that call's result.
-func (r *instanceRuntime) providerFailed(generation uint64) bool {
+// reportedProviderFailure distinguishes an admitted provider signal from a start
+// failure. The manager publishes before ReportFailure returns, so the observer
+// waits for confirmation and for any withdrawal attempted by the monitor.
+func (r *instanceRuntime) reportedProviderFailure(generation uint64) *providerMonitor {
 	r.mu.Lock()
 	monitor := r.monitor
 	r.mu.Unlock()
 	if monitor == nil || monitor.generation != generation {
-		return false
+		return nil
 	}
 	<-monitor.done
-	return monitor.reported
+	if !monitor.reported {
+		return nil
+	}
+	return monitor
 }
