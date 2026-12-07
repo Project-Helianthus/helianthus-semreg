@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
 // Options are the inputs of a Supervisor besides the plan set.
@@ -110,10 +112,13 @@ func NewSupervisor(set PlanSet, opts Options) (*Supervisor, error) {
 	return s, nil
 }
 
-// classifyError is the neutral failure classification of a start error: an
-// error that reports Retryable is a retryable dependency failure of the
-// manager's retry series; any other error is final.
+// classifyError turns a rejected configuration into a final start failure.
+// Other start errors that report Retryable enter the manager's retry series.
 func classifyError(err error) Failure {
+	var rejected driver.RejectedConfiguration
+	if errors.As(err, &rejected) && rejected.ConfigRejected() {
+		return Failure{Reason: Reason{Code: ReasonConfigInvalid}}
+	}
 	reason := ReasonInternalError
 	var coded interface{ ReasonCode() ReasonCode }
 	if errors.As(err, &coded) {
@@ -122,12 +127,20 @@ func classifyError(err error) Failure {
 	failure := Failure{Reason: Reason{Code: reason}}
 	if retryable(err) {
 		failure.Reason = Reason{Code: ReasonDependencyUnavailable, Retryable: true}
-		var detailed interface{ FailureDetail() FailureDetail }
-		if errors.As(err, &detailed) {
-			failure.Detail = detailed.FailureDetail()
+		var legacy interface{ FailureDetail() FailureDetail }
+		var detailed driver.DetailedFailure
+		switch {
+		case errors.As(err, &legacy):
+			failure.Detail = legacy.FailureDetail()
+		case errors.As(err, &detailed):
+			failure.Detail = driverFailureDetail(detailed.FailureDetail())
 		}
 	}
 	return failure
+}
+
+func driverFailureDetail(detail driver.FailureDetail) FailureDetail {
+	return FailureDetail{Class: FailureClass(detail.Class), Cause: detail.Cause}
 }
 
 func (s *Supervisor) controlInstances() []ControlInstance {
