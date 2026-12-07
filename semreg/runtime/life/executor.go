@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
 var (
@@ -44,8 +46,8 @@ type epochState struct {
 	recovering bool
 	admitted   bool
 
-	// bound reports that a start of this process bound the epoch; withdrawn
-	// that the semantic withdrawal of the latest bound correlation succeeded.
+	// bound reports that a start of this process bound the epoch. withdrawn
+	// records successful cleanup until the next publication session opens.
 	bound      bool
 	withdrawn  bool
 	withdrawMu sync.Mutex
@@ -79,11 +81,14 @@ type instanceExecutor struct {
 }
 
 func newInstanceExecutor(id InstanceID, manager *Manager, rt *instanceRuntime, pub Publication, incarnation string, exclusive func() bool) *instanceExecutor {
-	return &instanceExecutor{id: id, manager: manager, runtime: rt, pub: pub, incarnation: incarnation, exclusive: exclusive,
+	e := &instanceExecutor{id: id, manager: manager, runtime: rt, pub: pub, incarnation: incarnation, exclusive: exclusive,
 		epochs: map[SourceEpoch]*epochState{}}
+	rt.pub = e
+	return e
 }
 
 var _ LifecycleExecutor = (*instanceExecutor)(nil)
+var _ Publication = (*instanceExecutor)(nil)
 
 func (e *instanceExecutor) fenceLocked(st *epochState) {
 	if !st.fenced {
@@ -168,7 +173,7 @@ func (e *instanceExecutor) Start(ctx context.Context, corr LifecycleCorrelation)
 			providerOutcome := (snapshot.ObservedState == ObservedFailed && snapshot.Reason.Code == ReasonProviderUnavailable) ||
 				(snapshot.ObservedState == ObservedBackoff && snapshot.Reason.Code == ReasonRetryScheduled)
 			if snapshot.ObservedState == ObservedRunning || snapshot.ObservedState == ObservedDegraded ||
-				(providerOutcome && snapshot.Generation > before.Generation && e.runtime.providerFailed(snapshot.Generation)) {
+				(providerOutcome && snapshot.Generation > before.Generation && e.runtime.reportedProviderFailure(snapshot.Generation) != nil) {
 				e.mu.Lock()
 				st.admitted = true
 				e.mu.Unlock()
@@ -282,10 +287,15 @@ func (e *instanceExecutor) forward(st *epochState) {
 				if obs, ok := nativeObservation(snapshot); ok {
 					var err error
 					if obs.State == ObservedFailed && obs.Reason == ReasonProviderUnavailable &&
-						e.runtime.providerFailed(snapshot.Generation) {
+						e.runtime.reportedProviderFailure(snapshot.Generation) != nil {
 						ctx, cancel := context.WithTimeout(e.manager.ctx, e.manager.lateRetireTimeout)
 						err = e.withdrawEpoch(ctx, st, corr)
 						cancel()
+					} else if obs.State == ObservedBackoff && obs.NextAttempt == 1 {
+						// The monitor attempts withdrawal before we forward provider backoff.
+						if monitor := e.runtime.reportedProviderFailure(snapshot.Generation); monitor != nil {
+							err = monitor.withdrawErr
+						}
 					}
 					observe(corr, obs)
 					if err != nil && e.report != nil {
@@ -364,8 +374,39 @@ func (e *instanceExecutor) Stop(ctx context.Context, corr LifecycleCorrelation) 
 	return StopOutcome{NativeClosed: native, SemanticCleaned: e.withdrawEpoch(ctx, st, corr) == nil}
 }
 
-// withdrawEpoch serializes terminal failure, explicit stop and shutdown
-// cleanup. A failed withdrawal keeps the obligation for the next cleanup.
+// OpenSession tracks a new publication under corr. A native retry can reuse
+// the same lifecycle correlation after withdrawing the preceding session.
+func (e *instanceExecutor) OpenSession(ctx context.Context, corr LifecycleCorrelation) (driver.Session, error) {
+	e.mu.Lock()
+	st := e.epochs[corr.Epoch]
+	e.mu.Unlock()
+	if st == nil {
+		return e.pub.OpenSession(ctx, corr)
+	}
+	st.withdrawMu.Lock()
+	defer st.withdrawMu.Unlock()
+	e.mu.Lock()
+	if st.corr.Generation == corr.Generation {
+		st.withdrawn = false
+	}
+	e.mu.Unlock()
+	return e.pub.OpenSession(ctx, corr)
+}
+
+// Withdraw gives the runtime's failure and replacement paths the same cleanup
+// accounting as explicit stop and shutdown.
+func (e *instanceExecutor) Withdraw(ctx context.Context, corr LifecycleCorrelation) error {
+	e.mu.Lock()
+	st := e.epochs[corr.Epoch]
+	e.mu.Unlock()
+	if st == nil {
+		return e.pub.Withdraw(ctx, corr)
+	}
+	return e.withdrawEpoch(ctx, st, corr)
+}
+
+// withdrawEpoch serializes cleanup of the current publication. A failed
+// withdrawal keeps the obligation for the next cleanup.
 func (e *instanceExecutor) withdrawEpoch(ctx context.Context, st *epochState, corr LifecycleCorrelation) error {
 	st.withdrawMu.Lock()
 	defer st.withdrawMu.Unlock()

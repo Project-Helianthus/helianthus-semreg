@@ -85,6 +85,10 @@ func TestProviderFailureRetriesEachAdmittedGeneration(t *testing.T) {
 		if _, err := instance.session.Publisher().Begin(context.Background()); !errors.Is(err, errFencedGeneration) {
 			t.Fatalf("begin on failed provider = %v", err)
 		}
+		opened, withdrawn := r.pub.openedSessions(), r.pub.withdrawals()
+		if len(opened) != i+1 || len(withdrawn) != i+1 || withdrawn[i] != opened[i] {
+			t.Fatalf("parked retry: opened = %+v, withdrawn = %+v", opened, withdrawn)
+		}
 		releaseProviderRetry(t, retry)
 		r.waitState(failureInstance, ObservedRunning)
 		after, _ := r.sup.manager.Snapshot(id)
@@ -92,7 +96,7 @@ func TestProviderFailureRetriesEachAdmittedGeneration(t *testing.T) {
 			len(after.EffectiveCapabilities) != 1 || after.EffectiveCapabilities[0] != CapabilityRead {
 			t.Fatalf("replacement = %+v, constructions = %d", after, r.factory.constructed())
 		}
-		opened, withdrawn := r.pub.openedSessions(), r.pub.withdrawals()
+		opened, withdrawn = r.pub.openedSessions(), r.pub.withdrawals()
 		if len(opened) != i+2 || len(withdrawn) != i+1 || withdrawn[i] != opened[i] || instance.stopCount() != 1 {
 			t.Fatalf("opened = %+v, withdrawn = %+v, teardown calls = %d", opened, withdrawn, instance.stopCount())
 		}
@@ -180,12 +184,16 @@ func TestProviderFailureRetrySignalBeforeAdmission(t *testing.T) {
 		t.Fatalf("early provider signal = %+v", snapshot)
 	}
 	assertProviderBackoff(t, r, 1, providerRetryDelay)
+	opened, withdrawn := r.pub.openedSessions(), r.pub.withdrawals()
+	if len(opened) != 1 || len(withdrawn) != 1 || withdrawn[0] != opened[0] {
+		t.Fatalf("early signal during backoff: opened = %+v, withdrawn = %+v", opened, withdrawn)
+	}
 	releaseProviderRetry(t, retry)
 	if err := r.sup.WaitInitial(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.waitState(failureInstance, ObservedRunning)
-	opened, withdrawn := r.pub.openedSessions(), r.pub.withdrawals()
+	opened, withdrawn = r.pub.openedSessions(), r.pub.withdrawals()
 	if len(opened) != 2 || len(withdrawn) != 1 || withdrawn[0] != opened[0] {
 		t.Fatalf("early signal: opened = %+v, withdrawn = %+v", opened, withdrawn)
 	}
