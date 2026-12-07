@@ -29,8 +29,11 @@ func (r *instanceRuntime) BindCorrelation(corr Correlation) {
 		case <-ctx.Done():
 		case <-signal:
 			if ctx.Err() == nil {
-				monitor.reported = r.manager.ReportFailure(string(r.id), corr,
-					Failure{Reason: Reason{Code: ReasonProviderUnavailable}})
+				reason := Reason{Code: ReasonProviderUnavailable}
+				if policy := r.plan.RetryPolicy; policy.Budget > 0 || policy.Persistent.Enabled {
+					reason = Reason{Code: ReasonDependencyUnavailable, Retryable: true}
+				}
+				monitor.reported = r.manager.ReportFailure(string(r.id), corr, Failure{Reason: reason})
 			}
 		}
 	}()

@@ -176,6 +176,9 @@ type Instance interface {
 // TerminalFailure returns promptly after Start succeeds. The provider leaves
 // the channel open during normal stop and cancellation. The host monitors only
 // the admitted generation and owns fencing, withdrawal, and lifecycle status.
+// It retries under the instance plan's retry policy. When the plan has neither
+// a positive retry budget nor a persistent phase, the host reports FAILED with
+// reason PROVIDER_UNAVAILABLE after a provider failure.
 // The provider still implements FenceWithdrawal and Stop for that generation.
 type TerminalFailureSource interface {
 	TerminalFailure() <-chan struct{}

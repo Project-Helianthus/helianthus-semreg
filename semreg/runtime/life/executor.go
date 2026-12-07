@@ -165,9 +165,10 @@ func (e *instanceExecutor) Start(ctx context.Context, corr LifecycleCorrelation)
 		if snapshot.Revision > before.Revision {
 			// A provider can signal before the executor sees RUNNING. A
 			// signal from the new generation still follows the admitted path.
+			providerOutcome := (snapshot.ObservedState == ObservedFailed && snapshot.Reason.Code == ReasonProviderUnavailable) ||
+				(snapshot.ObservedState == ObservedBackoff && snapshot.Reason.Code == ReasonRetryScheduled)
 			if snapshot.ObservedState == ObservedRunning || snapshot.ObservedState == ObservedDegraded ||
-				(snapshot.ObservedState == ObservedFailed && snapshot.Reason.Code == ReasonProviderUnavailable &&
-					snapshot.Generation > before.Generation && e.runtime.providerFailed(snapshot.Generation)) {
+				(providerOutcome && snapshot.Generation > before.Generation && e.runtime.providerFailed(snapshot.Generation)) {
 				e.mu.Lock()
 				st.admitted = true
 				e.mu.Unlock()
