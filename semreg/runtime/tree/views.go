@@ -12,6 +12,7 @@ import (
 var (
 	ErrUnknownViewMember = errors.New("view member is not registered")
 	ErrUnknownViewRecord = errors.New("view record is not declared")
+	ErrInvalidViewInputs = errors.New("invalid view input declaration")
 )
 
 const keywordViews Keyword = "views"
@@ -29,18 +30,22 @@ type ViewRecord struct {
 	Fields []ViewField `json:"fields"`
 }
 
-// ViewField carries the driver-declared name, type and unit, and the key of
-// the member that supplies its value.
+// ViewField carries the driver-declared shape, optional inputs and the key of
+// the member that supplies its retained value.
 type ViewField struct {
-	Name   string          `json:"name"`
-	Type   driver.ViewType `json:"type"`
-	Unit   string          `json:"unit,omitempty"`
-	Member AttrRef         `json:"member"`
+	Name   string             `json:"name"`
+	Type   driver.ViewType    `json:"type"`
+	Unit   string             `json:"unit,omitempty"`
+	Member AttrRef            `json:"member"`
+	Inputs []driver.ViewInput `json:"inputs,omitempty"`
 }
+
+type viewFieldKey struct{ record, field string }
 
 type viewRecord struct {
 	key        Key
 	shape      ViewDescription
+	projectors map[viewFieldKey]driver.ViewProjector
 	namespace  driver.NamespaceID
 	instance   InstanceRef
 	generation uint64
@@ -76,8 +81,10 @@ func (b *InstanceRegistry) View(spec driver.ViewSpec) error {
 		}
 	}
 	shape := ViewDescription{Root: spec.Root, Records: make([]ViewRecord, 0, len(spec.Records))}
+	projectors := make(map[viewFieldKey]driver.ViewProjector)
 	for _, record := range spec.Records {
 		out := ViewRecord{Name: record.Name, Fields: make([]ViewField, 0, len(record.Fields))}
+		fields := make(map[string]bool, len(record.Fields))
 		for _, field := range record.Fields {
 			if _, ok := names[field.Type.Name]; field.Type.Record && !ok {
 				return fmt.Errorf("%w: %q at %s.%s", ErrUnknownViewRecord, field.Type.Name, record.Name, field.Name)
@@ -86,7 +93,20 @@ func (b *InstanceRegistry) View(spec driver.ViewSpec) error {
 			if !ok {
 				return fmt.Errorf("%w: %+v at %s.%s", ErrUnknownViewMember, field.Member, record.Name, field.Name)
 			}
-			out.Fields = append(out.Fields, ViewField{Name: field.Name, Type: field.Type, Unit: field.Unit, Member: member})
+			if err := validateViewInputs(field); err != nil {
+				return fmt.Errorf("%s.%s: %w", record.Name, field.Name, err)
+			}
+			hasInputs := len(field.Inputs) != 0
+			if previousHasInputs, duplicate := fields[field.Name]; duplicate && (hasInputs || previousHasInputs) {
+				return fmt.Errorf("%w: ambiguous field %s.%s", ErrInvalidViewInputs, record.Name, field.Name)
+			}
+			fields[field.Name] = hasInputs
+			if hasInputs {
+				projectors[viewFieldKey{record.Name, field.Name}] = field.Project
+			}
+			out.Fields = append(out.Fields, ViewField{
+				Name: field.Name, Type: field.Type, Unit: field.Unit, Member: member, Inputs: slices.Clone(field.Inputs),
+			})
 		}
 		shape.Records = append(shape.Records, out)
 	}
@@ -95,8 +115,27 @@ func (b *InstanceRegistry) View(spec driver.ViewSpec) error {
 		return err
 	}
 	key := Key{Node: b.root, Facet: keywordViews, Domain: KeywordNative, Segment: segment}
-	b.r.views[key.String()] = &viewRecord{key: key, shape: shape, namespace: b.ns, instance: b.instance, generation: b.generation}
+	b.r.views[key.String()] = &viewRecord{
+		key: key, shape: shape, projectors: projectors, namespace: b.ns, instance: b.instance, generation: b.generation,
+	}
 	b.r.record(ChangeView, key.String())
+	return nil
+}
+
+func validateViewInputs(field driver.ViewField) error {
+	if (len(field.Inputs) == 0) != (field.Project == nil) {
+		return fmt.Errorf("%w: inputs and a projector must be declared together", ErrInvalidViewInputs)
+	}
+	seen := make(map[string]struct{}, len(field.Inputs))
+	for _, input := range field.Inputs {
+		if input.Name == "" || input.Type != driver.ViewInputInt32 {
+			return fmt.Errorf("%w: input %q has type %q", ErrInvalidViewInputs, input.Name, input.Type)
+		}
+		if _, ok := seen[input.Name]; ok {
+			return fmt.Errorf("%w: repeated input %q", ErrInvalidViewInputs, input.Name)
+		}
+		seen[input.Name] = struct{}{}
+	}
 	return nil
 }
 
@@ -135,16 +174,21 @@ func (c *TreeCut) viewDescriptor(view viewRecord) Descriptor {
 	shape.Records = slices.Clone(shape.Records)
 	for i := range shape.Records {
 		shape.Records[i].Fields = slices.Clone(shape.Records[i].Fields)
+		for j := range shape.Records[i].Fields {
+			field := &shape.Records[i].Fields[j]
+			field.Inputs = slices.Clone(field.Inputs)
+		}
 	}
-	ref := view.key.String()
-	d := Descriptor{
-		Ref: Ref(ref), Kind: EntryView, Domain: KeywordNative, Namespace: view.namespace, Instance: view.instance,
-		Local: shape.Root, State: c.tree.state(view.instance), View: &shape,
+	return Descriptor{
+		Ref: Ref(view.key.String()), Kind: EntryView, Domain: KeywordNative, Namespace: view.namespace, Instance: view.instance,
+		Local: shape.Root, State: c.tree.state(view.instance), Withdrawn: c.viewWithdrawn(view), View: &shape,
 	}
+}
+
+func (c *TreeCut) viewWithdrawn(view viewRecord) bool {
 	registry := c.tree.Registry
 	registry.mu.Lock()
-	live, ok := registry.views[ref]
-	d.Withdrawn = !ok || live.withdrawn || live.generation != view.generation
-	registry.mu.Unlock()
-	return d
+	defer registry.mu.Unlock()
+	live, ok := registry.views[view.key.String()]
+	return !ok || live.withdrawn || live.generation != view.generation
 }

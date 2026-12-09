@@ -184,6 +184,44 @@ func TestViewRegistrationRejectsUnresolvedOrDuplicateDeclarations(t *testing.T) 
 	}
 }
 
+func TestViewRegistrationRejectsInvalidInputDeclarations(t *testing.T) {
+	w := newWorld(t)
+	w.reserve("kind_a", "ns_a", "inst.1")
+	b := w.bind("ns_a", "inst.1", 1)
+	if err := b.ReadMember(b.Root(), memberSpec("amount"), func(context.Context) ([]byte, error) {
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*driver.ViewField, *driver.ViewField)
+	}{
+		{"empty input name", func(field, _ *driver.ViewField) { field.Inputs[0].Name = "" }},
+		{"unknown input type", func(field, _ *driver.ViewField) { field.Inputs[0].Type = "float" }},
+		{"duplicate input name", func(field, _ *driver.ViewField) { field.Inputs = append(field.Inputs, field.Inputs[0]) }},
+		{"inputs without projector", func(field, _ *driver.ViewField) { field.Project = nil }},
+		{"projector without inputs", func(field, _ *driver.ViewField) { field.Inputs = nil }},
+		{"ambiguous projected field", func(field, plain *driver.ViewField) { plain.Name = field.Name }},
+		{"ambiguous preceding field", func(field, plain *driver.ViewField) {
+			plain.Name = field.Name
+			*field, *plain = *plain, *field
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := projectedView(b, func(payload []byte, _ driver.ViewInputs) ([]byte, error) { return payload, nil })
+			fields := spec.Records[0].Fields
+			tc.edit(&fields[0], &fields[1])
+			if err := b.View(spec); !errors.Is(err, tree.ErrInvalidViewInputs) {
+				t.Fatalf("registration = %v; want ErrInvalidViewInputs", err)
+			}
+		})
+	}
+	if got := listViews(t, w.capture(), b.Root()); len(got) != 0 {
+		t.Fatalf("rejected view was registered: %+v", got)
+	}
+}
+
 func TestViewKeyScope(t *testing.T) {
 	type identity struct{ installation, owner, instance, namespace, root string }
 	base := identity{installation, "kind_a", "inst.1", "ns_a", "Sample"}
