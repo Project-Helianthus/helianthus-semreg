@@ -37,3 +37,34 @@ func TestViewDeclarationRoundTrip(t *testing.T) {
 		t.Fatalf("decoded declaration = %+v; want %+v", decoded, spec)
 	}
 }
+
+func TestViewInputDeclarationJSON(t *testing.T) {
+	field := driver.ViewField{
+		Name: "reading", Type: driver.ViewType{Name: "Amount"}, Member: memberKey(),
+		Inputs: []driver.ViewInput{{Name: "limit", Type: driver.ViewInputInt32}},
+		Project: func(retained []byte, _ driver.ViewInputs) ([]byte, error) {
+			return retained, nil
+		},
+	}
+	encoded, err := json.Marshal(field)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shape struct {
+		Inputs []map[string]string `json:"inputs"`
+	}
+	if err := json.Unmarshal(encoded, &shape); err != nil {
+		t.Fatal(err)
+	}
+	if want := []map[string]string{{"name": "limit", "type": "int32"}}; !reflect.DeepEqual(shape.Inputs, want) {
+		t.Fatalf("wire inputs = %s; want %v", encoded, want)
+	}
+	var decoded driver.ViewField
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	field.Project = nil
+	if !reflect.DeepEqual(decoded, field) {
+		t.Fatalf("decoded field = %+v; want %+v", decoded, field)
+	}
+}
