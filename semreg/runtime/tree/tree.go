@@ -925,9 +925,9 @@ func sameObservation(a, b Observation) bool {
 	return bytes.Equal(a.Encoded, b.Encoded) && bytes.Equal(a.Raw, b.Raw) && a.Absent == b.Absent && a.Freshness == b.Freshness
 }
 
-// clone returns an observation that shares no memory with the driver's: the
-// byte slices and the revision, receive-time and age values are copied.
-func (o Observation) clone() Observation {
+// cloneObservation detaches the byte slices and the revision, receive-time and
+// age values from the supplied observation.
+func cloneObservation(o Observation) Observation {
 	o.Encoded = cloneBytes(o.Encoded)
 	o.Raw = cloneBytes(o.Raw)
 	if o.ReceivedAt != nil {
@@ -960,11 +960,11 @@ func observe(ctx context.Context, read ObservedReader) (Observation, error) {
 	if err != nil {
 		return Observation{}, err
 	}
-	return obs.clone(), nil
+	return cloneObservation(obs), nil
 }
 
 func fill(out Value, obs Observation) Value {
-	obs = obs.clone()
+	obs = cloneObservation(obs)
 	out.Verification, out.ReceivedAt, out.Freshness, out.Age = obs.Verification, obs.ReceivedAt, obs.Freshness, obs.Age
 	out.Revision, out.Derived, out.Name = obs.Revision, obs.Derived, obs.Name
 	switch {

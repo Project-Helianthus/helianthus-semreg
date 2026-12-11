@@ -39,6 +39,129 @@ func (s *transportStub) send() {
 	s.t.Errorf("the transport was touched by a detached read")
 }
 
+type nativeOnlySession struct {
+	driver.Session
+	native driver.NativeRegistry
+}
+
+func (s nativeOnlySession) Native() driver.NativeRegistry { return s.native }
+
+func registerObservedMember(session driver.Session, node driver.NodeSpec, spec driver.MemberSpec, read driver.ObservedReader) (driver.NodeRef, error) {
+	native, ok := session.Native().(driver.ObservedNativeRegistry)
+	if !ok {
+		return driver.NodeRef{}, errors.New("retained observations unavailable")
+	}
+	ref, err := native.Node(node)
+	if err != nil {
+		return driver.NodeRef{}, err
+	}
+	return ref, native.ObserveMember(ref, spec, read)
+}
+
+func TestPublicNativeObservationPort(t *testing.T) {
+	w := newWorld(t)
+	w.reserve("kind_a", "ns_a", "inst.1")
+	instance := tree.InstanceRef{Driver: "kind_a", Instance: "inst.1"}
+	w.life.set(instance, "running", 1)
+	session := nativeOnlySession{native: w.bind("ns_a", "inst.1", 1)}
+	node := nodeSpec("transport.1", nil)
+	spec := memberSpec("sample")
+	received := semreg.TimePoint{UnixNanoseconds: "100", ClockID: "clock.utc", UncertaintyNS: "3"}
+	age := semreg.Uint64("0")
+	held := driver.NativeObservation{
+		Encoded: []byte("0"), Raw: []byte{0}, Verification: "observed", ReceivedAt: &received,
+		Freshness: semreg.FreshnessFresh, Age: &age, Revision: revision("1"), Derived: true, Name: "sample",
+	}
+	snapshot := held
+	ref, err := registerObservedMember(session, node, spec, func(context.Context) (driver.NativeObservation, error) {
+		return snapshot, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := mustPath(t, ref)
+	attr := nativeRef(t, "ns_a", path, tree.KeywordAttributes, string(spec.Local))
+	registry := session.Native().(driver.ObservedNativeRegistry)
+	scalar := func(context.Context) ([]byte, error) { return []byte("0"), nil }
+	if err := registry.ReadMember(ref, spec, scalar); !errors.Is(err, tree.ErrDuplicate) {
+		t.Fatalf("scalar registration at the observation key = %v, want ErrDuplicate", err)
+	}
+	if err := registry.ObserveMember(ref, memberSpec("nil"), nil); err == nil {
+		t.Fatal("nil observation reader registered")
+	}
+	invalid := memberSpec("invalid")
+	invalid.Schema = ""
+	reader := func(context.Context) (driver.NativeObservation, error) { return held, nil }
+	if err := registry.ObserveMember(ref, invalid, reader); err == nil {
+		t.Fatal("observation registered with an invalid declaration")
+	}
+	if err := registry.ReadMember(ref, memberSpec("scalar"), scalar); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.ObserveMember(ref, memberSpec("failing"), func(context.Context) (driver.NativeObservation, error) {
+		return held, errors.New("sample unavailable")
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	freshCut := w.capture()
+	desc, err := freshCut.Describe(ctx, tree.Ref(path.String()))
+	if err != nil || desc.NodeKind != node.Kind || desc.Contract != node.Contract {
+		t.Fatalf("node descriptor = %+v, %v", desc, err)
+	}
+	desc, err = freshCut.Describe(ctx, attr)
+	if err != nil || desc.Local != string(spec.Local) || desc.Schema != spec.Schema || desc.Unit != spec.Units {
+		t.Fatalf("sample descriptor = %+v, %v", desc, err)
+	}
+	read := func(cut *tree.TreeCut, ref tree.Ref) tree.Value {
+		t.Helper()
+		got, err := cut.Read(ctx, ref, tree.ReadOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	staleAge := semreg.Uint64("90000000000")
+	snapshot.Freshness, snapshot.Age, snapshot.Revision = semreg.FreshnessStale, &staleAge, revision("2")
+	staleCut := w.capture()
+	snapshot = driver.NativeObservation{Absent: true}
+	absentCut := w.capture()
+
+	got := read(freshCut, attr)
+	if got.Status != tree.StatusCurrent || !got.Pinned || string(got.Encoded) != "0" || len(got.Raw) != 1 || got.Raw[0] != 0 ||
+		got.Unit != spec.Units || got.Freshness != semreg.FreshnessFresh || got.ReceivedAt == nil || *got.ReceivedAt != received ||
+		got.Age == nil || *got.Age != "0" || got.Revision == nil || *got.Revision != "1" ||
+		got.Verification != held.Verification || got.Derived != held.Derived || got.Name != held.Name {
+		t.Fatalf("fresh observation = %+v", got)
+	}
+	got = read(staleCut, attr)
+	if got.Status != tree.StatusStale || !got.Pinned || got.Encoded != nil || got.Raw != nil ||
+		got.Freshness != semreg.FreshnessStale || got.Age == nil || *got.Age != staleAge ||
+		got.ReceivedAt == nil || *got.ReceivedAt != received || got.Revision == nil || *got.Revision != "2" {
+		t.Fatalf("stale observation = %+v", got)
+	}
+	got = read(absentCut, attr)
+	if got.Status != tree.StatusAbsent || got.Encoded != nil || got.Raw != nil || got.ReceivedAt != nil || got.Age != nil {
+		t.Fatalf("absent observation = %+v", got)
+	}
+	got = read(freshCut, nativeRef(t, "ns_a", path, tree.KeywordAttributes, "scalar"))
+	if got.Status != tree.StatusLiveOnly || string(got.Encoded) != "0" || got.Raw != nil || got.Freshness != "" ||
+		got.ReceivedAt != nil || got.Age != nil || got.Revision != nil {
+		t.Fatalf("scalar read = %+v", got)
+	}
+	got = read(freshCut, nativeRef(t, "ns_a", path, tree.KeywordAttributes, "failing"))
+	if got.Status != tree.StatusUnavailable || got.Instance == nil || got.Instance.Name != "running" ||
+		got.Encoded != nil || got.Raw != nil || got.Age != nil {
+		t.Fatalf("reader error = %+v", got)
+	}
+	_, err = freshCut.Read(ctx, nativeRef(t, "ns_a", path, tree.KeywordAttributes, "unknown"), tree.ReadOptions{})
+	var treeErr *semreg.Error
+	if !errors.As(err, &treeErr) || treeErr.ID != semreg.DanglingReference {
+		t.Fatalf("unknown member read = %v, want dangling_reference", err)
+	}
+}
+
 func TestRegistrationReadAndWithdrawalAcrossGeneration(t *testing.T) {
 	w := newWorld(t)
 	w.reserve("kind_a", "ns_a", "inst.1")
@@ -54,7 +177,9 @@ func TestRegistrationReadAndWithdrawalAcrossGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := first.ObserveMember(device, memberSpec("member.1"), value.read); err != nil {
+	var native driver.NativeRegistry = first
+	observed := native.(driver.ObservedNativeRegistry)
+	if err := observed.ObserveMember(device, memberSpec("member.1"), value.read); err != nil {
 		t.Fatal(err)
 	}
 	called := 0
@@ -89,6 +214,9 @@ func TestRegistrationReadAndWithdrawalAcrossGeneration(t *testing.T) {
 
 	if err := first.ReadMember(device, memberSpec("member.late"), func(context.Context) ([]byte, error) { return nil, nil }); !errors.Is(err, tree.ErrFenced) {
 		t.Fatalf("late registration from the fenced generation = %v, want ErrFenced", err)
+	}
+	if err := observed.ObserveMember(device, memberSpec("member.late"), value.read); !errors.Is(err, tree.ErrFenced) {
+		t.Fatalf("late observation from the fenced generation = %v, want ErrFenced", err)
 	}
 	if _, err := first.Node(nodeSpec("device.late", &transport)); !errors.Is(err, tree.ErrFenced) {
 		t.Fatalf("late node from the fenced generation = %v", err)

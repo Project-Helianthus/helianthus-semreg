@@ -167,3 +167,10 @@ type NativeRegistry interface {
 	Method(NodeRef, MethodSpec, NativeMethod) error
 	View(ViewSpec) error
 }
+
+// ObservedNativeRegistry is the optional native registry port for drivers that
+// supply observation metadata with a retained value. Assert it on Session.Native().
+type ObservedNativeRegistry interface {
+	NativeRegistry
+	ObserveMember(NodeRef, MemberSpec, ObservedReader) error
+}

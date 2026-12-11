@@ -21,28 +21,11 @@ var (
 	ErrFenced            = errors.New("generation is fenced")
 )
 
-// Observation is what a driver's detached retained read supplies for one
-// member: its encoding as its schema states, the raw value beside it, the
-// verification level, the receive time, the freshness and age, the snapshot
-// revision where the driver has one, whether the value is derived, and the
-// native name of a value the documentation does not define. Nothing here is
-// interpreted by the tree.
-type Observation struct {
-	Encoded      []byte
-	Raw          []byte
-	Verification string
-	ReceivedAt   *semreg.TimePoint
-	Freshness    semreg.Freshness
-	Age          *semreg.Uint64
-	Revision     *semreg.Uint64
-	Derived      bool
-	Name         string
-	Absent       bool
-}
+// Observation is the driver's retained observation for a tree member.
+type Observation = driver.NativeObservation
 
-// ObservedReader reads one member's retained observation. It never sends on a
-// bus.
-type ObservedReader func(context.Context) (Observation, error)
+// ObservedReader reads one member's retained observation.
+type ObservedReader = driver.ObservedReader
 
 // ChangeKind is the kind of a registry change.
 type ChangeKind string
@@ -281,7 +264,7 @@ type InstanceRegistry struct {
 	root       NodePath
 }
 
-var _ driver.NativeRegistry = (*InstanceRegistry)(nil)
+var _ driver.ObservedNativeRegistry = (*InstanceRegistry)(nil)
 
 // Root is the NodeRef of the calling instance's own node, where its
 // procedures are registered.
@@ -367,7 +350,7 @@ func (b *InstanceRegistry) ReadMember(ref driver.NodeRef, spec driver.MemberSpec
 
 // ObserveMember registers a readable native member whose reader returns its
 // full observation.
-func (b *InstanceRegistry) ObserveMember(ref driver.NodeRef, spec driver.MemberSpec, read ObservedReader) error {
+func (b *InstanceRegistry) ObserveMember(ref driver.NodeRef, spec driver.MemberSpec, read driver.ObservedReader) error {
 	if err := spec.Validate(); err != nil {
 		return err
 	}
