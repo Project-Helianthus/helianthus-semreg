@@ -93,7 +93,7 @@ var _ Publication = (*instanceExecutor)(nil)
 func (e *instanceExecutor) fenceLocked(st *epochState) {
 	if !st.fenced {
 		st.fenced = true
-		close(st.fenceCh)
+		e.runtime.fenceEpoch(st.corr, st.fenceCh)
 	}
 }
 
@@ -137,7 +137,7 @@ func (e *instanceExecutor) Start(ctx context.Context, corr LifecycleCorrelation)
 	if err != nil {
 		return err
 	}
-	e.runtime.bind(corr)
+	e.runtime.bind(corr, st.fenceCh)
 	before, _ := e.manager.Snapshot(string(e.id))
 	for {
 		err := e.manager.StartAsync(context.Background(), string(e.id))
@@ -160,7 +160,7 @@ func (e *instanceExecutor) Start(ctx context.Context, corr LifecycleCorrelation)
 		}
 	}
 	for {
-		snapshot, changed, _ := e.manager.Watch(string(e.id))
+		snapshot, changed, _, heldProviderLoss := e.manager.watch(string(e.id))
 		e.mu.Lock()
 		fenced, current := st.fenced, e.current == st
 		e.mu.Unlock()
@@ -182,7 +182,7 @@ func (e *instanceExecutor) Start(ctx context.Context, corr LifecycleCorrelation)
 			}
 			switch snapshot.ObservedState {
 			case ObservedBackoff:
-				if obs, ok := recoveryObservation(snapshot); ok {
+				if obs, ok := recoveryObservation(snapshot, heldProviderLoss); ok {
 					e.mu.Lock()
 					st.recovering, st.admitted = true, true
 					e.mu.Unlock()
@@ -215,14 +215,14 @@ func (e *instanceExecutor) Start(ctx context.Context, corr LifecycleCorrelation)
 	}
 }
 
-// recoveryObservation is the BACKOFF observation of a manager retry scheduled in
-// a persistent series; only such a retry is admitted into the native owner's
-// recovery.
-func recoveryObservation(snapshot Snapshot) (NativeObservation, bool) {
+// recoveryObservation maps BACKOFF when the outer lifetime can follow the
+// native owner's recovery. This covers persistent retry and a provider loss
+// during the admission hold with a finite retry remaining.
+func recoveryObservation(snapshot Snapshot, heldProviderLoss bool) (NativeObservation, bool) {
 	retry := snapshot.Retry
 	if snapshot.ObservedState != ObservedBackoff || snapshot.Reason.Code != ReasonRetryScheduled ||
 		snapshot.DesiredState != DesiredRunning || snapshot.SafetyQuarantined ||
-		retry == nil || !retry.Persistent || retry.Attempt < 1 || retry.NotBeforeUTC.IsZero() {
+		retry == nil || (!retry.Persistent && !heldProviderLoss) || retry.Attempt < 1 || retry.NotBeforeUTC.IsZero() {
 		return NativeObservation{}, false
 	}
 	return NativeObservation{State: ObservedBackoff, Reason: ReasonRetryScheduled,
@@ -242,7 +242,7 @@ func nativeObservation(snapshot Snapshot) (NativeObservation, bool) {
 	case ObservedStarting:
 		return NativeObservation{State: ObservedStarting, Reason: ReasonStartRequested, Quarantined: false}, true
 	case ObservedBackoff:
-		if obs, ok := recoveryObservation(snapshot); ok {
+		if obs, ok := recoveryObservation(snapshot, false); ok {
 			return obs, true
 		}
 		obs := NativeObservation{State: ObservedBackoff, Reason: ReasonRetryScheduled}

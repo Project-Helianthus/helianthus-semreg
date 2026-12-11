@@ -81,17 +81,30 @@ func (t *tracker) fence() {
 }
 
 // waitIdle returns once no transaction of the generation is staged.
-func (t *tracker) waitIdle(ctx context.Context) error {
+func (t *tracker) waitIdle(ctx context.Context, signal <-chan struct{}) error {
+	held := false
 	for {
 		t.mu.Lock()
-		if t.open == 0 {
-			t.mu.Unlock()
+		open, idle := t.open, t.idle
+		t.mu.Unlock()
+		if open == 0 {
+			// A loss that raced release of a real hold still belongs to
+			// the held attempt. With no pending work, the usual running
+			// monitor owns the signal.
+			if held {
+				select {
+				case <-signal:
+					return errHeldProviderLoss
+				default:
+				}
+			}
 			return nil
 		}
-		idle := t.idle
-		t.mu.Unlock()
+		held = true
 		select {
 		case <-idle:
+		case <-signal:
+			return errHeldProviderLoss
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -221,16 +234,20 @@ type instanceRuntime struct {
 	pub     Publication
 	manager *Manager
 
-	stopMu      sync.Mutex
-	mu          sync.Mutex
-	inst        driver.Instance
-	track       *tracker
-	signal      <-chan struct{}
-	monitor     *providerMonitor
-	corr        LifecycleCorrelation
-	generation  uint64
-	revision    uint64
-	quarantined bool
+	stopMu          sync.Mutex
+	mu              sync.Mutex
+	inst            driver.Instance
+	track           *tracker
+	signal          <-chan struct{}
+	monitor         *providerMonitor
+	corr            LifecycleCorrelation
+	generation      uint64
+	revision        uint64
+	quarantined     bool
+	admission       *AdmissionObservation
+	admissionFence  <-chan struct{}
+	nativeStart     NativeStart
+	startGeneration uint64
 	// pending is the correlation of a failed start whose withdrawal did not
 	// complete: the cleanup obligation stays until a withdrawal succeeds, and no
 	// later start proceeds over it.
@@ -243,10 +260,20 @@ func newInstanceRuntime(id InstanceID, pi PlannedInstance, pub Publication) *ins
 }
 
 // bind records the correlation the next native generation belongs to.
-func (r *instanceRuntime) bind(corr LifecycleCorrelation) {
+func (r *instanceRuntime) bind(corr LifecycleCorrelation, fence <-chan struct{}) {
 	r.mu.Lock()
-	r.corr = corr
+	r.corr, r.admissionFence = corr, fence
 	r.mu.Unlock()
+}
+
+// fenceEpoch orders the outer fence with evidence from the native owner.
+func (r *instanceRuntime) fenceEpoch(corr LifecycleCorrelation, fence chan struct{}) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	close(fence)
+	if r.corr == corr {
+		r.retireStartLocked()
+	}
 }
 
 func (r *instanceRuntime) Generation() uint64 {
@@ -272,6 +299,7 @@ func (r *instanceRuntime) SafetyQuarantined() bool {
 func (r *instanceRuntime) FenceWithdrawal() {
 	r.mu.Lock()
 	inst, track := r.inst, r.track
+	r.retireStartLocked()
 	r.cancelMonitoringLocked()
 	r.mu.Unlock()
 	if track != nil {
@@ -319,6 +347,15 @@ func (r *instanceRuntime) Start(ctx context.Context) (uint64, error) {
 	track := newTracker()
 	r.mu.Lock()
 	r.inst, r.track = inst, track
+	var nativeStart NativeStart
+	if r.admission != nil && r.corr == corr {
+		select {
+		case <-r.admissionFence:
+		default:
+			nativeStart = NativeStart{InstanceID: corr.InstanceID, Epoch: corr.Epoch, HostGeneration: corr.Generation, token: new(byte)}
+			r.nativeStart = nativeStart
+		}
+	}
 	r.mu.Unlock()
 	tracked := trackedSession{Session: session, track: track}
 	var startSession driver.Session = tracked
@@ -332,7 +369,11 @@ func (r *instanceRuntime) Start(ctx context.Context) (uint64, error) {
 			startSession = trackedIdentityObservationSession{trackedObservationSession: withObservation, identity: identity}
 		}
 	}
-	if err := inst.Start(ctx, startSession); err != nil {
+	startCtx := ctx
+	if nativeStart.token != nil {
+		startCtx = context.WithValue(ctx, nativeStartKey{}, nativeStart)
+	}
+	if err := inst.Start(startCtx, startSession); err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), defaultLateRetireTimeout)
 		defer cancel()
 		_ = r.Stop(cleanupCtx)
@@ -352,6 +393,10 @@ func (r *instanceRuntime) Start(ctx context.Context) (uint64, error) {
 	r.generation++
 	r.revision++
 	generation := r.generation
+	if nativeStart.token != nil && r.nativeStart == nativeStart {
+		r.startGeneration = generation
+		r.admission.record(NativeStarted, nativeStart)
+	}
 	r.mu.Unlock()
 	return generation, nil
 }
@@ -378,6 +423,7 @@ func (r *instanceRuntime) Stop(ctx context.Context) error {
 	defer r.stopMu.Unlock()
 	r.mu.Lock()
 	inst, track, monitor := r.inst, r.track, r.monitor
+	r.retireStartLocked()
 	r.cancelMonitoringLocked()
 	r.inst, r.track = nil, nil
 	r.mu.Unlock()
@@ -428,10 +474,14 @@ func (r *instanceRuntime) withdrawFailed(corr LifecycleCorrelation) error {
 // only once its staged publications are committed or aborted.
 func (r *instanceRuntime) holdAdmission(ctx context.Context, _ AdmissionHold) error {
 	r.mu.Lock()
-	track := r.track
+	track, signal, corr := r.track, r.signal, r.corr
 	r.mu.Unlock()
 	if track == nil {
 		return nil
 	}
-	return track.waitIdle(ctx)
+	err := track.waitIdle(ctx, signal)
+	if errors.Is(err, errHeldProviderLoss) {
+		return &heldProviderLoss{runtime: r, corr: corr, failure: r.providerFailure()}
+	}
+	return err
 }
