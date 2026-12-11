@@ -2,9 +2,20 @@ package life
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
+
+var errHeldProviderLoss = errors.New("provider lost during admission hold")
+
+type heldProviderLoss struct {
+	runtime *instanceRuntime
+	corr    LifecycleCorrelation
+	failure Failure
+}
+
+func (*heldProviderLoss) Error() string { return errHeldProviderLoss.Error() }
 
 type providerMonitor struct {
 	generation uint64
@@ -36,12 +47,9 @@ func (r *instanceRuntime) BindCorrelation(corr Correlation) {
 		case <-ctx.Done():
 		case <-signal:
 			if ctx.Err() == nil {
-				failure := Failure{Reason: Reason{Code: ReasonProviderUnavailable}}
-				if policy := r.plan.RetryPolicy; policy.Budget > 0 || policy.Persistent.Enabled {
-					failure.Reason = Reason{Code: ReasonDependencyUnavailable, Retryable: true}
-					if source, ok := inst.(driver.TerminalFailureDetailSource); ok {
-						failure.Detail = driverFailureDetail(source.TerminalFailureDetail())
-					}
+				failure := r.providerFailure()
+				if source, ok := inst.(driver.TerminalFailureDetailSource); ok && failure.Reason.Retryable {
+					failure.Detail = driverFailureDetail(source.TerminalFailureDetail())
 				}
 				monitor.reported = r.manager.ReportFailure(string(r.id), corr, failure)
 				if monitor.reported && failure.Reason.Retryable {
@@ -53,6 +61,13 @@ func (r *instanceRuntime) BindCorrelation(corr Correlation) {
 			}
 		}
 	}()
+}
+
+func (r *instanceRuntime) providerFailure() Failure {
+	if policy := r.plan.RetryPolicy; policy.Budget <= 0 && !policy.Persistent.Enabled {
+		return Failure{Reason: Reason{Code: ReasonProviderUnavailable}}
+	}
+	return Failure{Reason: Reason{Code: ReasonDependencyUnavailable, Retryable: true}}
 }
 
 func (r *instanceRuntime) cancelMonitoringLocked() {

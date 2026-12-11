@@ -467,7 +467,8 @@ func matches(selected []driver.Factory, kind driver.DriverKind) bool {
 // as kind/instance.
 func (s *Site) Unmatched() []string { return append([]string(nil), s.unmatched...) }
 
-// Start restores committed publication and starts the instances.
+// Start restores committed publication and starts the instances. An embedding
+// host can opt into native admission evidence with life.WithAdmissionObservation.
 func (s *Site) Start(ctx context.Context) error { return s.rt.Start(ctx) }
 
 // WaitInitial waits for the first publications.

@@ -351,11 +351,14 @@ type managedDriver struct {
 	retryToken        uint64
 	retryCancel       context.CancelFunc
 	retryNeedsReplace bool
-	needsReplace      bool
-	activeAttempt     *attemptControl
-	hooks             LifecycleHooks
-	hooksBound        bool
-	changed           chan struct{}
+	// A provider loss while held lets the outer lifetime follow a finite
+	// native retry as it does for a loss after RUNNING.
+	heldProviderLoss bool
+	needsReplace     bool
+	activeAttempt    *attemptControl
+	hooks            LifecycleHooks
+	hooksBound       bool
+	changed          chan struct{}
 }
 
 type attemptControl struct {
@@ -464,13 +467,18 @@ func (manager *Manager) BindHooks(id string, hooks LifecycleHooks) error {
 // that is closed at the driver's next observed transition. It never blocks
 // on a lifecycle operation.
 func (manager *Manager) Watch(id string) (Snapshot, <-chan struct{}, bool) {
+	snapshot, changed, ok, _ := manager.watch(id)
+	return snapshot, changed, ok
+}
+
+func (manager *Manager) watch(id string) (Snapshot, <-chan struct{}, bool, bool) {
 	driver := manager.drivers[id]
 	if driver == nil {
-		return Snapshot{}, nil, false
+		return Snapshot{}, nil, false, false
 	}
 	driver.mu.RLock()
 	defer driver.mu.RUnlock()
-	return driver.snapshotLocked(), driver.changed, true
+	return driver.snapshotLocked(), driver.changed, true, driver.heldProviderLoss
 }
 
 func (driver *managedDriver) currentHooks() LifecycleHooks {
@@ -869,6 +877,19 @@ func (manager *Manager) startAttempt(ctx context.Context, driver *managedDriver,
 // ordinary classification, so any retry stays manager-owned and constructs
 // afresh (nothing remains open to replace).
 func (manager *Manager) retireHeldAdmission(driver *managedDriver, control *attemptControl, operation, generation uint64, holdErr error) CloseClass {
+	loss, lost := holdErr.(*heldProviderLoss)
+	if lost {
+		driver.mu.Lock()
+		if manager.closed.Load() || driver.activeOperation != operation || driver.desired != DesiredRunning {
+			driver.mu.Unlock()
+			return manager.retireSupersededAdmission(driver, generation, operation)
+		}
+		if recorder, ok := driver.cfg.Runtime.(nativeAdmissionRecorder); ok {
+			recorder.recordStartLoss(generation)
+		}
+		manager.fenceWithdrawalLocked(driver)
+		driver.mu.Unlock()
+	}
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), manager.lateRetireTimeout)
 	err := driver.cfg.Runtime.Stop(cleanupCtx)
 	cancel()
@@ -885,6 +906,10 @@ func (manager *Manager) retireHeldAdmission(driver *managedDriver, control *atte
 		report.Observed, report.Reason = driver.observed, driver.reason
 		driver.mu.Unlock()
 	} else {
+		if lost {
+			// Retain the withdrawal for a later start or stop if it fails.
+			_ = loss.runtime.withdrawFailed(loss.corr)
+		}
 		manager.finishAttempt(driver, control, operation, 0, holdErr, false)
 		driver.mu.RLock()
 		report.Observed, report.Reason = driver.observed, driver.reason
@@ -968,7 +993,14 @@ func (manager *Manager) finishAttempt(driver *managedDriver, control *attemptCon
 		if activator, ok := driver.cfg.Runtime.(correlationActivator); ok {
 			activator.ActivateCorrelation(bindCorrelation)
 		}
-		manager.transitionLocked(driver, ObservedRunning, Reason{Code: ReasonNone}, nil, driver.cfg.Capabilities)
+		at := manager.now()
+		if recorder, ok := driver.cfg.Runtime.(nativeAdmissionRecorder); ok {
+			recorder.commitStartAdmission(generation, func() {
+				driver.transitionLocked(ObservedRunning, Reason{Code: ReasonNone}, nil, driver.cfg.Capabilities, at)
+			})
+		} else {
+			driver.transitionLocked(ObservedRunning, Reason{Code: ReasonNone}, nil, driver.cfg.Capabilities, at)
+		}
 		return
 	}
 	if errors.Is(err, ErrSafetyQuarantined) || driver.runtimeQuarantined() {
@@ -977,15 +1009,22 @@ func (manager *Manager) finishAttempt(driver *managedDriver, control *attemptCon
 		manager.transitionLocked(driver, ObservedFailed, Reason{Code: ReasonCloseUnconfirmed}, nil, nil)
 		return
 	}
-	failure := manager.classify(driver, err)
-	if errors.Is(err, ErrUnavailable) {
+	var failure Failure
+	loss, lost := err.(*heldProviderLoss)
+	switch {
+	case lost:
+		failure = loss.failure
+	case errors.Is(err, ErrUnavailable):
 		failure = Failure{Reason: Reason{Code: ReasonProviderUnavailable}}
+	default:
+		failure = manager.classify(driver, err)
 	}
 	if replace {
 		driver.needsReplace = true
 	}
 	if failure.Reason.Retryable && driver.retryContinuesLocked() {
 		manager.scheduleRetryLocked(driver, operation, replace, failure.Detail)
+		driver.heldProviderLoss = lost
 		return
 	}
 	if failure.Reason.Retryable {
@@ -1106,12 +1145,17 @@ func (driver *managedDriver) nextOperationLocked() uint64 {
 }
 
 func (manager *Manager) transitionLocked(driver *managedDriver, observed ObservedState, reason Reason, retry *RetrySnapshot, effective []Capability) {
+	driver.transitionLocked(observed, reason, retry, effective, manager.now())
+}
+
+func (driver *managedDriver) transitionLocked(observed ObservedState, reason Reason, retry *RetrySnapshot, effective []Capability, at time.Time) {
 	driver.observed = observed
 	driver.reason = normalizeReason(reason)
 	driver.retry = retry
+	driver.heldProviderLoss = false
 	driver.effective = normalizeCapabilities(effective)
 	driver.revision++
-	driver.changedAt = manager.now()
+	driver.changedAt = at
 	close(driver.changed)
 	driver.changed = make(chan struct{})
 }
@@ -1165,6 +1209,9 @@ func (manager *Manager) ReportFailure(id string, correlation Correlation, failur
 		return false
 	}
 	operation := driver.nextOperationLocked()
+	if recorder, ok := driver.cfg.Runtime.(nativeAdmissionRecorder); ok {
+		recorder.recordStartLoss(correlation.Generation)
+	}
 	// Failure withdrawal has the same generation-local admission boundary as
 	// explicit Stop/Replace. The hook is non-blocking by contract and runs
 	// before BACKOFF/FAILED becomes observable; resource drain remains the

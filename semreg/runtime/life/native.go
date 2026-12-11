@@ -34,9 +34,9 @@ type NativeObservation struct {
 }
 
 // RecoveringStart is the Start outcome of an executor whose native lifecycle
-// owner took the opening generation into its own persistent recovery: the
-// first attempt failed for a retryable reason, and the owner keeps retrying
-// under its own schedule while the driver is desired RUNNING. The service
+// owner took the opening generation into its own recovery: a persistent
+// start failure or a provider loss during the admission hold left a native
+// retry scheduled while the driver is desired RUNNING. The service
 // admits the generation as it admits a RUNNING one, so its cleanup
 // obligations pass to the admitted generation and a later STOP or RESTART
 // withdraws it. It publishes Observation instead of RUNNING. The owner's

@@ -170,6 +170,13 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if observation, _ := ctx.Value(admissionObservationKey{}).(*AdmissionObservation); observation != nil {
+		for _, sv := range s.byID {
+			sv.runtime.mu.Lock()
+			sv.runtime.admission = observation
+			sv.runtime.mu.Unlock()
+		}
+	}
 	err = s.service.Start(ctx)
 	if err != nil && !s.service.running() {
 		return err
