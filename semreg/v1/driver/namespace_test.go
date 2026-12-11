@@ -51,7 +51,11 @@ func TestNamespaceMemberKeyAndMember(t *testing.T) {
 
 func TestNativeRegistrySignaturesAndSpecs(t *testing.T) {
 	native := &syntheticNative{}
-	var registry driver.NativeRegistry = native
+	var session driver.Session = &syntheticSession{native: native}
+	registry := session.Native()
+	if _, ok := registry.(driver.ObservedNativeRegistry); ok {
+		t.Fatal("scalar-only registry exposes the optional observation port")
+	}
 	if root := registry.Root(); root.Validate() != nil {
 		t.Errorf("root = %+v is not a valid node reference", root)
 	}
