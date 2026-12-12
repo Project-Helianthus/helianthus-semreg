@@ -225,14 +225,21 @@ func TestHostNativeAdmissionCorrelatesExactStartAcrossRecoveries(t *testing.T) {
 			want = append(want, life.AdmissionEvent{Kind: kind, Start: byCallback[attempts[index].callback]})
 		}
 	}
-	appendEvents(0, life.NativeStarted, life.NativeAdmitted, life.NativeLost, life.NativeRetired)
-	appendEvents(1, life.NativeStarted, life.NativeAdmitted, life.NativeLost, life.NativeRetired)
-	appendEvents(2, life.NativeStarted, life.NativeLost, life.NativeRetired)
-	if len(initialPage.Events) <= len(want) || initialPage.Events[len(want)].NextAttemptUTC.IsZero() {
-		t.Fatalf("failed replacement did not retain its schedule: %+v", initialPage)
+	appendSchedule := func(index, ordinal int) {
+		t.Helper()
+		if len(initialPage.Events) <= len(want) || initialPage.Events[len(want)].NextAttemptUTC.IsZero() {
+			t.Fatalf("start %d did not retain its schedule: %+v", index, initialPage)
+		}
+		want = append(want, life.AdmissionEvent{Kind: life.NativeRetryScheduled, Start: byCallback[attempts[index].callback],
+			NextAttempt: ordinal, NextAttemptUTC: initialPage.Events[len(want)].NextAttemptUTC})
 	}
-	want = append(want, life.AdmissionEvent{Kind: life.NativeRetryScheduled, Start: byCallback[attempts[3].callback],
-		NextAttempt: 3, NextAttemptUTC: initialPage.Events[len(want)].NextAttemptUTC})
+	appendEvents(0, life.NativeStarted, life.NativeAdmitted, life.NativeLost, life.NativeRetired)
+	appendSchedule(0, 1)
+	appendEvents(1, life.NativeStarted, life.NativeAdmitted, life.NativeLost, life.NativeRetired)
+	appendSchedule(1, 1)
+	appendEvents(2, life.NativeStarted, life.NativeLost, life.NativeRetired)
+	appendSchedule(2, 2)
+	appendSchedule(3, 3)
 	appendEvents(4, life.NativeStarted, life.NativeAdmitted)
 	if initialPage.Gap || !reflect.DeepEqual(initialPage.Events, want) {
 		t.Fatalf("initial evidence = %s, want %s", admissionEventSummary(initialPage.Events, byCallback), admissionEventSummary(want, byCallback))

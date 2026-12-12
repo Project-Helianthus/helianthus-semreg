@@ -325,14 +325,14 @@ func (r *instanceRuntime) Replace(ctx context.Context) (uint64, error) {
 	return generation, err
 }
 
-// failedNativeStart carries the invocation identity after Stop clears the
-// runtime's native work. Only the manager attempt that made the call gets it.
-type failedNativeStart struct {
+// nativeRetryOrigin carries the start identity and outer correlation through
+// retirement to the manager decision that may commit a retry.
+type nativeRetryOrigin struct {
 	corr  LifecycleCorrelation
 	start NativeStart
 }
 
-func (r *instanceRuntime) startNative(ctx context.Context, replace bool) (uint64, *failedNativeStart, error) {
+func (r *instanceRuntime) startNative(ctx context.Context, replace bool) (uint64, *nativeRetryOrigin, error) {
 	if replace {
 		r.mu.Lock()
 		corr := r.corr
@@ -410,7 +410,7 @@ func (r *instanceRuntime) startNative(ctx context.Context, replace bool) (uint64
 		if werr := r.withdrawFailed(corr); werr != nil {
 			err = errors.Join(err, werr)
 		}
-		return 0, &failedNativeStart{corr: corr, start: nativeStart}, err
+		return 0, &nativeRetryOrigin{corr: corr, start: nativeStart}, err
 	}
 	var signal <-chan struct{}
 	if source, ok := inst.(driver.TerminalFailureSource); ok {
