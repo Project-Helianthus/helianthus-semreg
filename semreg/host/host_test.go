@@ -1131,13 +1131,37 @@ func TestUnmatchedKindIsReportedAndStoppedInstanceStaysUnconstructed(t *testing.
 	}
 	first := openStarted(t, cfg, newSynthFactory(clock))
 	ref := life.Ref{Driver: kindPlain, Instance: "plain.a"}
+	peerRef := life.Ref{Driver: kindPlain, Instance: "plain.b"}
 	status, err := first.Snapshot(ref)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := first.SetDesired(ctx, ref, life.MethodStop, status.DesiredRevision); err != nil {
+	initialPeer, err := first.Snapshot(peerRef)
+	if err != nil {
 		t.Fatal(err)
 	}
+	// The first STOP allocates the next revision after both seeded intents.
+	wantStop := life.DesiredView{
+		DesiredState:    life.DesiredStopped,
+		DesiredRevision: max(status.DesiredRevision, initialPeer.DesiredRevision) + 1,
+	}
+	// WaitInitial sees the published view before the decision guard may be
+	// released. Keep the original revision on every attempt to admit STOP.
+	waitForHost(t, "STOP acceptance after initial publication", func() bool {
+		accepted, err := first.SetDesired(ctx, ref, life.MethodStop, status.DesiredRevision)
+		if err != nil {
+			var refusal *life.Refusal
+			if errors.As(err, &refusal) && refusal.Code == life.RefusalTransitionBusy && refusal.Row == 8 &&
+				refusal.Reason == "previous decision outcome is being resolved" {
+				return false
+			}
+			t.Fatalf("STOP at desired revision %d: %v", status.DesiredRevision, err)
+		}
+		if accepted != wantStop {
+			t.Fatalf("accepted STOP = %+v, want %+v", accepted, wantStop)
+		}
+		return true
+	})
 	if err := first.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -1155,10 +1179,10 @@ func TestUnmatchedKindIsReportedAndStoppedInstanceStaysUnconstructed(t *testing.
 		t.Fatalf("constructed %q: the persisted STOP stays unconstructed and the peer starts", constructed)
 	}
 	stopped, err := second.Snapshot(ref)
-	if err != nil || stopped.DesiredState != life.DesiredStopped {
-		t.Fatalf("plain.a %+v %v", stopped, err)
+	if err != nil || stopped.DesiredState != wantStop.DesiredState || stopped.DesiredRevision != wantStop.DesiredRevision {
+		t.Fatalf("plain.a %+v (%v), want desired state and revision %+v", stopped, err, wantStop)
 	}
-	peer, err := second.Snapshot(life.Ref{Driver: kindPlain, Instance: "plain.b"})
+	peer, err := second.Snapshot(peerRef)
 	if err != nil || peer.ObservedState != life.ObservedRunning {
 		t.Fatalf("plain.b %+v %v", peer, err)
 	}
