@@ -3,6 +3,7 @@ package life
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 // NativeStart identifies one invocation of a managed driver's Start. Replacements
@@ -40,12 +41,19 @@ const (
 	NativeLost AdmissionEventKind = "LOST"
 	// NativeRetired records fencing of the start. Close proof is separate.
 	NativeRetired AdmissionEventKind = "RETIRED"
+	// NativeRetryScheduled records a committed retry after a failed Instance.Start.
+	// It remains evidence of the decision if the retry is later canceled.
+	NativeRetryScheduled AdmissionEventKind = "RETRY_SCHEDULED"
 )
 
 // AdmissionEvent is one process-local decision concerning Start.
 type AdmissionEvent struct {
 	Kind  AdmissionEventKind
 	Start NativeStart
+	// NextAttempt and NextAttemptUTC are the retry ordinal and due time.
+	// They are set only for NativeRetryScheduled.
+	NextAttempt    int
+	NextAttemptUTC time.Time
 }
 
 // AdmissionPage is the ordered evidence after a reader's previous cursor.
@@ -97,10 +105,10 @@ func (o *AdmissionObservation) Read(after uint64) AdmissionPage {
 	return page
 }
 
-func (o *AdmissionObservation) record(kind AdmissionEventKind, start NativeStart) {
+func (o *AdmissionObservation) record(event AdmissionEvent) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.events[o.last%uint64(len(o.events))] = AdmissionEvent{Kind: kind, Start: start}
+	o.events[o.last%uint64(len(o.events))] = event
 	o.last++
 	if o.changed != nil {
 		close(o.changed)
@@ -132,13 +140,13 @@ func (r *instanceRuntime) recordStartLoss(generation uint64) {
 
 func (r *instanceRuntime) recordStartDecisionLocked(kind AdmissionEventKind, generation uint64) {
 	if r.startGeneration != 0 && r.startGeneration == generation {
-		r.admission.record(kind, r.nativeStart)
+		r.admission.record(AdmissionEvent{Kind: kind, Start: r.nativeStart})
 	}
 }
 
 func (r *instanceRuntime) retireStartLocked() {
 	if r.startGeneration != 0 {
-		r.admission.record(NativeRetired, r.nativeStart)
+		r.admission.record(AdmissionEvent{Kind: NativeRetired, Start: r.nativeStart})
 	}
 	r.startGeneration = 0
 	r.nativeStart = NativeStart{}

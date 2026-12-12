@@ -812,15 +812,18 @@ func (manager *Manager) startAttempt(ctx context.Context, driver *managedDriver,
 	}()
 
 	if driver.cfg.Runtime == nil {
-		manager.finishAttempt(driver, control, operation, 0, errors.New("provider unavailable"), replace)
+		manager.finishAttempt(driver, control, operation, 0, errors.New("provider unavailable"), replace, nil)
 		return
 	}
 	var generation uint64
+	var failedStart *failedNativeStart
 	var err error
 	driver.mu.Lock()
 	control.constructing = true
 	driver.mu.Unlock()
-	if replace {
+	if runtime, ok := driver.cfg.Runtime.(*instanceRuntime); ok {
+		generation, failedStart, err = runtime.startNative(attemptCtx, replace)
+	} else if replace {
 		generation, err = driver.cfg.Runtime.Replace(attemptCtx)
 	} else {
 		generation, err = driver.cfg.Runtime.Start(attemptCtx)
@@ -867,7 +870,7 @@ func (manager *Manager) startAttempt(ctx context.Context, driver *managedDriver,
 			}
 		}
 	}
-	manager.finishAttempt(driver, control, operation, generation, err, replace)
+	manager.finishAttempt(driver, control, operation, generation, err, replace, failedStart)
 }
 
 // retireHeldAdmission retires a constructed generation whose admission hold
@@ -910,7 +913,7 @@ func (manager *Manager) retireHeldAdmission(driver *managedDriver, control *atte
 			// Retain the withdrawal for a later start or stop if it fails.
 			_ = loss.runtime.withdrawFailed(loss.corr)
 		}
-		manager.finishAttempt(driver, control, operation, 0, holdErr, false)
+		manager.finishAttempt(driver, control, operation, 0, holdErr, false, nil)
 		driver.mu.RLock()
 		report.Observed, report.Reason = driver.observed, driver.reason
 		driver.mu.RUnlock()
@@ -959,7 +962,7 @@ func (manager *Manager) retireSupersededAdmission(driver *managedDriver, generat
 	return report.Class
 }
 
-func (manager *Manager) finishAttempt(driver *managedDriver, control *attemptControl, operation, generation uint64, err error, replace bool) {
+func (manager *Manager) finishAttempt(driver *managedDriver, control *attemptControl, operation, generation uint64, err error, replace bool, failedStart *failedNativeStart) {
 	driver.mu.Lock()
 	var bindCorrelation Correlation
 	defer func() {
@@ -1023,7 +1026,7 @@ func (manager *Manager) finishAttempt(driver *managedDriver, control *attemptCon
 		driver.needsReplace = true
 	}
 	if failure.Reason.Retryable && driver.retryContinuesLocked() {
-		manager.scheduleRetryLocked(driver, operation, replace, failure.Detail)
+		manager.scheduleRetryLocked(driver, operation, replace, failure.Detail, failedStart)
 		driver.heldProviderLoss = lost
 		return
 	}
@@ -1066,7 +1069,24 @@ func (manager *Manager) nextRetryDelay(driver *managedDriver) time.Duration {
 	return retryDelay(persistent, index, manager.jitter)
 }
 
-func (manager *Manager) scheduleRetryLocked(driver *managedDriver, operation uint64, replace bool, detail FailureDetail) {
+func (manager *Manager) scheduleRetryLocked(driver *managedDriver, operation uint64, replace bool, detail FailureDetail, failedStart *failedNativeStart) {
+	var journal *AdmissionObservation
+	if failedStart != nil {
+		runtime := driver.cfg.Runtime.(*instanceRuntime)
+		runtime.mu.Lock()
+		defer runtime.mu.Unlock()
+		// The operation is guarded by driver.mu. The outer lifetime has its
+		// own fence, which can close before the stop reaches the manager.
+		if runtime.corr != failedStart.corr {
+			return
+		}
+		select {
+		case <-runtime.admissionFence:
+			return
+		default:
+		}
+		journal = runtime.admission
+	}
 	remaining := driver.retryRemaining
 	delay := manager.nextRetryDelay(driver)
 	driver.retrySeries++
@@ -1082,6 +1102,10 @@ func (manager *Manager) scheduleRetryLocked(driver *managedDriver, operation uin
 		cancel()
 		driver.retryCancel = nil
 		return
+	}
+	if journal != nil && failedStart.start.token != nil {
+		journal.record(AdmissionEvent{Kind: NativeRetryScheduled, Start: failedStart.start,
+			NextAttempt: retry.Attempt, NextAttemptUTC: retry.NotBeforeUTC.UTC()})
 	}
 	go manager.runRetry(retryCtx, driver, operation, token, delay)
 }
@@ -1221,7 +1245,7 @@ func (manager *Manager) ReportFailure(id string, correlation Correlation, failur
 	driver.resetRetryLocked()
 	if failure.Reason.Retryable {
 		if driver.retryContinuesLocked() {
-			manager.scheduleRetryLocked(driver, operation, true, failure.Detail)
+			manager.scheduleRetryLocked(driver, operation, true, failure.Detail, nil)
 			return true
 		}
 		failure.Reason = Reason{Code: ReasonRetryExhausted}
