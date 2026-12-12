@@ -41,7 +41,8 @@ const (
 	NativeLost AdmissionEventKind = "LOST"
 	// NativeRetired records fencing of the start. Close proof is separate.
 	NativeRetired AdmissionEventKind = "RETIRED"
-	// NativeRetryScheduled records a committed retry after a failed Instance.Start.
+	// NativeRetryScheduled records a committed retry after a failed Instance.Start
+	// or accepted provider loss.
 	// It remains evidence of the decision if the retry is later canceled.
 	NativeRetryScheduled AdmissionEventKind = "RETRY_SCHEDULED"
 )
@@ -120,7 +121,7 @@ func (o *AdmissionObservation) record(event AdmissionEvent) {
 // implementations record evidence without handing control to an observer.
 type nativeAdmissionRecorder interface {
 	commitStartAdmission(uint64, func())
-	recordStartLoss(uint64)
+	recordStartLoss(uint64) *nativeRetryOrigin
 }
 
 func (r *instanceRuntime) commitStartAdmission(generation uint64, commit func()) {
@@ -132,16 +133,19 @@ func (r *instanceRuntime) commitStartAdmission(generation uint64, commit func())
 	r.recordStartDecisionLocked(NativeAdmitted, generation)
 }
 
-func (r *instanceRuntime) recordStartLoss(generation uint64) {
+func (r *instanceRuntime) recordStartLoss(generation uint64) *nativeRetryOrigin {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.recordStartDecisionLocked(NativeLost, generation)
+	// The lifetime guard also applies when observation is disabled.
+	return &nativeRetryOrigin{corr: r.corr, start: r.recordStartDecisionLocked(NativeLost, generation)}
 }
 
-func (r *instanceRuntime) recordStartDecisionLocked(kind AdmissionEventKind, generation uint64) {
+func (r *instanceRuntime) recordStartDecisionLocked(kind AdmissionEventKind, generation uint64) NativeStart {
 	if r.startGeneration != 0 && r.startGeneration == generation {
 		r.admission.record(AdmissionEvent{Kind: kind, Start: r.nativeStart})
+		return r.nativeStart
 	}
+	return NativeStart{}
 }
 
 func (r *instanceRuntime) retireStartLocked() {

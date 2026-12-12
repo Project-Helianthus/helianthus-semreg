@@ -143,15 +143,18 @@ func TestAdmissionObservationHeldLossKeepsFiniteNativeRetry(t *testing.T) {
 	}
 	assertProviderBackoff(t, r, 1, providerRetryDelay)
 	waiting, _ := r.sup.manager.Snapshot(id)
-	if waiting.Generation != 0 || len(waiting.EffectiveCapabilities) != 0 {
+	if waiting.Generation != 0 || len(waiting.EffectiveCapabilities) != 0 || waiting.Retry == nil {
 		t.Fatalf("held start reached admission: %+v", waiting)
 	}
 	page := observation.Read(0)
-	if page.Gap || len(page.Events) != 3 {
+	if page.Gap || len(page.Events) != 4 {
 		t.Fatalf("refused admission evidence = %+v", page)
 	}
 	start := page.Events[0].Start
-	want := []AdmissionEvent{{Kind: NativeStarted, Start: start}, {Kind: NativeLost, Start: start}, {Kind: NativeRetired, Start: start}}
+	want := []AdmissionEvent{
+		{Kind: NativeStarted, Start: start}, {Kind: NativeLost, Start: start}, {Kind: NativeRetired, Start: start},
+		{Kind: NativeRetryScheduled, Start: start, NextAttempt: waiting.Retry.Attempt, NextAttemptUTC: waiting.Retry.NotBeforeUTC.UTC()},
+	}
 	if !reflect.DeepEqual(page.Events, want) {
 		t.Fatalf("refused admission evidence = %+v, want %+v", page.Events, want)
 	}
