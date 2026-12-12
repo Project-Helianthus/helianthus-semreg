@@ -69,18 +69,19 @@ func (a *admissionAttempt) Stop(ctx context.Context) driver.CloseReport {
 }
 
 type admissionFactory struct {
-	attempts chan *admissionAttempt
+	attempts   chan *admissionAttempt
+	retryDelay time.Duration
 }
 
 func (*admissionFactory) Descriptor() driver.Descriptor {
 	return driver.Descriptor{Kinds: []driver.DriverKind{admissionKind}}
 }
 
-func (*admissionFactory) Plan(cfg driver.Config) ([]driver.InstancePlan, error) {
+func (f *admissionFactory) Plan(cfg driver.Config) ([]driver.InstancePlan, error) {
 	return []driver.InstancePlan{{
 		Driver: admissionKind, Instance: driver.InstanceKey(cfg.Instance),
 		RetryPolicy: driver.RetryPolicy{JitterRatio: -1, Persistent: driver.PersistentRetry{
-			Enabled: true, InitialDelay: 10 * time.Millisecond, MaxDelay: 20 * time.Millisecond,
+			Enabled: true, InitialDelay: f.retryDelay, MaxDelay: 2 * f.retryDelay,
 		}},
 	}}, nil
 }
@@ -101,7 +102,12 @@ func (admissionRetryError) Retryable() bool { return true }
 
 func openAdmissionHost(t *testing.T, ctx context.Context, callbacks ...int) (*Site, []*admissionAttempt, life.Ref) {
 	t.Helper()
-	factory := &admissionFactory{attempts: make(chan *admissionAttempt, len(callbacks))}
+	return openAdmissionHostWithRetry(t, ctx, 10*time.Millisecond, callbacks...)
+}
+
+func openAdmissionHostWithRetry(t *testing.T, ctx context.Context, delay time.Duration, callbacks ...int) (*Site, []*admissionAttempt, life.Ref) {
+	t.Helper()
+	factory := &admissionFactory{attempts: make(chan *admissionAttempt, len(callbacks)), retryDelay: delay}
 	attempts := make([]*admissionAttempt, 0, len(callbacks))
 	for _, callback := range callbacks {
 		attempt := &admissionAttempt{
@@ -222,6 +228,11 @@ func TestHostNativeAdmissionCorrelatesExactStartAcrossRecoveries(t *testing.T) {
 	appendEvents(0, life.NativeStarted, life.NativeAdmitted, life.NativeLost, life.NativeRetired)
 	appendEvents(1, life.NativeStarted, life.NativeAdmitted, life.NativeLost, life.NativeRetired)
 	appendEvents(2, life.NativeStarted, life.NativeLost, life.NativeRetired)
+	if len(initialPage.Events) <= len(want) || initialPage.Events[len(want)].NextAttemptUTC.IsZero() {
+		t.Fatalf("failed replacement did not retain its schedule: %+v", initialPage)
+	}
+	want = append(want, life.AdmissionEvent{Kind: life.NativeRetryScheduled, Start: byCallback[attempts[3].callback],
+		NextAttempt: 3, NextAttemptUTC: initialPage.Events[len(want)].NextAttemptUTC})
 	appendEvents(4, life.NativeStarted, life.NativeAdmitted)
 	if initialPage.Gap || !reflect.DeepEqual(initialPage.Events, want) {
 		t.Fatalf("initial evidence = %s, want %s", admissionEventSummary(initialPage.Events, byCallback), admissionEventSummary(want, byCallback))

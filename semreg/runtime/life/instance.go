@@ -314,13 +314,43 @@ func (r *instanceRuntime) FenceWithdrawal() {
 // leaves nothing open: a partially started instance is stopped, and an
 // unconfirmed close quarantines the runtime.
 func (r *instanceRuntime) Start(ctx context.Context) (uint64, error) {
+	generation, _, err := r.startNative(ctx, false)
+	return generation, err
+}
+
+// Replace closes the current instance and withdraws what its generation
+// registered, then starts a new native generation.
+func (r *instanceRuntime) Replace(ctx context.Context) (uint64, error) {
+	generation, _, err := r.startNative(ctx, true)
+	return generation, err
+}
+
+// failedNativeStart carries the invocation identity after Stop clears the
+// runtime's native work. Only the manager attempt that made the call gets it.
+type failedNativeStart struct {
+	corr  LifecycleCorrelation
+	start NativeStart
+}
+
+func (r *instanceRuntime) startNative(ctx context.Context, replace bool) (uint64, *failedNativeStart, error) {
+	if replace {
+		r.mu.Lock()
+		corr := r.corr
+		r.mu.Unlock()
+		if err := r.Stop(ctx); err != nil {
+			return 0, nil, err
+		}
+		if err := r.pub.Withdraw(ctx, corr); err != nil {
+			return 0, nil, err
+		}
+	}
 	r.mu.Lock()
 	corr := r.corr
 	pending, hasPending := r.pending, r.hasPending
 	r.mu.Unlock()
 	if hasPending {
 		if err := r.pub.Withdraw(ctx, pending); err != nil {
-			return 0, &withdrawPendingError{err: err}
+			return 0, nil, &withdrawPendingError{err: err}
 		}
 		r.mu.Lock()
 		if r.hasPending && r.pending == pending {
@@ -330,10 +360,10 @@ func (r *instanceRuntime) Start(ctx context.Context) (uint64, error) {
 	}
 	inst, err := r.factory.Construct(ctx, r.plan)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if inst == nil {
-		return 0, errors.New("life: the factory constructed no instance")
+		return 0, nil, errors.New("life: the factory constructed no instance")
 	}
 	session, err := r.pub.OpenSession(ctx, corr)
 	if err != nil {
@@ -342,7 +372,7 @@ func (r *instanceRuntime) Start(ctx context.Context) (uint64, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), defaultLateRetireTimeout)
 		defer cancel()
 		_ = r.closeInstance(ctx, inst)
-		return 0, err
+		return 0, nil, err
 	}
 	track := newTracker()
 	r.mu.Lock()
@@ -378,9 +408,9 @@ func (r *instanceRuntime) Start(ctx context.Context) (uint64, error) {
 		defer cancel()
 		_ = r.Stop(cleanupCtx)
 		if werr := r.withdrawFailed(corr); werr != nil {
-			return 0, errors.Join(err, werr)
+			err = errors.Join(err, werr)
 		}
-		return 0, err
+		return 0, &failedNativeStart{corr: corr, start: nativeStart}, err
 	}
 	var signal <-chan struct{}
 	if source, ok := inst.(driver.TerminalFailureSource); ok {
@@ -395,25 +425,10 @@ func (r *instanceRuntime) Start(ctx context.Context) (uint64, error) {
 	generation := r.generation
 	if nativeStart.token != nil && r.nativeStart == nativeStart {
 		r.startGeneration = generation
-		r.admission.record(NativeStarted, nativeStart)
+		r.admission.record(AdmissionEvent{Kind: NativeStarted, Start: nativeStart})
 	}
 	r.mu.Unlock()
-	return generation, nil
-}
-
-// Replace closes the current instance and withdraws what its generation
-// registered, then starts a new native generation.
-func (r *instanceRuntime) Replace(ctx context.Context) (uint64, error) {
-	r.mu.Lock()
-	corr := r.corr
-	r.mu.Unlock()
-	if err := r.Stop(ctx); err != nil {
-		return 0, err
-	}
-	if err := r.pub.Withdraw(ctx, corr); err != nil {
-		return 0, err
-	}
-	return r.Start(ctx)
+	return generation, nil, nil
 }
 
 // Stop stops the current instance. An unconfirmed close quarantines the

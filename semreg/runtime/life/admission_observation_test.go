@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
@@ -12,23 +13,24 @@ func TestAdmissionObservationReadGapAndDetachedEvents(t *testing.T) {
 	var observation AdmissionObservation
 	start := NativeStart{InstanceID: "one", Epoch: "epoch.one", HostGeneration: 1, token: new(byte)}
 	empty := observation.Read(0)
-	observation.record(NativeStarted, start)
+	scheduled := AdmissionEvent{Kind: NativeRetryScheduled, Start: start, NextAttempt: 1, NextAttemptUTC: time.Unix(1, 0).UTC()}
+	observation.record(scheduled)
 	select {
 	case <-empty.Changed:
 	default:
 		t.Fatal("recording did not wake the reader")
 	}
 	page := observation.Read(empty.Next)
-	want := []AdmissionEvent{{Kind: NativeStarted, Start: start}}
+	want := []AdmissionEvent{scheduled}
 	if page.Gap || page.Next != 1 || !reflect.DeepEqual(page.Events, want) {
 		t.Fatalf("first page = %+v, want %+v", page, want)
 	}
-	page.Events[0].Kind = NativeLost
+	page.Events[0].NextAttempt++
 	if got := observation.Read(0).Events; !reflect.DeepEqual(got, want) {
 		t.Fatalf("mutated reader page changed evidence: %+v", got)
 	}
 	for i := 0; i < DefaultEventCapacity; i++ {
-		observation.record(NativeAdmitted, start)
+		observation.record(AdmissionEvent{Kind: NativeAdmitted, Start: start})
 	}
 	gap := observation.Read(0)
 	if !gap.Gap || len(gap.Events) != 0 || gap.Next != DefaultEventCapacity+1 {
@@ -40,7 +42,7 @@ func TestAdmissionObservationReadGapAndDetachedEvents(t *testing.T) {
 	if !observation.Read(gap.Next + 1).Gap {
 		t.Fatal("future cursor did not report a gap")
 	}
-	observation.record(NativeLost, start)
+	observation.record(AdmissionEvent{Kind: NativeLost, Start: start})
 	resumed := observation.Read(gap.Next)
 	want = []AdmissionEvent{{Kind: NativeLost, Start: start}}
 	if resumed.Gap || !reflect.DeepEqual(resumed.Events, want) {
