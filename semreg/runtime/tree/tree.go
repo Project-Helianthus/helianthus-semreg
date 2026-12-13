@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/internal/capturescope"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
@@ -231,6 +232,7 @@ func New(cfg Config) (*Tree, error) {
 // together. Native snapshot revisions the drivers supply are pinned with the
 // cut's membership.
 func (t *Tree) Capture(ctx context.Context, options CutOptions) (*TreeCut, error) {
+	ctx = capturescope.Outside(ctx)
 	view, err := t.cfg.Cuts.Capture(ctx, options.Filter)
 	if err != nil {
 		return nil, err
@@ -252,10 +254,22 @@ func (t *Tree) Capture(ctx context.Context, options CutOptions) (*TreeCut, error
 		cursor: Cursor{Incarnation: t.cfg.Registry.Incarnation, Native: position, Semantic: view.Cursor},
 		pinned: map[string]Observation{}, baseline: map[string]Observation{},
 	}
+	cut.captureNative(ctx)
+	t.mu.Lock()
+	t.cuts[id] = cut
+	t.mu.Unlock()
+	return cut, nil
+}
+
+func (cut *TreeCut) captureNative(ctx context.Context) {
+	readerContext, closeScope := capturescope.Open(ctx)
+	defer closeScope()
+
 	for key, member := range cut.reg.members {
 		if member.read == nil {
 			continue
 		}
+		ctx := readerContext(string(member.instance.Driver), string(member.instance.Instance), member.generation)
 		obs, err := observe(ctx, member.read)
 		if err != nil {
 			continue
@@ -266,10 +280,6 @@ func (t *Tree) Capture(ctx context.Context, options CutOptions) (*TreeCut, error
 			cut.baseline[key] = obs
 		}
 	}
-	t.mu.Lock()
-	t.cuts[id] = cut
-	t.mu.Unlock()
-	return cut, nil
 }
 
 // Resume returns the changes after a cursor while its history is available,
@@ -906,7 +916,7 @@ func (c *TreeCut) readNative(ctx context.Context, ref AttrRef, key Key, member m
 		out.Pinned = true
 		return fill(out, pin), nil
 	}
-	obs, err := observe(ctx, live.read)
+	obs, err := observe(capturescope.Outside(ctx), live.read)
 	if err != nil {
 		out.Status, out.Instance = StatusUnavailable, c.tree.state(member.instance)
 		return out, nil

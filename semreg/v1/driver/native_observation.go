@@ -27,5 +27,6 @@ type NativeObservation struct {
 
 // ObservedReader returns one coherent, detached snapshot of an already retained
 // observation. It performs no transport I/O or acquisition scheduling. Report an
-// absent sample with a nil error.
+// absent sample with a nil error. Readers projecting a shared retained source can
+// pass their context to a shared OncePerCapture wrapper.
 type ObservedReader func(context.Context) (NativeObservation, error)
