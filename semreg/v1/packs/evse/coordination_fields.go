@@ -9,7 +9,7 @@ var coordinationFields = []struct {
 	fieldSpec
 	qualifiers []string
 }{
-	{fieldSpec{coordinationPrefix + "curve.duration", semreg.ValueQuantity, "unit.second", vehicleDimension, bound("0", 0), nil, nil}, []string{"series", "series_slot"}},
+	{fieldSpec{curveDurationField, semreg.ValueQuantity, "unit.second", vehicleDimension, bound(curveDurationMinimum, 0), nil, nil}, []string{"series", "series_slot"}},
 	{fieldSpec{coordinationPrefix + "curve.end", semreg.ValueQuantity, "unit.second", vehicleDimension, nil, nil, nil}, []string{"series"}},
 	{fieldSpec{coordinationPrefix + "curve.maximum_power", semreg.ValueQuantity, "unit.watt", vehicleDimension, nil, nil, nil}, []string{"series", "series_slot"}},
 	{fieldSpec{coordinationPrefix + "curve.nominal_power", semreg.ValueQuantity, "unit.watt", vehicleDimension, nil, nil, nil}, []string{"series", "series_slot"}},
