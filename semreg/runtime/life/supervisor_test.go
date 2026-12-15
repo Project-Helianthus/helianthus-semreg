@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -541,4 +542,38 @@ func outcomeReported(st Status, err error) (bool, string) {
 		return true, fmt.Sprintf("refusal %+v", refusal)
 	}
 	return false, ""
+}
+
+type initialWaitContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *initialWaitContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+func TestWaitInitialWakesOnEventlessPublication(t *testing.T) {
+	id := ref("bus.one").ID()
+	f := newFixture(t, svcOpts{drivers: []ControlInstance{{InstanceID: id}}, noStart: true})
+	sup := &Supervisor{service: f.svc, expected: []InstanceID{id}}
+	ctx := &initialWaitContext{Context: deadlineCtx(t), waiting: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() { done <- sup.WaitInitial(ctx) }()
+	select {
+	case <-ctx.waiting:
+	case <-ctx.Context.Done():
+		t.Fatal("WaitInitial did not wait for the initially absent entry")
+	}
+	if err := f.svc.Start(ctx.Context); err != nil {
+		t.Fatal(err)
+	}
+	if page := f.svc.EventsSince(0); page.Next != 0 {
+		t.Fatalf("initial publication emitted events: %+v", page)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("WaitInitial after eventless publication: %v", err)
+	}
 }

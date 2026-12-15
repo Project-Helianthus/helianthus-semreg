@@ -506,6 +506,13 @@ func (s *Site) Snapshot(ref life.Ref) (life.Status, error) { return s.rt.Snapsho
 // unchanged.
 func (s *Site) Watch(ref life.Ref) (life.Status, <-chan struct{}, error) { return s.rt.Watch(ref) }
 
+// WatchLifecycleCatalog returns the current detached catalog and a signal
+// closed after the next publication or at shutdown. Rereading after a wake
+// can observe several changes together. After shutdown the signal is nil.
+func (s *Site) WatchLifecycleCatalog() (life.Catalog, <-chan struct{}) {
+	return s.rt.WatchLifecycleCatalog()
+}
+
 // Families returns each selected factory's declared family records.
 func (s *Site) Families() []catalog.Family {
 	var out []catalog.Family

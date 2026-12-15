@@ -48,7 +48,6 @@ type Supervisor struct {
 	started  bool
 	closed   bool
 	expected []InstanceID
-	done     chan struct{}
 }
 
 type supervised struct {
@@ -70,7 +69,7 @@ func NewSupervisor(set PlanSet, opts Options) (*Supervisor, error) {
 	case isNil(set.Clock):
 		return nil, fmt.Errorf("%w: missing installation clock", ErrInvalidConfig)
 	}
-	s := &Supervisor{set: set, opts: opts, byID: map[InstanceID]*supervised{}, done: make(chan struct{})}
+	s := &Supervisor{set: set, opts: opts, byID: map[InstanceID]*supervised{}}
 	managed := make([]ManagedConfig, 0, len(set.Instances))
 	instances := make([]ServiceInstance, 0, len(set.Instances))
 	for _, pi := range set.Instances {
@@ -209,12 +208,12 @@ func (s *Supervisor) WaitInitial(ctx context.Context) error {
 	expected := append([]InstanceID(nil), s.expected...)
 	s.mu.Unlock()
 	for {
-		notify := s.service.EventNotify()
+		view := s.service.view.Load()
 		pending := false
 		for _, id := range expected {
 			// An instance the cached view does not carry has published nothing
 			// and recorded no outcome: it stays pending.
-			st, published := s.service.viewEntry(id)
+			st, _, published := view.instance(id)
 			if !published || st.ObservedState == ObservedStarting || st.ObservedState == "" {
 				pending = true
 				break
@@ -223,8 +222,11 @@ func (s *Supervisor) WaitInitial(ctx context.Context) error {
 		if !pending {
 			return nil
 		}
+		if view.changed == nil {
+			return ErrServiceState
+		}
 		select {
-		case <-notify:
+		case <-view.changed:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -246,34 +248,17 @@ func (s *Supervisor) Snapshot(ref Ref) (Status, error) {
 }
 
 // Watch returns the cached view's state of one instance and a channel closed
-// when that state next changes. A served instance the view does not carry
-// returns ErrInstanceAbsent and no desired or observed outcome.
+// when that state next changes or the service shuts down. The channel is nil
+// after shutdown. A served instance the view does not carry returns
+// ErrInstanceAbsent and no desired or observed outcome.
 func (s *Supervisor) Watch(ref Ref) (Status, <-chan struct{}, error) {
-	id := ref.ID()
-	for {
-		notify := s.service.EventNotify()
-		status, err := s.service.Get(id)
-		if err != nil {
-			return Status{}, nil, err
-		}
-		out := make(chan struct{})
-		go func() {
-			defer close(out)
-			for {
-				select {
-				case <-notify:
-				case <-s.done:
-					return
-				}
-				next, err := s.service.Get(id)
-				if err != nil || !sameState(next, status) {
-					return
-				}
-				notify = s.service.EventNotify()
-			}
-		}()
-		return status, out, nil
-	}
+	return s.service.watchInstance(ref.ID())
+}
+
+// WatchLifecycleCatalog returns the current detached catalog and its
+// publication signal. After shutdown the signal is nil.
+func (s *Supervisor) WatchLifecycleCatalog() (Catalog, <-chan struct{}) {
+	return s.service.WatchLifecycleCatalog()
 }
 
 // Close stops the reconcilers and every running instance, then closes the
@@ -287,7 +272,6 @@ func (s *Supervisor) Close(ctx context.Context) error {
 		return nil
 	}
 	s.closed = true
-	close(s.done)
 	s.mu.Unlock()
 	s.service.Close()
 	err := s.manager.Shutdown(ctx)
@@ -314,16 +298,4 @@ func (s *Supervisor) Close(ctx context.Context) error {
 		s.opts.Store.Release()
 	}
 	return err
-}
-
-// sameState compares two statuses of one instance except for the catalog
-// revision, which any instance's event advances.
-func sameState(a, b Status) bool {
-	a.Revision, b.Revision = 0, 0
-	return a.NextAttemptUTC.Equal(b.NextAttemptUTC) && withoutSchedule(a) == withoutSchedule(b)
-}
-
-func withoutSchedule(s Status) Status {
-	s.NextAttemptUTC = time.Time{}
-	return s
 }
