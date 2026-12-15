@@ -1,0 +1,23 @@
+{
+  "definition": {
+    "id": "evse.coordination.curve.duration",
+    "pack": {"id": "helianthus.pack.evse", "version": "1.0.0"},
+    "version": "1.0.0"
+  },
+  "maximum": {"state": "unbounded"},
+  "minimum": {
+    "inclusive": false,
+    "state": "declared",
+    "value": {"coefficient": "0", "exponent10": 0}
+  },
+  "symbols": {"state": "not_applicable"},
+  "unit": {
+    "ref": {
+      "id": "unit.second",
+      "pack": {"id": "helianthus.pack.evse", "version": "1.0.0"},
+      "version": "1.0.0"
+    },
+    "state": "declared"
+  },
+  "value_kind": "quantity"
+}

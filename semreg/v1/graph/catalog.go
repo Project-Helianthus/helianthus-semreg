@@ -457,6 +457,7 @@ type Catalog struct {
 	byRef            map[ElementRef]int
 	coreByID         map[semreg.DefinitionID][]int
 	byPackID         map[packIDKey][]int
+	fieldMetadata    []CatalogFieldMetadata
 }
 
 // packIDKey names the pack-owned entries with one identifier, whatever their
@@ -476,9 +477,14 @@ func Load(raw []byte) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := Validate(catalog, AcceptedPackMetadata()); err != nil {
+	inputs, err := newPackInputs(AcceptedPackMetadata())
+	if err != nil {
 		return nil, err
 	}
+	if err := firstCatalogFinding(checkCatalog(catalog, inputs)); err != nil {
+		return nil, err
+	}
+	catalog.fieldMetadata = catalogFieldMetadata(catalog.elements, inputs.registry)
 	return catalog, nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -58,6 +59,10 @@ func Validate(c *Catalog, metadata []semreg.PackMetadataSource) error {
 	if err != nil {
 		return err
 	}
+	return firstCatalogFinding(findings)
+}
+
+func firstCatalogFinding(findings []Finding) error {
 	if len(findings) == 0 {
 		return nil
 	}
@@ -86,6 +91,10 @@ func Check(c *Catalog, metadata []semreg.PackMetadataSource) ([]Finding, error) 
 	if err != nil {
 		return nil, err
 	}
+	return checkCatalog(c, inputs), nil
+}
+
+func checkCatalog(c *Catalog, inputs *packInputs) []Finding {
 	v := &validator{c: c, in: inputs, kinds: map[semreg.DefinitionID]int{}}
 	for i, element := range c.elements {
 		if element.ElementKind == KindResourceKind {
@@ -111,7 +120,7 @@ func Check(c *Catalog, metadata []semreg.PackMetadataSource) ([]Finding, error) 
 	} {
 		rule()
 	}
-	return v.findings, nil
+	return v.findings
 }
 
 // ------------------------------------------------------------- pack inputs
@@ -580,6 +589,18 @@ func (v *validator) agreement() {
 		}
 		if field.ValueKind != entry.Fact.ValueKind {
 			v.disagree(entry.Ref, "value kind %s disagrees with the pack canonical unit", entry.Fact.ValueKind)
+		}
+		if len(entry.Fact.Symbols) > 0 {
+			packField, _ := v.in.registry.Field(field.Ref)
+			// The catalog repeats symbols as bare tokens or in the field namespace.
+			tokens := make([]string, len(entry.Fact.Symbols))
+			for i, symbol := range entry.Fact.Symbols {
+				tokens[i] = strings.TrimPrefix(symbol, string(field.Ref.ID)+".")
+			}
+			sort.Strings(tokens)
+			if len(packField.Symbols) > 0 && !slices.Equal(tokens, packField.Symbols) {
+				v.disagree(entry.Ref, "symbols differ from the pack field vocabulary")
+			}
 		}
 	}
 	for _, service := range v.in.services {

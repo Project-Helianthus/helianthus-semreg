@@ -26,15 +26,18 @@ type TraversalResult struct {
 	NotIncluded []graph.NotIncludedAsset
 }
 
-// CatalogResult is the element catalog read: its digest, planes, lenses and
-// entries.
+// CatalogResult is the element catalog read with pack-owned field declarations.
 type CatalogResult struct {
-	Digest  semreg.Digest
-	Status  graph.Status
-	Planes  []graph.Plane
-	Lenses  []graph.Lens
-	Entries []graph.Element
+	Digest        semreg.Digest                `json:"digest"`
+	Status        graph.Status                 `json:"status"`
+	Planes        []graph.Plane                `json:"planes"`
+	Lenses        []graph.Lens                 `json:"lenses"`
+	Entries       []graph.Element              `json:"entries"`
+	FieldMetadata []graph.CatalogFieldMetadata `json:"field_metadata"`
 }
+
+// Validate checks the catalog digest before canonical serialization.
+func (r CatalogResult) Validate() error { return r.Digest.Validate() }
 
 func omissions(view CutView) []graph.NotIncludedAsset {
 	return append([]graph.NotIncludedAsset(nil), view.Ref.NotIncluded...)
@@ -287,7 +290,10 @@ func (c *TreeCut) Catalog(ctx context.Context) (CatalogResult, error) {
 }
 
 func catalogOf(catalog *graph.Catalog) CatalogResult {
-	return CatalogResult{Digest: catalog.Digest(), Status: catalog.Status(), Planes: catalog.Planes(), Lenses: catalog.Lenses(), Entries: catalog.Elements()}
+	return CatalogResult{
+		Digest: catalog.Digest(), Status: catalog.Status(), Planes: catalog.Planes(),
+		Lenses: catalog.Lenses(), Entries: catalog.Elements(), FieldMetadata: catalog.FieldMetadata(),
+	}
 }
 
 // ListResources is the unpinned (newest cut) or pinned listing without a
