@@ -1,0 +1,122 @@
+{
+  "contract": "helianthus.test.factory-descriptors/v1",
+  "sources": [
+    {
+      "source_url": "https://github.com/Project-Helianthus/helianthus-canbusreg/blob/main/driver/can_factory.go",
+      "revision": "https://github.com/Project-Helianthus/helianthus-canbusreg/pull/306",
+      "factory": "driver.NewFactory()",
+      "families": [
+        {
+          "native_owner": "Project-Helianthus/helianthus-canbusreg",
+          "family_id": "growatt-bms-can-link",
+          "packs": [
+            "helianthus.pack.storage@1.1.0"
+          ]
+        },
+        {
+          "native_owner": "Project-Helianthus/helianthus-canbusreg",
+          "family_id": "growatt-bms-can-pcs",
+          "packs": [
+            "helianthus.pack.storage@1.1.0"
+          ]
+        },
+        {
+          "native_owner": "Project-Helianthus/helianthus-canbusreg",
+          "family_id": "growatt-bms-can-v104",
+          "packs": [
+            "helianthus.pack.storage@1.1.0"
+          ]
+        }
+      ]
+    },
+    {
+      "source_url": "https://github.com/Project-Helianthus/helianthus-modbusreg/blob/main/driver/modbus_factory.go",
+      "revision": "https://github.com/Project-Helianthus/helianthus-modbusreg/pull/711",
+      "factory": "new(driver.Factory)",
+      "families": [
+        {
+          "native_owner": "Project-Helianthus/helianthus-modbusreg",
+          "family_id": "growatt-bms-rs485-v202",
+          "packs": [
+            "helianthus.pack.storage@1.1.0"
+          ]
+        },
+        {
+          "native_owner": "Project-Helianthus/helianthus-modbusreg",
+          "family_id": "growatt-protocol-ii",
+          "packs": [
+            "helianthus.pack.pv@1.0.0"
+          ]
+        },
+        {
+          "native_owner": "Project-Helianthus/helianthus-modbusreg",
+          "family_id": "huawei-emma",
+          "packs": [
+            "helianthus.pack.infrastructure@1.0.0",
+            "helianthus.pack.pv@1.0.0",
+            "helianthus.pack.storage@1.1.0"
+          ]
+        },
+        {
+          "native_owner": "Project-Helianthus/helianthus-modbusreg",
+          "family_id": "huawei-sdongle",
+          "packs": [
+            "helianthus.pack.infrastructure@1.0.0",
+            "helianthus.pack.pv@1.0.0",
+            "helianthus.pack.storage@1.1.0"
+          ]
+        },
+        {
+          "native_owner": "Project-Helianthus/helianthus-modbusreg",
+          "family_id": "huawei-smartlogger",
+          "packs": [
+            "helianthus.pack.infrastructure@1.0.0",
+            "helianthus.pack.pv@1.0.0",
+            "helianthus.pack.storage@1.1.0"
+          ]
+        },
+        {
+          "native_owner": "Project-Helianthus/helianthus-modbusreg",
+          "family_id": "sunspec-fronius-pv",
+          "packs": [
+            "helianthus.pack.infrastructure@1.0.0",
+            "helianthus.pack.pv@1.0.0",
+            "helianthus.pack.storage@1.1.0"
+          ]
+        },
+        {
+          "native_owner": "Project-Helianthus/helianthus-modbusreg",
+          "family_id": "tesla-gen3-evse",
+          "packs": [
+            "helianthus.pack.evse@1.0.0"
+          ]
+        },
+        {
+          "native_owner": "Project-Helianthus/helianthus-modbusreg",
+          "family_id": "tesla-legacy-fbe0-fde0",
+          "packs": [
+            "helianthus.pack.evse@1.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "source_url": "https://github.com/Project-Helianthus/helianthus-eebusreg/blob/main/driver/peer_factory.go",
+      "revision": "https://github.com/Project-Helianthus/helianthus-eebusreg/pull/469",
+      "factory": "driver.NewFactory()",
+      "families": [
+        {
+          "native_owner": "Project-Helianthus/helianthus-eebusreg",
+          "family_id": "eebus-inbound",
+          "packs": [
+            "helianthus.pack.evse@1.0.0",
+            "helianthus.pack.infrastructure@1.0.0",
+            "helianthus.pack.pv@1.0.0",
+            "helianthus.pack.storage@1.1.0",
+            "helianthus.pack.thermal@1.0.0"
+          ]
+        }
+      ]
+    }
+  ]
+}

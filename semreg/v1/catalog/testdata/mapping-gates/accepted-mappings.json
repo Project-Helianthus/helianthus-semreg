@@ -1,0 +1,190 @@
+{
+  "contract": "helianthus.test.accepted-mappings/v1",
+  "gates": [
+    {
+      "gate": "growatt-bms-rs485-v202-storage-v1",
+      "native_owner": "Project-Helianthus/helianthus-modbusreg",
+      "pack": "helianthus.pack.storage@1.1.0",
+      "targets": [
+        {
+          "family_id": "growatt-bms-rs485-v202",
+          "association": "growatt.bms.rs485.1xsxxp.v2_02.readonly.v1"
+        }
+      ]
+    },
+    {
+      "gate": "huawei-gateway-meter-infrastructure-v1",
+      "native_owner": "Project-Helianthus/helianthus-modbusreg",
+      "pack": "helianthus.pack.infrastructure@1.0.0",
+      "targets": [
+        {
+          "family_id": "huawei-smartlogger",
+          "association": "smartlogger"
+        },
+        {
+          "family_id": "huawei-sdongle",
+          "association": "sdongle"
+        },
+        {
+          "family_id": "huawei-emma",
+          "association": "emma"
+        }
+      ]
+    },
+    {
+      "gate": "huawei-luna2000-storage-v1",
+      "native_owner": "Project-Helianthus/helianthus-modbusreg",
+      "pack": "helianthus.pack.storage@1.1.0",
+      "targets": [
+        {
+          "family_id": "huawei-emma",
+          "association": "huawei.luna2000/site_battery_soc"
+        },
+        {
+          "family_id": "huawei-sdongle",
+          "association": "huawei.luna2000/plant_battery_power"
+        }
+      ]
+    },
+    {
+      "gate": "huawei-sun2000-pv-v1",
+      "native_owner": "Project-Helianthus/helianthus-modbusreg",
+      "pack": "helianthus.pack.pv@1.0.0",
+      "targets": [
+        {
+          "family_id": "huawei-smartlogger",
+          "association": "huawei.sun2000.m3.monitoring-readonly@1.0.0"
+        },
+        {
+          "family_id": "huawei-sdongle",
+          "association": "huawei.sun2000.m1.monitoring-readonly@1.0.0"
+        }
+      ]
+    },
+    {
+      "gate": "tesla-gen3-wc3-24443-evse-current-limit-v1",
+      "native_owner": "Project-Helianthus/helianthus-modbusreg",
+      "pack": "helianthus.pack.evse@1.0.0",
+      "targets": [
+        {
+          "family_id": "tesla-gen3-evse",
+          "association": "wc3_24_44_3"
+        }
+      ]
+    },
+    {
+      "gate": "growatt-bms-can-storage",
+      "native_owner": "Project-Helianthus/helianthus-canbusreg",
+      "pack": "helianthus.pack.storage@1.1.0",
+      "targets": [
+        {
+          "family_id": "growatt-bms-can-v104",
+          "association": "growatt.bms.low_voltage.can.v1_04"
+        },
+        {
+          "family_id": "growatt-bms-can-pcs",
+          "association": "growatt.bms.low_voltage.can.pcs.standard"
+        },
+        {
+          "family_id": "growatt-bms-can-pcs",
+          "association": "growatt.bms.low_voltage.can.pcs.extended"
+        },
+        {
+          "family_id": "growatt-bms-can-pcs",
+          "association": "growatt.bms.low_voltage.can.pcs.gauge"
+        },
+        {
+          "family_id": "growatt-bms-can-pcs",
+          "association": "growatt.bms.low_voltage.can.pcs.parallel"
+        },
+        {
+          "family_id": "growatt-bms-can-link",
+          "association": "growatt.bms.low_voltage.can.link"
+        }
+      ]
+    },
+    {
+      "gate": "eebus-inbound-v1",
+      "native_owner": "Project-Helianthus/helianthus-eebusreg",
+      "targets": [
+        {
+          "family_id": "eebus-inbound",
+          "association": "driver/inbound"
+        }
+      ]
+    },
+    {
+      "gate": "thermal.mapping.eebus",
+      "native_owner": "Project-Helianthus/helianthus-eebusreg",
+      "pack": "helianthus.pack.thermal@1.0.0",
+      "targets": [
+        {
+          "family_id": "eebus-inbound",
+          "association": "thermal.mapping.eebus"
+        }
+      ]
+    }
+  ],
+  "electrical_facts": [
+    "evse.ac.active_power",
+    "evse.ac.current",
+    "evse.ac.frequency",
+    "evse.ac.total_active_power",
+    "evse.ac.voltage",
+    "evse.energy.session",
+    "evse.evcc.brand_name",
+    "evse.evcc.device_code",
+    "evse.evcc.device_name",
+    "evse.evcc.hardware_revision",
+    "evse.evcc.manufacturer_description",
+    "evse.evcc.manufacturer_label",
+    "evse.evcc.serial_number",
+    "evse.evcc.software_revision",
+    "evse.evcc.vendor_code",
+    "evse.evcc.vendor_name",
+    "evse.evsecc.brand_name",
+    "evse.evsecc.device_code",
+    "evse.evsecc.device_name",
+    "evse.evsecc.hardware_revision",
+    "evse.evsecc.manufacturer_label",
+    "evse.evsecc.serial_number",
+    "evse.evsecc.software_revision",
+    "evse.evsecc.vendor_code",
+    "evse.evsecc.vendor_name",
+    "evse.session.asymmetric_charging",
+    "evse.session.communication_standard",
+    "evse.status.charging",
+    "evse.status.connection",
+    "evse.status.fault",
+    "evse.status.readiness",
+    "evse.vehicle.battery_capacity",
+    "evse.vehicle.identifier",
+    "evse.vehicle.maximum_power",
+    "evse.vehicle.minimum_power",
+    "evse.vehicle.sleep",
+    "evse.vehicle.standby_power",
+    "evse.vehicle.state_of_charge",
+    "evse.vehicle.state_of_health",
+    "evse.vehicle.travel_range",
+    "infrastructure.ac.active_power",
+    "infrastructure.ac.current",
+    "infrastructure.ac.frequency",
+    "infrastructure.ac.voltage",
+    "infrastructure.energy.export",
+    "infrastructure.energy.import",
+    "infrastructure.limit.pv_curtailment_factor",
+    "infrastructure.power.pcc",
+    "pv.ac.active_power",
+    "pv.ac.current",
+    "pv.ac.frequency",
+    "pv.ac.voltage",
+    "pv.energy.generated",
+    "pv.nameplate.peak_power",
+    "pv.vapd.ac_power_total",
+    "pv.vapd.ac_yield_total",
+    "storage.system.ac_power",
+    "storage.system.energy_charged",
+    "storage.system.energy_discharged",
+    "storage.system.state_of_charge"
+  ]
+}
