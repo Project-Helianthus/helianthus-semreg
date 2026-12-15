@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -42,9 +43,7 @@ func TestHostObservesTwoLossRetriesAfterStop(t *testing.T) {
 		!want[4].NextAttemptUTC.Before(backoff.NextAttemptUTC) {
 		t.Fatalf("unexpected start identities or due times: A=%+v B=%+v, evidence=%+v", a, b, want)
 	}
-	if _, err := site.SetDesired(ctx, ref, life.MethodStop, backoff.DesiredRevision); err != nil {
-		t.Fatal(err)
-	}
+	waitForLossRetryDecision(t, ctx, site, ref, life.MethodStop, backoff.DesiredRevision, life.DesiredStopped)
 	stopped := waitAdmissionHostState(t, ctx, site, ref, life.ObservedStopped)
 	if stopped.NextAttempt != 0 || !stopped.NextAttemptUTC.IsZero() {
 		t.Fatalf("stopped with pending retry: %+v", stopped)
@@ -58,6 +57,27 @@ func TestHostObservesTwoLossRetriesAfterStop(t *testing.T) {
 	if page := journal.Read(0); page.Gap || !reflect.DeepEqual(page.Events, want) {
 		t.Fatalf("first read after STOP = %+v, want %+v", page.Events, want)
 	}
+}
+
+func waitForLossRetryDecision(t *testing.T, ctx context.Context, site *Site, ref life.Ref, method life.Method, revision life.DesiredRevision, wantState life.DesiredState) {
+	t.Helper()
+	// BACKOFF is published before the native decision guard is released.
+	want := life.DesiredView{DesiredState: wantState, DesiredRevision: revision + 1}
+	waitForHost(t, string(method)+" acceptance after BACKOFF publication", func() bool {
+		accepted, err := site.SetDesired(ctx, ref, method, revision)
+		if err != nil {
+			var refusal *life.Refusal
+			if errors.As(err, &refusal) && refusal.Code == life.RefusalTransitionBusy && refusal.Row == 8 &&
+				refusal.Reason == "previous decision outcome is being resolved" {
+				return false
+			}
+			t.Fatalf("%s at desired revision %d: %v", method, revision, err)
+		}
+		if accepted != want {
+			t.Fatalf("accepted %s = %+v, want %+v", method, accepted, want)
+		}
+		return true
+	})
 }
 
 func hostLossRetryEvents(start life.NativeStart, backoff life.Status) []life.AdmissionEvent {
@@ -87,9 +107,7 @@ func TestHostObservesLossRetryCanceledByRestart(t *testing.T) {
 		first.InstanceID != ref.ID() || first.Epoch != backoff.Epoch || first.HostGeneration != backoff.Generation {
 		t.Fatalf("outgoing loss = %+v, backoff = %+v", first, backoff)
 	}
-	if _, err := site.SetDesired(ctx, ref, life.MethodRestart, backoff.DesiredRevision); err != nil {
-		t.Fatal(err)
-	}
+	waitForLossRetryDecision(t, ctx, site, ref, life.MethodRestart, backoff.DesiredRevision, life.DesiredRunning)
 	restarted := readAdmissionWitness(t, ctx, attempts[1])
 	close(attempts[1].release)
 	running := waitAdmissionHostState(t, ctx, site, ref, life.ObservedRunning)

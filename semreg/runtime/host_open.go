@@ -447,5 +447,11 @@ func (rt *Runtime) Watch(ref life.Ref) (life.Status, <-chan struct{}, error) {
 	return rt.sup.Watch(ref)
 }
 
+// WatchLifecycleCatalog returns the current detached lifecycle catalog and
+// its publication signal. After shutdown the signal is nil.
+func (rt *Runtime) WatchLifecycleCatalog() (life.Catalog, <-chan struct{}) {
+	return rt.sup.WatchLifecycleCatalog()
+}
+
 // Plan is the installed plan set.
 func (rt *Runtime) Plan() life.PlanSet { return rt.plan }

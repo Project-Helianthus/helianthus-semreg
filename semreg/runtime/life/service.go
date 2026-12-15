@@ -109,9 +109,9 @@ type DriverStatus struct {
 	LastFailureCause string
 }
 
-// Catalog is one coherent cached view: every served driver sorted bytewise by
-// InstanceID, each entry carrying the view revision. EventCursor is the cursor
-// of the newest event emitted at or before this view.
+// Catalog is one coherent cached view. Published entries are sorted bytewise
+// by InstanceID and carry the view revision. EventCursor is the event log's
+// cursor at publication.
 type Catalog struct {
 	Revision    CatalogRevision
 	EventCursor uint64
@@ -285,7 +285,7 @@ type Service struct {
 	// they run once a publication succeeds.
 	releases   []func()
 	retryArmed bool
-	view       atomic.Pointer[Catalog]
+	view       catalogCache
 
 	// readbackArmed is set while the bounded readback resolver runs.
 	readbackArmed atomic.Bool
@@ -521,6 +521,7 @@ func (s *Service) start(ctx context.Context) error {
 func (s *Service) Close() {
 	s.lifeMu.Lock()
 	s.closed = true
+	s.view.close()
 	cancel := s.cancel
 	s.lifeMu.Unlock()
 	if cancel != nil {
@@ -611,7 +612,8 @@ func (s *Service) publishWithheld(catalog ControlCatalog, readable bool) {
 // List returns the current coherent cached view. It never waits for a store
 // write, a reconciler or a decision.
 func (s *Service) List() Catalog {
-	return copyCatalog(s.view.Load())
+	view, _ := s.WatchLifecycleCatalog()
+	return view
 }
 
 // Get returns one entry of the current cached view with its revision, a
@@ -619,32 +621,21 @@ func (s *Service) List() Catalog {
 // when a served instance is not in the view. Absence has no desired or
 // observed state; it is not a committed failure.
 func (s *Service) Get(id InstanceID) (DriverStatus, error) {
-	if !validInstanceID(id) {
-		return DriverStatus{}, &Refusal{Code: RefusalNotFound, Row: 2, Reason: "driver not registered"}
-	}
-	if _, ok := s.drivers[id]; !ok {
-		return DriverStatus{}, &Refusal{Code: RefusalNotFound, Row: 2, Reason: "driver not registered"}
-	}
-	view := s.view.Load()
-	if view != nil {
-		for _, entry := range view.Drivers {
-			if entry.InstanceID == id {
-				return entry, nil
-			}
-		}
-	}
-	return DriverStatus{}, ErrInstanceAbsent
+	status, _, err := s.watchInstance(id)
+	return status, err
 }
 
-// viewEntry returns the entry the current cached view carries for a served
-// driver; ok is false when the view does not carry it.
-func (s *Service) viewEntry(id InstanceID) (DriverStatus, bool) {
-	for _, entry := range s.view.Load().Drivers {
-		if entry.InstanceID == id {
-			return entry, true
-		}
+func (s *Service) watchInstance(id InstanceID) (DriverStatus, <-chan struct{}, error) {
+	if !validInstanceID(id) {
+		return DriverStatus{}, nil, &Refusal{Code: RefusalNotFound, Row: 2, Reason: "driver not registered"}
 	}
-	return DriverStatus{}, false
+	if _, ok := s.drivers[id]; !ok {
+		return DriverStatus{}, nil, &Refusal{Code: RefusalNotFound, Row: 2, Reason: "driver not registered"}
+	}
+	if status, changed, ok := s.view.Load().instance(id); ok {
+		return status, changed, nil
+	}
+	return DriverStatus{}, nil, ErrInstanceAbsent
 }
 
 // recoveryWithheld reports whether a failed recovery withheld the driver from
@@ -668,15 +659,6 @@ func (s *Service) Diagnostics(id InstanceID) []Diagnostic {
 	d.diagMu.Lock()
 	defer d.diagMu.Unlock()
 	return append([]Diagnostic(nil), d.diags...)
-}
-
-func copyCatalog(view *Catalog) Catalog {
-	if view == nil {
-		return Catalog{}
-	}
-	out := *view
-	out.Drivers = append([]DriverStatus(nil), view.Drivers...)
-	return out
 }
 
 // Decide validates the method, request shape and registration (rows 1 and

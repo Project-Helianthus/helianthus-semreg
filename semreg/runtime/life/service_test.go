@@ -2530,6 +2530,11 @@ func TestServiceInitialViewIsRetried(t *testing.T) {
 	var hs *hookStore
 	f := newFixture(t, svcOpts{drivers: []ControlInstance{{InstanceID: id}}, noStart: true,
 		wrap: func(s Store) Store { hs = &hookStore{Store: s}; return hs }})
+	initial, changed := f.svc.WatchLifecycleCatalog()
+	if len(initial.Drivers) != 0 || changed == nil {
+		t.Fatalf("initial watch = %+v, %v", initial, changed)
+	}
+	event := f.svc.EventNotify()
 	hs.failAdvance.Store(true)
 	if err := f.svc.Start(context.Background()); err != nil {
 		t.Fatal(err)
@@ -2537,8 +2542,19 @@ func TestServiceInitialViewIsRetried(t *testing.T) {
 	if n := len(f.svc.List().Drivers); n != 0 {
 		t.Fatalf("view published despite failing catalog: %d", n)
 	}
+	assertCatalogSignal(t, changed, false)
 	hs.failAdvance.Store(false)
-	waitFor(t, "initial view", func() bool { return len(f.svc.List().Drivers) == 1 })
+	select {
+	case <-changed:
+	case <-deadlineCtx(t).Done():
+		t.Fatal("eventless retry did not wake the catalog reader")
+	}
+	view, next := f.svc.WatchLifecycleCatalog()
+	if len(view.Drivers) != 1 || view.Drivers[0].InstanceID != id || view.Revision <= initial.Revision || view.EventCursor != initial.EventCursor {
+		t.Fatalf("retried initial view = %+v", view)
+	}
+	assertCatalogSignal(t, next, false)
+	assertCatalogSignal(t, event, false)
 }
 
 // TestServiceUntypedLateSuccessKeepsUnfinishedCleanupBlocking: a process-start
@@ -2839,9 +2855,15 @@ func TestServiceReadOnlyViewKeepsStoredRevisions(t *testing.T) {
 	if err != nil || stored.CatalogRevision == 0 {
 		t.Fatalf("stored catalog = %+v, %v", stored, err)
 	}
+	_, changed := f.svc.WatchLifecycleCatalog()
 	err = f.svc.Start(context.Background())
 	refusalOf(t, err, RefusalFailedPrecondition, 3)
-	view := f.svc.List()
+	assertCatalogSignal(t, changed, true)
+	view, next := f.svc.WatchLifecycleCatalog()
+	assertCatalogSignal(t, next, false)
+	if len(view.Drivers) != len(stored.Drivers) || view.EventCursor != 0 {
+		t.Fatalf("read-only view = %+v", view)
+	}
 	if view.Revision != stored.CatalogRevision {
 		t.Fatalf("read-only view revision = %d, want stored %d", view.Revision, stored.CatalogRevision)
 	}
@@ -2890,16 +2912,21 @@ func TestServicePublishedCursorEventsExist(t *testing.T) {
 					return
 				default:
 				}
-				view := f.svc.List()
-				if view.EventCursor == 0 {
-					continue
+				view, changed := f.svc.WatchLifecycleCatalog()
+				if view.Drivers[0].Revision != view.Revision {
+					bad <- fmt.Sprintf("incoherent catalog: %+v", view)
+					return
 				}
-				page := f.svc.EventsSince(view.EventCursor - 1)
-				if page.Resync || len(page.Events) == 0 || page.Events[0].Cursor != view.EventCursor {
-					select {
-					case bad <- fmt.Sprintf("cursor %d published before its event: %+v", view.EventCursor, page):
-					default:
+				if view.EventCursor != 0 {
+					page := f.svc.EventsSince(view.EventCursor - 1)
+					if page.Resync || len(page.Events) == 0 || page.Events[0].Cursor != view.EventCursor || page.Events[0].CatalogRevision > view.Revision {
+						bad <- fmt.Sprintf("cursor %d does not match the exposed catalog %d: %+v", view.EventCursor, view.Revision, page)
+						return
 					}
+				}
+				select {
+				case <-changed:
+				case <-stop:
 					return
 				}
 			}
