@@ -43,7 +43,7 @@ func TestHostObservesTwoLossRetriesAfterStop(t *testing.T) {
 		!want[4].NextAttemptUTC.Before(backoff.NextAttemptUTC) {
 		t.Fatalf("unexpected start identities or due times: A=%+v B=%+v, evidence=%+v", a, b, want)
 	}
-	waitForLossRetryDecision(t, ctx, site, ref, life.MethodStop, backoff.DesiredRevision, life.DesiredStopped)
+	waitForNativeObservationDecision(t, ctx, site, ref, life.MethodStop, backoff.DesiredRevision, life.DesiredStopped)
 	stopped := waitAdmissionHostState(t, ctx, site, ref, life.ObservedStopped)
 	if stopped.NextAttempt != 0 || !stopped.NextAttemptUTC.IsZero() {
 		t.Fatalf("stopped with pending retry: %+v", stopped)
@@ -59,11 +59,12 @@ func TestHostObservesTwoLossRetriesAfterStop(t *testing.T) {
 	}
 }
 
-func waitForLossRetryDecision(t *testing.T, ctx context.Context, site *Site, ref life.Ref, method life.Method, revision life.DesiredRevision, wantState life.DesiredState) {
+func waitForNativeObservationDecision(t *testing.T, ctx context.Context, site *Site, ref life.Ref, method life.Method, revision life.DesiredRevision, wantState life.DesiredState) {
 	t.Helper()
-	// BACKOFF is published before the native decision guard is released.
+	// Native observations can be visible before the decision guard is released.
+	// Only that refusal can advance this fixture to another attempt.
 	want := life.DesiredView{DesiredState: wantState, DesiredRevision: revision + 1}
-	waitForHost(t, string(method)+" acceptance after BACKOFF publication", func() bool {
+	waitForHost(t, string(method)+" acceptance after native observation", func() bool {
 		accepted, err := site.SetDesired(ctx, ref, method, revision)
 		if err != nil {
 			var refusal *life.Refusal
@@ -107,7 +108,7 @@ func TestHostObservesLossRetryCanceledByRestart(t *testing.T) {
 		first.InstanceID != ref.ID() || first.Epoch != backoff.Epoch || first.HostGeneration != backoff.Generation {
 		t.Fatalf("outgoing loss = %+v, backoff = %+v", first, backoff)
 	}
-	waitForLossRetryDecision(t, ctx, site, ref, life.MethodRestart, backoff.DesiredRevision, life.DesiredRunning)
+	waitForNativeObservationDecision(t, ctx, site, ref, life.MethodRestart, backoff.DesiredRevision, life.DesiredRunning)
 	restarted := readAdmissionWitness(t, ctx, attempts[1])
 	close(attempts[1].release)
 	running := waitAdmissionHostState(t, ctx, site, ref, life.ObservedRunning)
