@@ -90,10 +90,12 @@ senders, routes, consumer APIs, persistence, or live authority.
 byte-for-byte copy of `api/v1/packs/thermal-hvac-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the
 accepted thermal placement and [room supported modes](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/343) and [circuit-scoped one-time DHW overrun](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/347)
-and [addressed room heating setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/351), [addressed room cooling setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/355), [addressed DHW temperature setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/357), [supported HVAC mode capability choices](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/361), and [independent DHW circuit one-time loading commands](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/364). The thermal fixture is pinned at
-[`b81fcae5d1501f63eed682fc101c8a8e45f6925f`](https://github.com/Project-Helianthus/helianthus-docs-semantic/tree/b81fcae5d1501f63eed682fc101c8a8e45f6925f).
+and [addressed room heating setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/351), [addressed room cooling setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/355), [addressed DHW temperature setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/357), [supported HVAC mode capability choices](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/361), and [independent DHW circuit one-time loading commands](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/364). The thermal fixture is pinned to the state merged by
+[helianthus-docs-semantic #476](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/476),
+which reconciles the Gree thermal candidate qualification with the five managed
+observations. The Gree candidate stays a candidate with unknown loss.
 Its SHA-256 is
-`8919792feb8349f2b81e642284e5898001b736b6a9bdedde60189ffd6388f4fb`;
+`8f9a5860872e5b27bcac1c736b19a4cdf44420322de8842a70c4836014984c60`;
 `TestThermalMachineFixtureVectors` compares the digest of the copy with the
 digest of the approved preimage it holds. The fixture declares 293 fields, twenty-one
 resource dimensions, twenty-one services, ninety-two capabilities and fifteen relation
