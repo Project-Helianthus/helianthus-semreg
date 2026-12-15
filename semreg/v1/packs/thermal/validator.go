@@ -399,8 +399,12 @@ func validAddressedSetpointID(value semreg.Value) bool {
 		value.Quantity.Number.Exponent10 >= 0 && !strings.HasPrefix(value.Quantity.Number.Coefficient, "-")
 }
 
+func addressedSetpointSelector(id semreg.DefinitionID) bool {
+	return id == heatingSetpointSelector || id == coolingSetpointSelector || id == dhwSetpointSelector
+}
+
 func validateValue(spec fieldSpec, value semreg.Value) error {
-	if (spec.id == heatingSetpointSelector || spec.id == coolingSetpointSelector || spec.id == dhwSetpointSelector) && !validAddressedSetpointID(value) {
+	if addressedSetpointSelector(spec.id) && !validAddressedSetpointID(value) {
 		return failure(semreg.InvalidValue, "thermal addressed setpoint selector")
 	}
 	if value.Kind != spec.kind {

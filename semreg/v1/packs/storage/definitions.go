@@ -2,6 +2,7 @@
 package storage
 
 import (
+	"slices"
 	"sort"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -140,6 +141,18 @@ func Metadata() semreg.PackMetadata {
 		if spec.unit != "" {
 			unit := definition(spec.unit)
 			field.CanonicalUnit, units[spec.unit] = &unit, struct{}{}
+		}
+		field.Symbols = slices.Clone(spec.symbols)
+		if spec.kind == semreg.ValueQuantity {
+			field.Minimum.Known, field.Maximum.Known = true, true
+			if spec.minimum != nil {
+				value := spec.minimum.decimal()
+				field.Minimum.Value, field.Minimum.Inclusive = &value, true
+			}
+			if spec.maximum != nil {
+				value := spec.maximum.decimal()
+				field.Maximum.Value, field.Maximum.Inclusive = &value, true
+			}
 		}
 		metadata.Fields = append(metadata.Fields, field)
 	}

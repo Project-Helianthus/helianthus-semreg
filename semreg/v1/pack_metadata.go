@@ -3,7 +3,9 @@ package semreg
 import (
 	"bytes"
 	"reflect"
+	"slices"
 	"sort"
+	"strings"
 )
 
 // FieldMetadata describes one pack-owned fact field and its exact value shape.
@@ -13,6 +15,20 @@ type FieldMetadata struct {
 	CanonicalUnit *DefinitionRef
 	Dimension     DefinitionRef
 	ValueKind     ValueKind
+	Minimum       FieldBoundMetadata `json:"-"`
+	Maximum       FieldBoundMetadata `json:"-"`
+	// Symbols holds the declared vocabulary. Field returns sorted tokens in the
+	// namespace Ref.ID. A nil slice denotes an unavailable vocabulary.
+	Symbols []string `json:"-"`
+}
+
+// FieldBoundMetadata describes one endpoint declared by a field validator.
+// A zero FieldBoundMetadata conveys no declaration. A known bound with
+// no value is explicitly unbounded. Inclusive applies only to a value.
+type FieldBoundMetadata struct {
+	Known     bool
+	Value     *Decimal
+	Inclusive bool
 }
 
 // ServiceMetadata describes the sole fact-key dimension of a service.
@@ -162,6 +178,9 @@ func validatePackMetadataReferences(metadata PackMetadata) error {
 				return err
 			}
 		}
+		if err := validateFieldDeclarations(field); err != nil {
+			return err
+		}
 	}
 	for _, service := range metadata.Services {
 		if err := bestError(metadataRefOwns(metadata.Pack, service.Ref), metadataRefOwns(metadata.Pack, service.FactKeyDimension)); err != nil {
@@ -187,6 +206,31 @@ func validatePackMetadataReferences(metadata PackMetadata) error {
 	}
 	for _, event := range metadata.Events {
 		if err := metadataRefOwns(metadata.Pack, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateFieldDeclarations(field FieldMetadata) error {
+	for _, bound := range []FieldBoundMetadata{field.Minimum, field.Maximum} {
+		if (bound.Known && field.ValueKind != ValueQuantity) || (!bound.Known && bound.Value != nil) || (bound.Inclusive && bound.Value == nil) {
+			return errID(InvalidValue, "pack field bound")
+		}
+		if bound.Value != nil {
+			if err := bound.Value.Validate(); err != nil {
+				return err
+			}
+		}
+	}
+	if field.Symbols != nil && field.ValueKind != ValueSymbol && field.ValueKind != ValueSymbols {
+		return errID(InvalidValue, "pack field vocabulary")
+	}
+	for i, token := range field.Symbols {
+		if i > 0 && token == field.Symbols[i-1] {
+			return errID(InvalidValue, "duplicate pack field symbol")
+		}
+		if err := (Symbol{Namespace: field.Ref.ID, Token: token, Known: true}).Validate(); err != nil {
 			return err
 		}
 	}
@@ -434,6 +478,15 @@ func (r *PackMetadataRegistry) HasDefinition(ref DefinitionRef) bool {
 	return ok
 }
 
+// Field returns a detached description for an exact pack definition reference.
+func (r *PackMetadataRegistry) Field(ref DefinitionRef) (FieldMetadata, bool) {
+	if r == nil || ref.Validate() != nil {
+		return FieldMetadata{}, false
+	}
+	field, ok := r.fields[ref]
+	return cloneFieldMetadata(field), ok
+}
+
 // CanonicalUnit returns the exact canonical unit for a quantity field.
 func (r *PackMetadataRegistry) CanonicalUnit(field DefinitionRef) (DefinitionRef, bool) {
 	if r == nil || field.Validate() != nil {
@@ -508,6 +561,13 @@ func clonePackMetadata(in PackMetadata) PackMetadata {
 
 func canonicalPackMetadata(in PackMetadata) PackMetadata {
 	out := clonePackMetadata(in)
+	for i := range out.Fields {
+		field := &out.Fields[i]
+		for j, symbol := range field.Symbols {
+			field.Symbols[j] = strings.TrimPrefix(symbol, string(field.Ref.ID)+".")
+		}
+		sort.Strings(field.Symbols)
+	}
 	sort.Slice(out.Units, func(i, j int) bool { return comparePackMetadataDefinition(out.Units[i], out.Units[j]) < 0 })
 	sort.Slice(out.Fields, func(i, j int) bool { return comparePackMetadataDefinition(out.Fields[i].Ref, out.Fields[j].Ref) < 0 })
 	sort.Slice(out.Services, func(i, j int) bool {
@@ -531,6 +591,15 @@ func cloneFieldMetadata(in FieldMetadata) FieldMetadata {
 		unit := *in.CanonicalUnit
 		out.CanonicalUnit = &unit
 	}
+	if in.Minimum.Value != nil {
+		minimum := *in.Minimum.Value
+		out.Minimum.Value = &minimum
+	}
+	if in.Maximum.Value != nil {
+		maximum := *in.Maximum.Value
+		out.Maximum.Value = &maximum
+	}
+	out.Symbols = slices.Clone(in.Symbols)
 	return out
 }
 

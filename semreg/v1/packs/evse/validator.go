@@ -431,6 +431,20 @@ func (v validator) constraintsOK(values []semreg.TypedField, want []semreg.Defin
 	}
 	return nil
 }
+
+const (
+	curveDurationField   = coordinationPrefix + "curve.duration"
+	curveDurationMinimum = "0"
+)
+
+func coordinationKeyField(id semreg.DefinitionID) bool {
+	return strings.HasPrefix(string(id), coordinationPrefix+"key.")
+}
+
+func coordinationCountField(id semreg.DefinitionID) bool {
+	return id == coordinationPrefix+"peer.counter" || id == curveSlotCountMax || tariffCountField(id)
+}
+
 func valueOK(s fieldSpec, v semreg.Value) error {
 	if v.Kind != s.kind {
 		return fail(semreg.InvalidValue, "evse value kind")
@@ -439,13 +453,13 @@ func valueOK(s fieldSpec, v semreg.Value) error {
 		if v.Quantity == nil || v.Quantity.Unit != s.unit {
 			return fail(semreg.InvalidValue, "evse quantity unit")
 		}
-		if strings.HasPrefix(string(s.id), coordinationPrefix+"key.") && !nonnegativeInteger(v) {
+		if coordinationKeyField(s.id) && !nonnegativeInteger(v) {
 			return fail(semreg.InvalidValue, "evse coordination identifier")
 		}
-		if (s.id == coordinationPrefix+"peer.counter" || s.id == curveSlotCountMax || tariffCountField(s.id)) && !nonnegativeInteger(v) {
+		if coordinationCountField(s.id) && !nonnegativeInteger(v) {
 			return fail(semreg.InvalidValue, "evse coordination count")
 		}
-		if s.id == coordinationPrefix+"curve.duration" && compare(v.Quantity.Number, semreg.Decimal{Coefficient: "0"}) <= 0 {
+		if s.id == curveDurationField && compare(v.Quantity.Number, semreg.Decimal{Coefficient: curveDurationMinimum}) <= 0 {
 			return fail(semreg.BoundsExceeded, "evse curve duration")
 		}
 		if s.minimum != nil && compare(v.Quantity.Number, s.minimum.decimal()) < 0 {

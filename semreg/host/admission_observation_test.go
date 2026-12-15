@@ -245,9 +245,7 @@ func TestHostNativeAdmissionCorrelatesExactStartAcrossRecoveries(t *testing.T) {
 		t.Fatalf("initial evidence = %s, want %s", admissionEventSummary(initialPage.Events, byCallback), admissionEventSummary(want, byCallback))
 	}
 
-	if _, err := site.SetDesired(ctx, ref, life.MethodRestart, running.DesiredRevision); err != nil {
-		t.Fatal(err)
-	}
+	waitForNativeObservationDecision(t, ctx, site, ref, life.MethodRestart, running.DesiredRevision, life.DesiredRunning)
 	restarted := collectStart(5)
 	running = waitAdmissionHostState(t, ctx, site, ref, life.ObservedRunning)
 	if restarted.Epoch == latest.Epoch || restarted.Epoch != running.Epoch || restarted.HostGeneration != running.Generation {
