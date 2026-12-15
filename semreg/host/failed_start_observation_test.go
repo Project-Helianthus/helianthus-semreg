@@ -26,9 +26,7 @@ func TestHostObservesFailedStartRetryAfterStop(t *testing.T) {
 		failed.HostGeneration == 0 || failed.HostGeneration != backoff.Generation {
 		t.Fatalf("failed start = %+v, backoff = %+v", failed, backoff)
 	}
-	if _, err := site.SetDesired(ctx, ref, life.MethodStop, backoff.DesiredRevision); err != nil {
-		t.Fatal(err)
-	}
+	waitForNativeObservationDecision(t, ctx, site, ref, life.MethodStop, backoff.DesiredRevision, life.DesiredStopped)
 	stopped := waitAdmissionHostState(t, ctx, site, ref, life.ObservedStopped)
 	if stopped.NextAttempt != 0 || !stopped.NextAttemptUTC.IsZero() {
 		t.Fatalf("stopped status retains a pending retry: %+v", stopped)
@@ -65,9 +63,7 @@ func TestHostObservesFailedStartRetryAndLaterRestart(t *testing.T) {
 		failed.HostGeneration == 0 || failed.HostGeneration != retry.HostGeneration || retry.HostGeneration != running.Generation {
 		t.Fatalf("failed = %+v, retry = %+v, running = %+v", failed, retry, running)
 	}
-	if _, err := site.SetDesired(ctx, ref, life.MethodRestart, running.DesiredRevision); err != nil {
-		t.Fatal(err)
-	}
+	waitForNativeObservationDecision(t, ctx, site, ref, life.MethodRestart, running.DesiredRevision, life.DesiredRunning)
 	restarted := readAdmissionWitness(t, ctx, attempts[2])
 	close(attempts[2].release)
 	successor := waitAdmissionHostState(t, ctx, site, ref, life.ObservedRunning)
