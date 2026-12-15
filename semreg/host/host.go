@@ -50,6 +50,12 @@ type Config struct {
 	OperatorIdentityStatements []runtime.OperatorIdentityStatement `json:"-"`
 	ObservationGrants          []runtime.ObservationGrant          `json:"-"`
 
+	// RestoreBeforeStart restores the embedding application's committed state
+	// once during Start, after host recovery and before lifecycle reconciliation.
+	// On error, matching references identify the instances withheld. If no
+	// reference matches, all planned instances are withheld.
+	RestoreBeforeStart func(context.Context) ([]life.Ref, error) `json:"-"`
+
 	// StartupBudget extends the deadline of new startup or restart operations.
 	// Zero uses the runtime default.
 	StartupBudget time.Duration `json:"-"`
@@ -438,6 +444,7 @@ func open(ctx context.Context, env environment, cfg Config, selected []driver.Fa
 		Statements:                  cfg.OperatorIdentityStatements,
 		ObservationGrants:           cfg.ObservationGrants,
 		RetainedObservationCapacity: cfg.RetainedObservationCapacity,
+		RestoreBeforeStart:          cfg.RestoreBeforeStart,
 	}, wrapped...)
 	if err != nil {
 		return nil, scoped.redactErr(err)
@@ -467,8 +474,10 @@ func matches(selected []driver.Factory, kind driver.DriverKind) bool {
 // as kind/instance.
 func (s *Site) Unmatched() []string { return append([]string(nil), s.unmatched...) }
 
-// Start restores committed publication and starts the instances. An embedding
-// host can opt into native admission evidence with life.WithAdmissionObservation.
+// Start restores committed state and starts the instances. A restore failure
+// scoped to instances is returned as one or more *life.SemanticError values
+// while unrelated instances continue startup. An embedding host can opt into
+// native admission evidence with life.WithAdmissionObservation.
 func (s *Site) Start(ctx context.Context) error { return s.rt.Start(ctx) }
 
 // WaitInitial waits for the first publications.

@@ -36,6 +36,11 @@ type HostOptions struct {
 	// RetainedObservationCapacity is the per-asset publication reservation.
 	// Zero uses the kernel default of 40.
 	RetainedObservationCapacity int
+	// RestoreBeforeStart restores application state once during Start, after
+	// host recovery and installation and before any lifecycle executor call.
+	// On error, matching references are withheld. If none match, the whole
+	// plan is withheld.
+	RestoreBeforeStart func(context.Context) ([]life.Ref, error) `json:"-"`
 }
 
 // HostCut is one captured cut of the installation tree with the scoped cut
@@ -88,28 +93,6 @@ type Runtime struct {
 	checkErr  error
 	closing   bool // protected by checkMu
 	captureMu chan struct{}
-}
-
-// hostRecovery runs the installation publication after the adapter restored
-// the committed material or found the store empty, and before any admission.
-type hostRecovery struct {
-	*Recovery
-	install func(context.Context) error
-}
-
-func (h hostRecovery) Restore(ctx context.Context, material *life.RecoveryMaterial) error {
-	err := h.Recovery.Restore(ctx, material)
-	if installErr := h.install(ctx); installErr != nil {
-		return installErr
-	}
-	return err
-}
-
-func (h hostRecovery) RestoreEmpty(ctx context.Context) error {
-	if err := h.Recovery.RestoreEmpty(ctx); err != nil {
-		return err
-	}
-	return h.install(ctx)
 }
 
 // Open assembles the host runtime for the installation and selected factories.
@@ -240,7 +223,9 @@ func OpenHost(ctx context.Context, inst life.Installation, options HostOptions, 
 		rt.recovery.note(rt.specFor(planned.Ref, life.LifecycleCorrelation{InstanceID: planned.Ref.ID(), Epoch: "epoch.pending", Generation: 1}))
 	}
 	rt.sup, err = life.NewSupervisor(plan, life.Options{
-		Store: control, Recovery: hostRecovery{Recovery: rt.recovery, install: rt.install},
+		Store: control, Recovery: hostRecovery{
+			Recovery: rt.recovery, install: rt.install, restoreApplication: options.RestoreBeforeStart, plan: plan.Instances,
+		},
 		Publication: rt.pub, Incarnation: incarnation, StartupBudget: options.StartupBudget,
 	})
 	if err != nil {

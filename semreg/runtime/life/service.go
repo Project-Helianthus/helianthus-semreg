@@ -471,8 +471,15 @@ func (s *Service) start(ctx context.Context) error {
 		// A managed restoration names exactly the drivers it failed closed;
 		// healthy unrelated drivers keep running.
 		var scoped *RestoreError
-		if errors.As(rerr, &scoped) && len(scoped.Drivers) > 0 {
-			affected = scoped.Drivers
+		if errors.As(rerr, &scoped) {
+			// With no instances there is no scoped outcome to report. A
+			// cancelled startup likewise cannot open lifecycle admission.
+			if ctxErr := ctx.Err(); len(s.order) == 0 || (ctxErr != nil && errors.Is(rerr, ctxErr)) {
+				return &startFatal{rerr}
+			}
+			if len(scoped.Drivers) > 0 {
+				affected = scoped.Drivers
+			}
 		}
 		if len(affected) == 0 {
 			affected = s.order
