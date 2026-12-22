@@ -16,6 +16,7 @@ import (
 // recorded qualifications together to stay within that same bound. Removing the
 // eviction in storeResult or storeNote lets either map grow with every request.
 func TestRouterBookkeepingStaysWithinTheKernelRetention(t *testing.T) {
+	t.Parallel()
 	rig := newRig(t, thermalSpec())
 	rig.use(nil)
 	argument := []semreg.TypedField{{ID: rig.plant.operation.Argument.ID, Value: zoneTemperature()}}

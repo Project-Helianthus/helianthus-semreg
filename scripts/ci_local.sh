@@ -50,5 +50,12 @@ env GOWORK=off go vet ./...
 # The semantic package replays long accepted histories under the race detector;
 # the default ten-minute per-package budget is too close to its runtime on the
 # self-hosted runner, so the budget is set explicitly. Tests still fail on a hang.
-env GOWORK=off go test -race -count=1 -v -timeout 30m ./...
+# CI runs the tests in two legs and passes each leg its packages; without
+# arguments every package is tested. Every other check covers the whole
+# repository either way.
+test_packages=("$@")
+if (($# == 0)); then
+  test_packages=(./...)
+fi
+env GOWORK=off go test -race -count=1 -v -timeout 30m "${test_packages[@]}"
 env GOWORK=off go build ./...

@@ -707,6 +707,7 @@ func TestRelationPublicationREL7InstanceAndAbsence(t *testing.T) {
 // Section 11.5: at most 8192 relation instances and 1024 absence statements
 // per asset; one more is rejected and never truncated.
 func TestRelationPublicationBounds(t *testing.T) {
+	t.Parallel()
 	t.Run("relation instances", func(t *testing.T) {
 		relations := func(n int) []RelationInstance {
 			result := make([]RelationInstance, n)

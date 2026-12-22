@@ -12,6 +12,7 @@ import (
 )
 
 func TestTraverse(t *testing.T) {
+	t.Parallel()
 	if graph.MaxPageSize != 4096 || graph.MaxTraversalDepth != 32 || graph.MaxFanout != 256 ||
 		graph.MaxTraversalResources != 4096 || graph.MaxTraversalRelations != 8192 || graph.MaxFrontierEntries != 4096 {
 		t.Fatal("traversal bounds are not the contract bounds")
