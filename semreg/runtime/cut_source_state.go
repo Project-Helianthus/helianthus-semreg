@@ -12,16 +12,24 @@ func (s *Service) stopGeneration(source v1.SourceID, epoch v1.SourceEpochID, gen
 			s.routes[i].Live = false
 		}
 	}
-	for _, session := range s.sessions {
-		if session.spec.Source != source || session.spec.Epoch != epoch || session.spec.Generation != generation {
-			continue
-		}
-		for _, declared := range session.sources {
-			ref := driver.SourceRef{For: declared.For, Producer: declared.Producer, PathKey: declared.PathKey}
-			s.table.GenerationStopped(ref)
-			s.stopped[sourceKeyOf(declared)] = true
-		}
+	for key, declared := range s.generationSources[fenceKey(source, epoch, generation)] {
+		ref := driver.SourceRef{For: declared.For, Producer: declared.Producer, PathKey: declared.PathKey}
+		s.table.GenerationStopped(ref)
+		s.stopped[key] = true
 	}
+}
+
+// ownDeclaration keeps a declaration with the generation whose batch carried it,
+// so a declaration restored from the journal stops with that generation too.
+func (s *Service) ownDeclaration(batch v1.PublicationBatch, source driver.Source) {
+	generation := fenceKey(batch.SourceID, batch.SourceEpochID, batch.DriverGeneration)
+	if s.generationSources == nil {
+		s.generationSources = map[string]map[string]driver.Source{}
+	}
+	if s.generationSources[generation] == nil {
+		s.generationSources[generation] = map[string]driver.Source{}
+	}
+	s.generationSources[generation][sourceKeyOf(source)] = source
 }
 
 func candidateGone(before, after v1.Snapshot, id v1.CandidateID, revision v1.Uint64) bool {

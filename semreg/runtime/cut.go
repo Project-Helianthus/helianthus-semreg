@@ -79,6 +79,8 @@ type View struct {
 	evalFiltered bool
 	holdFiltered []bool
 	seq          uint64
+	// frozen is the source table of the capture Elements and Evals belong to.
+	frozen *sources.Table
 }
 
 // elementHold is the source resolution of one element at the capture, so a
@@ -148,6 +150,20 @@ type Service struct {
 	declaredIssuers map[v1.AssetID]map[v1.CandidateID]life.InstanceID
 	// Sealed cursor digests identify the accepted prepared retirement requests.
 	declaredReplays map[v1.Digest]declaredRetirementReplay
+
+	// historyBudget is the number of commits history keeps. trimmed dates the
+	// commits that left it within the cut retention, and trimmedExpired the
+	// newest older one of each asset.
+	historyBudget  int
+	trimmed        []commitMark
+	trimmedExpired map[v1.AssetID]commitMark
+	// generationSources holds, per fence key, the sources that generation
+	// declared, keyed as declared is. It does not depend on a live session.
+	generationSources map[string]map[string]driver.Source
+	// afterFreeze, when set, runs after a capture has released the service
+	// lock. Tests place a publication in that gap. It is nil outside those
+	// tests.
+	afterFreeze func()
 }
 
 // placedNode is one node this runtime allocated for the installation.
@@ -297,6 +313,8 @@ func NewCutService(opts Options) (*Service, error) {
 		storeDemoted:         map[v1.Digest]time.Time{},
 		failed:               map[life.InstanceID]bool{},
 		fencedGen:            map[string]bool{},
+		historyBudget:        maxReplayHistory,
+		trimmedExpired:       map[v1.AssetID]commitMark{},
 	}
 	svc.storeClock = &storeClock{now: func() time.Time { return svc.clock.Now() }}
 	svc.store = graph.NewCutStore(svc.storeClock.Now)
@@ -321,13 +339,17 @@ func (s *Service) receiptSample() v1.MonotonicPoint {
 func (s *Service) Ledger() *identity.Ledger { return s.ledger }
 
 // Element resolves one element against the resolution frozen with the capture.
-// A view that has no frozen resolution reads the live source table.
+// An element with no declared source at that capture stays without one. A view
+// that has no frozen resolution reads the live source table.
 func (s *Service) Element(el driver.Element, v View) sources.ElementState {
 	key := elementText(el)
 	for _, held := range v.Elements {
 		if elementText(held.Element) == key {
 			return held.State
 		}
+	}
+	if v.frozen != nil {
+		return v.frozen.Element(el, v.Evals)
 	}
 	return s.table.Element(el, v.Evals)
 }
@@ -424,7 +446,11 @@ func (s *Service) CaptureView(ctx context.Context, filter driver.Filter) (View, 
 		declared[k] = v
 	}
 	catalog := s.catalog
+	table := s.table.Freeze()
 	s.mu.Unlock()
+	if s.afterFreeze != nil {
+		s.afterFreeze()
+	}
 
 	scoped := filterSnaps(snaps, filter)
 	omissions := omissionsFor(known, snaps, filter)
@@ -451,7 +477,7 @@ func (s *Service) CaptureView(ctx context.Context, filter driver.Filter) (View, 
 		Evaluation: eval, Cursor: s.cursorAt(position),
 		Routes: visibleRoutes, Omissions: sortOmissions(omissions),
 		Evals: evals, Overlay: overlay, Sources: sourcesNow, Filter: cloneFilter(filter),
-		Nodes: nodes, Elements: s.elementStates(declared, evals),
+		Nodes: nodes, Elements: elementStates(table, declared, evals), frozen: table,
 	}
 	return s.remember(view)
 }
@@ -833,6 +859,7 @@ func (s *Service) keepEvaluationLocked(prior, view *View) {
 	prior.evalHeld = time.Time{}
 	prior.Evals = view.Evals
 	prior.Elements = view.Elements
+	prior.frozen = view.frozen
 	now := s.clock.Now()
 	if !held.IsZero() && now.Before(held) {
 		// The hold keeps the flag of the capture that issued it. Restoring
@@ -1216,9 +1243,11 @@ func bindingCurrent(snap v1.Snapshot, route routeRec) bool {
 }
 
 func semanticOf(view View) driver.SemanticCut {
-	routes := append([]driver.SettingRoute(nil), view.Routes...)
-	if routes == nil {
-		routes = []driver.SettingRoute{}
+	// A route points to its limits, quantities and evidence. The retained view
+	// keeps those, so the caller gets its own.
+	routes, err := cloneValue(view.Routes)
+	if err != nil || routes == nil {
+		routes = append([]driver.SettingRoute{}, view.Routes...)
 	}
 	return driver.SemanticCut{Ref: view.Ref, Snapshots: cloneSnaps(view.Members), SettingRoutes: routes}
 }
@@ -1499,6 +1528,9 @@ func (s *Service) resume(ctx context.Context, cursor driver.Cursor, filter drive
 			}
 			return changes, nil
 		}
+		// Nothing up to here matched. Waiting from this position keeps commits
+		// outside the filter from pushing a waiting caller out of the history.
+		cursor = changes.Cursor
 		s.mu.Unlock()
 		select {
 		case <-ch:
@@ -1538,7 +1570,7 @@ func (s *Service) collect(cursor driver.Cursor, filter driver.Filter, replay cut
 	}
 	if len(matched) == 0 {
 		if end == s.position {
-			return driver.Changes{}, true, nil
+			return driver.Changes{Cursor: s.cursorAt(end)}, true, nil
 		}
 		return driver.Changes{Cursor: cursor, Resync: true}, false, nil
 	}
@@ -1613,6 +1645,7 @@ func (s *Service) advance(changed v1.AssetID, evaluate v1.MonotonicPoint) {
 		Evaluation:  v1.EvaluationContext{EvaluatedAt: wall, EvaluateMonotonic: evaluate},
 		CommittedAt: s.clock.Now(),
 	})
+	s.trimHistoryLocked()
 	s.signal()
 }
 
@@ -1794,7 +1827,16 @@ func (in *Input) RetrieveLens(ctx context.Context, ref graph.CutRef, request gra
 	if err != nil {
 		return graph.LensResult{}, err
 	}
-	return in.svc.RetrieveLens(ctx, ref, request)
+	if len(in.scope.Assets) == 0 {
+		return in.svc.RetrieveLens(ctx, ref, request)
+	}
+	view, err := in.scopedView(ctx, ref)
+	if err != nil {
+		return graph.LensResult{}, err
+	}
+	// The page is read from the view that was checked. A second lookup of an
+	// empty reference could find a newer, broader capture.
+	return in.svc.retrieveLensView(view, request)
 }
 
 // SumMembers sums a lens of the captured view. A scope resource that is not
@@ -1817,18 +1859,44 @@ func (in *Input) SumMembers(ctx context.Context, ref graph.CutRef, request graph
 	if err != nil {
 		return graph.MemberSum{}, err
 	}
-	view, err := in.svc.Lookup(ctx, ref)
+	view, err := in.scopedView(ctx, ref)
 	if err != nil {
 		return graph.MemberSum{}, err
 	}
 	if !resourceInView(view, scope) {
 		return graph.MemberSum{}, &v1.Error{ID: v1.DanglingReference, Detail: "scope is outside the captured cut"}
 	}
-	result, err := in.svc.RetrieveLens(ctx, ref, request)
+	var result graph.LensResult
+	if len(in.scope.Assets) == 0 {
+		result, err = in.svc.RetrieveLens(ctx, ref, request)
+	} else {
+		result, err = in.svc.retrieveLensView(view, request)
+	}
 	if err != nil {
 		return graph.MemberSum{}, err
 	}
 	return graph.SumMembers(result, fact, scope)
+}
+
+// scopedView is the retained view ref names, refused when it names an asset
+// outside the session scope: the empty reference and a full reference can both
+// name a capture that another caller took more broadly.
+func (in *Input) scopedView(ctx context.Context, ref graph.CutRef) (View, error) {
+	view, err := in.svc.Lookup(ctx, ref)
+	if err != nil {
+		return View{}, err
+	}
+	outside := false
+	for _, snap := range view.graphMembers {
+		outside = outside || !inFilter(in.scope, snap.AssetID)
+	}
+	for _, row := range view.Omissions {
+		outside = outside || !inFilter(in.scope, row.AssetID)
+	}
+	if outside {
+		return View{}, &v1.Error{ID: v1.DanglingReference, Detail: "cut is outside the session scope"}
+	}
+	return view, nil
 }
 
 // boundRef keeps a digest-only read on the session's own capture. The graph
@@ -1941,7 +2009,7 @@ func evidenceRef(label string) v1.EvidenceRef {
 	}
 }
 
-func (s *Service) elementStates(declared map[string]driver.Source, evals map[sources.SourceKey]sources.MemberEvaluation) []elementHold {
+func elementStates(table *sources.Table, declared map[string]driver.Source, evals map[sources.SourceKey]sources.MemberEvaluation) []elementHold {
 	seen := map[string]bool{}
 	var out []elementHold
 	for _, src := range declared {
@@ -1950,7 +2018,7 @@ func (s *Service) elementStates(declared map[string]driver.Source, evals map[sou
 			continue
 		}
 		seen[key] = true
-		out = append(out, elementHold{Element: src.For, State: s.table.Element(src.For, evals)})
+		out = append(out, elementHold{Element: src.For, State: table.Element(src.For, evals)})
 	}
 	return out
 }
