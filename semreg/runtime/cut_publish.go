@@ -783,32 +783,80 @@ func (s *Session) resolveInput(ref driver.InputRef) (sources.Input, bool) {
 	return sources.Input{Candidate: *candidate, Evaluation: fact}, true
 }
 
+// homes reports that the candidate ref names is a candidate of ref's subject in
+// this member. Holding both in one snapshot does not associate them: the
+// candidate is the subject's when a source of that subject sampled it, when its
+// own key names the subject, or, with neither, when the only subject declared
+// for its key in this member is that one.
 func homes(view View, snap v1.Snapshot, ref driver.InputRef) bool {
-	if factCandidate(snap, ref.Candidate, ref.Revision) == nil {
+	candidate := factCandidate(snap, ref.Candidate, ref.Revision)
+	if candidate == nil {
 		return false
 	}
-	for _, resource := range snap.Resources {
-		if resource.ResourceID == ref.Subject.ID {
+	var holders []driver.SourceRef
+	if view.frozen != nil {
+		holders = view.frozen.Holders(snap.AssetID, ref.Candidate)
+	}
+	for _, holder := range holders {
+		if holder.For.Subject == ref.Subject {
 			return true
 		}
 	}
-	for _, envelope := range snap.Facts {
-		for _, dimension := range envelope.Key.Dimensions {
-			if dimension.Value.Text != nil && *dimension.Value.Text == string(ref.Subject.ID) {
-				return true
-			}
+	// The catalog names the dimension that carries a fact's subject. A key with
+	// that dimension names one subject and no other.
+	var subjectDimension v1.DefinitionID
+	if view.Catalog != nil {
+		subject, ok := view.Catalog.FactSubject(v1.PackRef{ID: candidate.Key.PackID, Version: candidate.Key.PackVersion}, candidate.Key.FactID)
+		if ok && subject.Resolved {
+			subjectDimension = subject.Dimension
 		}
 	}
+	for _, dimension := range candidate.Key.Dimensions {
+		if dimension.ID == subjectDimension && dimension.Value.Text != nil {
+			return *dimension.Value.Text == string(ref.Subject.ID) && homedOn(view, ref.Subject)
+		}
+	}
+	for _, dimension := range candidate.Key.Dimensions {
+		if dimension.Value.Text != nil && *dimension.Value.Text == string(ref.Subject.ID) {
+			return homedOn(view, ref.Subject)
+		}
+	}
+	if len(holders) != 0 {
+		return false
+	}
+	key := canonicalFactKey(candidate.Key)
+	declared := map[driver.NodeRef]bool{}
 	for _, source := range view.Sources {
-		if source.For.Subject != ref.Subject {
+		if canonicalFactKey(source.For.Key) != key {
 			continue
 		}
 		ev, ok := view.Evals[sources.KeyOf(driver.SourceRef{For: source.For, Producer: source.Producer, PathKey: source.PathKey})]
 		if ok && ev.Member.AssetID == snap.AssetID && ev.Member.SnapshotID == snap.SnapshotID {
-			return true
+			declared[source.For.Subject] = true
 		}
 	}
-	return false
+	return len(declared) == 1 && declared[ref.Subject]
+}
+
+// homedOn reports that subject's bridge is one the capture places its resource
+// on. A resource no node or declaration names is on the installation's bridge,
+// and on any bridge when the capture holds no installation.
+func homedOn(view View, subject driver.NodeRef) bool {
+	var named []driver.NodeRef
+	for _, node := range view.Nodes {
+		named = append(named, node.Ref)
+	}
+	for _, source := range view.Sources {
+		named = append(named, source.For.Subject, source.Producer)
+	}
+	known := false
+	for _, ref := range named {
+		if ref == subject {
+			return true
+		}
+		known = known || ref.ID == subject.ID
+	}
+	return !known && (len(view.Nodes) == 0 || view.Nodes[0].Ref.Bridge == subject.Bridge)
 }
 
 func factCandidate(snap v1.Snapshot, id v1.CandidateID, revision v1.Uint64) *v1.FactCandidate {
@@ -1114,6 +1162,7 @@ func (s *Service) admitLocked(session *Session, staged stagedCommit, before, aft
 		key := sourceKeyOf(source)
 		s.declared[key] = source
 		session.sources = append(session.sources, source)
+		s.ownDeclaration(staged.batch, source)
 	}
 	for _, ref := range staged.drop {
 		s.table.Withdraw(ref)

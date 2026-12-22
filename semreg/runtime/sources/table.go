@@ -180,6 +180,40 @@ func (t *Table) Hold(u Unresolved) error {
 	return nil
 }
 
+// Freeze returns a read-only table of the declarations and samples of this
+// instant. A later declaration, sample, stop or withdrawal does not reach it.
+// The values an entry points to are replaced, never edited, so they are shared.
+// A frozen sample keeps no member snapshot: resolution reads the member from
+// the evaluations the caller passes, and holding it would keep replaced
+// snapshots alive with every retained capture.
+func (t *Table) Freeze() *Table {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	entries := make(map[string]*entry, len(t.entries))
+	for key, e := range t.entries {
+		kept := *e
+		if e.sample != nil {
+			kept.sample = &held{candidate: e.sample.candidate}
+		}
+		entries[key] = &kept
+	}
+	return &Table{clock: t.clock, entries: entries}
+}
+
+// Holders returns the declared sources whose latest acquisition is that
+// candidate of that asset.
+func (t *Table) Holders(asset v1.AssetID, candidate v1.CandidateID) []driver.SourceRef {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []driver.SourceRef
+	for _, e := range t.entries {
+		if e.acq != nil && e.acq.asset == asset && e.acq.candidate == candidate {
+			out = append(out, clone(refOf(e.source)))
+		}
+	}
+	return out
+}
+
 // Unresolved returns the second view of values with no resolved element.
 func (t *Table) Unresolved() []Unresolved {
 	t.mu.Lock()

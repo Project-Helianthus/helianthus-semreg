@@ -14,6 +14,40 @@ import (
 
 var errResumedCutExpired = errors.New("runtime: resumed cut expired")
 
+// maxReplayHistory is the number of commits kept for replay. Each holds the
+// current snapshots of the installation, so the number is finite; it is the
+// figure the operation kernel uses for its replay history by default. A cursor
+// older than the kept commits is answered with a resync.
+const maxReplayHistory = 1024
+
+// commitMark dates a commit whose snapshots have left the replay history.
+type commitMark struct {
+	position uint64
+	changed  v1.AssetID
+	at       time.Time
+}
+
+// trimHistoryLocked holds history to its budget. A replayed cut a session still
+// reads expires from the commit that superseded it, so the date of a dropped
+// commit is kept for the cut retention, and after that only the newest of each
+// asset.
+func (s *Service) trimHistoryLocked() {
+	if len(s.history) == 0 {
+		return
+	}
+	now := s.history[len(s.history)-1].CommittedAt
+	for len(s.history) > s.historyBudget {
+		rec := s.history[0]
+		s.trimmed = append(s.trimmed, commitMark{position: rec.Position, changed: rec.Changed, at: rec.CommittedAt})
+		s.history[0] = histRec{}
+		s.history = s.history[1:]
+	}
+	for len(s.trimmed) > 0 && !now.Before(s.trimmed[0].at.Add(graph.CutRetention)) {
+		s.trimmedExpired[s.trimmed[0].changed] = s.trimmed[0]
+		s.trimmed = s.trimmed[1:]
+	}
+}
+
 // ResumeViews returns the history represented by Resume together with the
 // exact scoped graph bodies that the caller may retain for session reads.
 func (h *hostCuts) ResumeViews(ctx context.Context, cursor driver.Cursor, filter driver.Filter) (driver.Changes, []tree.CutView, error) {
@@ -78,6 +112,22 @@ func assembleScopedCut(snaps []v1.Snapshot, catalog *graph.Catalog, omissions []
 }
 
 func (s *Service) replayExpiryLocked(position uint64, filter driver.Filter) time.Time {
+	var expired time.Time
+	for asset, mark := range s.trimmedExpired {
+		if mark.position > position && inFilter(filter, asset) {
+			if expiry := mark.at.Add(graph.CutRetention); expired.IsZero() || expiry.Before(expired) {
+				expired = expiry
+			}
+		}
+	}
+	if !expired.IsZero() {
+		return expired
+	}
+	for _, mark := range s.trimmed {
+		if mark.position > position && inFilter(filter, mark.changed) {
+			return mark.at.Add(graph.CutRetention)
+		}
+	}
 	next := sort.Search(len(s.history), func(i int) bool { return s.history[i].Position > position })
 	for _, rec := range s.history[next:] {
 		if historyMatches(rec, filter) {
