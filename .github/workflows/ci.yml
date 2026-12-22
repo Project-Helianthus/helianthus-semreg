@@ -13,7 +13,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  validate:
+  # The tests run in two legs: ./semreg/v1/... and every other package go list
+  # names, so a new package always lands in one of them.
+  test-v1:
     # a public repository with no private dependency: the job runs on the standard hosted runners, which leaves the
     # persistent runners to the repositories that need them
     runs-on: ubuntu-latest
@@ -27,4 +29,35 @@ jobs:
         with:
           go-version: '1.22.x'
           cache: false
-      - run: ./scripts/ci_local.sh
+      - run: ./scripts/ci_local.sh ./semreg/v1/...
+  test-rest:
+    # a public repository with no private dependency: the job runs on the standard hosted runners, which leaves the
+    # persistent runners to the repositories that need them
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: true
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.x'
+          cache: false
+      - shell: bash
+        run: |
+          packages=$(GOWORK=off go list ./... | grep -Ev '/helianthus-semreg/semreg/v1(/|$)')
+          # shellcheck disable=SC2086 # split into one argument per package
+          ./scripts/ci_local.sh $packages
+  validate:
+    needs: [test-v1, test-rest]
+    # always() so that a failed or cancelled leg fails this job; a skipped job
+    # would count as a passed check.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          TEST_V1: ${{ needs.test-v1.result }}
+          TEST_REST: ${{ needs.test-rest.result }}
+        run: test "$TEST_V1" = success && test "$TEST_REST" = success

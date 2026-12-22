@@ -84,6 +84,7 @@ func TestGraphAcceptanceVectorsPin(t *testing.T) {
 // Conformance to graph.md section 1 holds only when no vector ends as a
 // document finding; the closing log line lists them by rule.
 func TestGraphAcceptanceVectors(t *testing.T) {
+	t.Parallel()
 	doc := gvDecodeDocument(t, gvReadFixture(t))
 	states := map[string]gvPriorState{}
 	for _, state := range doc.PriorStates {
