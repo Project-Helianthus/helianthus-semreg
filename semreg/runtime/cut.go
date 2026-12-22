@@ -121,6 +121,7 @@ type Service struct {
 	unfilteredByID map[v1.Digest]*View
 	lastByID       map[v1.Digest]*View
 	keysByID       map[v1.Digest][]string
+	tokenKeysByID  map[v1.Digest][]string
 	demoted        map[v1.Digest]time.Time
 	storeDemoted   map[v1.Digest]time.Time
 	demotedOrder   []demotion
@@ -291,6 +292,7 @@ func NewCutService(opts Options) (*Service, error) {
 		unfilteredByID:       map[v1.Digest]*View{},
 		lastByID:             map[v1.Digest]*View{},
 		keysByID:             map[v1.Digest][]string{},
+		tokenKeysByID:        map[v1.Digest][]string{},
 		demoted:              map[v1.Digest]time.Time{},
 		storeDemoted:         map[v1.Digest]time.Time{},
 		failed:               map[life.InstanceID]bool{},
@@ -875,10 +877,14 @@ func (s *Service) noteLensToken(ref graph.CutRef, eval v1.EvaluationContext, fil
 	defer s.mu.Unlock()
 	now := s.clock.Now()
 	until := now.Add(graph.CutRetention)
-	stored := s.views[viewKey(ref)]
+	key := viewKey(ref)
+	stored := s.views[key]
 	s.markHeldLocked(stored, eval, until, now, filtered)
 	if filtered {
 		return
+	}
+	if stored != nil && !slices.Contains(s.tokenKeysByID[ref.CutID], key) {
+		s.tokenKeysByID[ref.CutID] = append(s.tokenKeysByID[ref.CutID], key)
 	}
 	pin := s.unfilteredByID[ref.CutID]
 	if pin != nil && pin != stored && viewKey(pin.Ref) == viewKey(ref) && servesEvaluation(pin, eval) {
@@ -1031,6 +1037,7 @@ func (s *Service) dropCutLocked(id v1.Digest) {
 		delete(s.views, key)
 	}
 	delete(s.keysByID, id)
+	delete(s.tokenKeysByID, id)
 	delete(s.unfilteredByID, id)
 	delete(s.lastByID, id)
 }
@@ -1343,35 +1350,41 @@ func (s *Service) retrieveLensView(view View, request graph.LensRequest) (graph.
 	return graph.LensResult{}, last
 }
 
-// otherCaptures returns retained unfiltered views of id other than the
-// capture current names. A page token of a graph pin binds an unfiltered
-// capture. A filtered capture of the same digest is not returned: accepting
-// its token would serve that capture's completeness and omissions.
+// otherCaptures returns the unfiltered views of id, other than the capture
+// current names, that an unexpired lens page token still names. A page token of
+// a graph pin binds an unfiltered capture. A filtered capture of the same digest
+// is not returned: accepting its token would serve that capture's completeness
+// and omissions. Every stored reference stays readable by its full reference;
+// only the ones that issued a token are looked at here.
 func (s *Service) otherCaptures(id v1.Digest, current graph.CutRef) []View {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	seen := map[string]bool{viewKey(current): true}
+	skip := viewKey(current)
+	now := s.clock.Now()
 	var out []View
-	add := func(view *View) {
-		if view == nil || view.Ref.CutID != id || len(view.Filter.Assets) != 0 {
-			return
+	var held []string
+	for _, key := range s.tokenKeysByID[id] {
+		view := s.views[key]
+		if view == nil || len(view.Filter.Assets) != 0 {
+			continue
 		}
-		key := viewKey(view.Ref)
-		if seen[key] {
-			return
+		s.pruneHoldsLocked(view, now)
+		if (view.evalFiltered || view.evalHeld.IsZero()) && !slices.Contains(view.holdFiltered, false) {
+			continue
 		}
-		seen[key] = true
-		s.pruneHoldsLocked(view, s.clock.Now())
-		served, ok := dropFilteredEvaluations(serveView(view))
-		if !ok {
-			return
+		held = append(held, key)
+		if key == skip {
+			continue
 		}
-		out = append(out, served)
+		if served, ok := dropFilteredEvaluations(serveView(view)); ok {
+			out = append(out, served)
+		}
 	}
-	for _, key := range s.keysByID[id] {
-		add(s.views[key])
+	if len(held) == 0 {
+		delete(s.tokenKeysByID, id)
+	} else {
+		s.tokenKeysByID[id] = held
 	}
-	add(s.unfilteredByID[id])
 	return out
 }
 
