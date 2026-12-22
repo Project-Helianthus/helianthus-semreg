@@ -390,6 +390,43 @@ func TestSubscribeReportsAnEarlyCallbackErrorWithTheContextError(t *testing.T) {
 	}
 }
 
+// The fence lands after the callback has settled on its error and before the
+// runtime sees the return. Only the end of the callback's own context is not a
+// source error.
+func TestSubscribeKeepsACallbackErrorThatRacesTheFence(t *testing.T) {
+	source := errors.New("the source failed")
+	for name, test := range map[string]struct {
+		returned func(context.Context) error
+		kept     bool
+	}{
+		"source error":          {func(context.Context) error { return source }, true},
+		"context error":         {func(ctx context.Context) error { return ctx.Err() }, false},
+		"wrapped context error": {func(ctx context.Context) error { return fmt.Errorf("receive: %w", ctx.Err()) }, false},
+		"source error joined with the context error": {func(ctx context.Context) error { return errors.Join(ctx.Err(), source) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, instance, b := streamWorld(t)
+			fenced := make(chan struct{})
+			if err := b.Stream(b.Root(), methodSpec("events"), func(ctx context.Context, _ []byte, _ func([]byte)) error {
+				defer close(fenced)
+				w.life.fence(instance, 1, "stopped")
+				return test.returned(ctx)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			s := subscribe(t, w, nativeRef(t, "ns_a", mustPath(t, b.Root()), tree.KeywordStreams, "events"), "")
+			receive(t, "the callback to return", fenced)
+			err := s.end(t)
+			if !errors.Is(err, context.Canceled) || errors.Is(err, source) != test.kept {
+				t.Fatalf("Subscribe = %v, want the source error kept: %t", err, test.kept)
+			}
+			if !test.kept && err != context.Canceled {
+				t.Fatalf("Subscribe = %v, want only the context's error", err)
+			}
+		})
+	}
+}
+
 func TestStreamRefusals(t *testing.T) {
 	w, instance, b := streamWorld(t)
 	w.reserve("kind_a", "ns_a", "inst.2")

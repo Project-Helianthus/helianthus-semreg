@@ -114,8 +114,9 @@ stream keys only. `subscribe` is not a tree verb: section 2 gives it no
 
 A callback that returns early leaves its subscription open for the next
 generation. The error of the last callback is joined to the context's error when
-the subscription ends. A subscription to an unknown key is `dangling_reference`,
-and one opened while the stream is withdrawn is refused as unavailable.
+the subscription ends, unless it is the end of the callback's own context. A
+subscription to an unknown key is `dangling_reference`, and one opened while the
+stream is withdrawn is refused as unavailable.
 
 ## 4. Tree keys
 

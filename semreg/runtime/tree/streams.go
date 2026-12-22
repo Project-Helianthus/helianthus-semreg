@@ -140,7 +140,8 @@ func (q *eventQueue) take() [][]byte {
 // The driver never waits for deliver: events the subscriber has not taken are
 // kept in memory. A callback that returns before its context ended leaves the
 // subscription waiting for the next generation. Subscribe returns the context's
-// error, joined with the error of the last callback when it returned one early.
+// error, joined with the error of the last callback unless that error is the end
+// of the callback's own context.
 func (t *Tree) Subscribe(ctx context.Context, stream StreamRef, input Input, deliver func(event []byte)) error {
 	key, err := ParseKey(string(stream))
 	if err != nil {
@@ -182,7 +183,7 @@ func (t *Tree) Subscribe(ctx context.Context, stream StreamRef, input Input, del
 }
 
 // produce runs the callback of each successive generation until ctx ends. It
-// returns the error of the last callback if that callback returned early.
+// returns the error of the last callback as call reports it.
 func (r *Registry) produce(ctx context.Context, key string, input []byte, queue *eventQueue) error {
 	var previous *uint64
 	var last error
@@ -205,8 +206,10 @@ func (r *Registry) produce(ctx context.Context, key string, input []byte, queue 
 	return last
 }
 
-// call runs the callback. It returns the callback's error unless the callback's
-// context had already ended.
+// call runs the callback. It returns the callback's error unless that error is
+// the end of the callback's context, plain or wrapped. A fence can land after the
+// callback chose its error, so an ended context alone does not discard one, and
+// neither does a context error joined to it.
 func (run *streamRun) call(produce driver.NativeStream, input []byte, queue *eventQueue) error {
 	defer run.cancel()
 	err := produce(run.ctx, input, func(event []byte) {
@@ -221,8 +224,13 @@ func (run *streamRun) call(produce driver.NativeStream, input []byte, queue *eve
 	run.mu.Lock()
 	run.ended = true
 	run.mu.Unlock()
-	if run.ctx.Err() != nil {
-		return nil
+	if ended := run.ctx.Err(); ended != nil {
+		// Unwrap, unlike errors.Is, does not look inside joined errors.
+		for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+			if cause == ended {
+				return nil
+			}
+		}
 	}
 	return err
 }
