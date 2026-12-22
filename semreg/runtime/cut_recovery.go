@@ -92,6 +92,43 @@ type journalRecord struct {
 	Owner       driver.InstanceKey               `json:"owner"`
 	Source      v1.SourceID                      `json:"source"`
 	Epoch       v1.SourceEpochID                 `json:"epoch"`
+	Retirement  *journalRetirement               `json:"retirement,omitempty"`
+}
+
+// journalRetirement identifies an accepted declared retirement: the issuing
+// owner, the digest of the batch as prepared and the exact requests. The
+// journaled batch is the sealed one, which does not hold them.
+type journalRetirement struct {
+	Owner    life.InstanceID            `json:"owner"`
+	Prepared v1.Digest                  `json:"prepared"`
+	Requests []journalRetirementRequest `json:"requests"`
+}
+
+type journalRetirementRequest struct {
+	Key       v1.FactKey     `json:"key"`
+	Candidate v1.CandidateID `json:"candidate"`
+}
+
+func journalRetirementOf(replay declaredRetirementReplay) *journalRetirement {
+	if len(replay.requests) == 0 {
+		return nil
+	}
+	out := &journalRetirement{Owner: replay.owner, Prepared: replay.prepared}
+	for _, request := range replay.requests {
+		out.Requests = append(out.Requests, journalRetirementRequest{Key: request.key, Candidate: request.id})
+	}
+	return out
+}
+
+func (j *journalRetirement) replay() declaredRetirementReplay {
+	if j == nil {
+		return declaredRetirementReplay{}
+	}
+	out := declaredRetirementReplay{owner: j.Owner, prepared: j.Prepared}
+	for _, request := range j.Requests {
+		out.requests = append(out.requests, declaredRetirement{key: request.Key, id: request.Candidate})
+	}
+	return out
 }
 
 // BindRecovery attaches the control store. Later commits of every session go
@@ -348,6 +385,7 @@ func (r *Recovery) replay(ctx context.Context, record journalRecord, gapped bool
 	staged := stagedCommit{
 		batch: record.Batch, sources: record.Sources, routes: record.Routes, serials: record.Serials,
 		samples: record.Samples, links: record.Links, drop: record.Drop, ops: record.Ops,
+		declaredReplay: record.Retirement.replay(),
 	}
 	return r.svc.apply(ctx, session, staged, trustedJournal)
 }
@@ -583,6 +621,7 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 		Instance: session.id, Generation: session.spec.Generation, Asset: session.spec.Asset, Outcome: "",
 		Graph: session.spec.Graph, Driver: session.spec.Driver, Owner: session.spec.Instance, Delegated: session.delegated,
 		Source: session.spec.Source, Epoch: session.spec.Epoch, Publication: mono,
+		Retirement: journalRetirementOf(staged.declaredReplay),
 	}
 	intent, err := r.finish(appendRecord(prev, record))
 	if err != nil {
