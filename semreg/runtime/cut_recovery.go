@@ -173,6 +173,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			items = append(items, replayItem{owner: owner.Instance, record: record})
 		}
 	}
+	left, gapped := r.assetHistory(items)
 	items, passed := r.dropSuperseded(items)
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].record.Position != items[j].record.Position {
@@ -185,7 +186,12 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 		if skip[item.owner] {
 			continue
 		}
-		if err := r.replay(ctx, item.record); err != nil {
+		if err := r.replay(ctx, item.record, gapped[item.record.Asset]); err != nil {
+			// An observation of what an instance took with it to another
+			// asset has nothing left to observe here.
+			if item.record.Delegated && left[item.record.Asset] {
+				continue
+			}
 			skip[item.owner] = true
 			failed = append(failed, item.owner)
 			if cause == nil {
@@ -234,11 +240,36 @@ func (r *Recovery) noteContinuity(env diskEnv) {
 	r.mu.Unlock()
 }
 
-// dropSuperseded leaves out what is stored under a superseded asset: one a
-// planned instance published under, that no planned instance publishes under
-// now. Nothing is served under it, so the same resources are not held by two
-// assets. The stored records are kept as they are and are not translated. The
-// second result is the highest commit position among the records left out.
+// assetHistory names the assets a planned instance has moved off, and those
+// whose stored revisions may not follow on in the replay: the ones moved off
+// and the ones more than one instance published under.
+func (r *Recovery) assetHistory(items []replayItem) (left, gapped map[v1.AssetID]bool) {
+	left, gapped = map[v1.AssetID]bool{}, map[v1.AssetID]bool{}
+	first := map[v1.AssetID]life.InstanceID{}
+	for _, item := range items {
+		if item.record.Delegated {
+			continue
+		}
+		asset := item.record.Asset
+		if current, planned := r.assets[item.owner]; planned && current != asset {
+			left[asset], gapped[asset] = true, true
+		}
+		if owner, ok := first[asset]; !ok {
+			first[asset] = item.owner
+		} else if owner != item.owner {
+			gapped[asset] = true
+		}
+	}
+	return left, gapped
+}
+
+// dropSuperseded leaves out what a planned instance stored under an asset it no
+// longer publishes under, so the same resources are not held by two assets. An
+// asset that no planned instance publishes under now is superseded, and nothing
+// stored under it is restored. The stored records are kept as they are and are
+// not translated. The second result is the highest stored commit position, of
+// the records kept and left out: with some left out, the replay alone counts
+// fewer commits than the kept records name.
 func (r *Recovery) dropSuperseded(items []replayItem) ([]replayItem, uint64) {
 	used := map[v1.AssetID]bool{}
 	for _, asset := range r.assets {
@@ -254,8 +285,10 @@ func (r *Recovery) dropSuperseded(items []replayItem) ([]replayItem, uint64) {
 	var passed uint64
 	kept := items[:0]
 	for _, item := range items {
-		if superseded[item.record.Asset] {
-			passed = max(passed, item.record.Position)
+		current, planned := r.assets[item.owner]
+		moved := planned && !item.record.Delegated && current != item.record.Asset
+		passed = max(passed, item.record.Position)
+		if moved || superseded[item.record.Asset] {
 			continue
 		}
 		kept = append(kept, item)
@@ -263,8 +296,7 @@ func (r *Recovery) dropSuperseded(items []replayItem) ([]replayItem, uint64) {
 	return kept, passed
 }
 
-// passPosition keeps later commits ordered after the stored records that were
-// not replayed.
+// passPosition keeps later commits ordered after every stored record.
 func (s *Service) passPosition(position uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -284,10 +316,13 @@ type replayItem struct {
 	record journalRecord
 }
 
-func (r *Recovery) replay(ctx context.Context, record journalRecord) error {
+// replay applies one stored record. On a gapped asset the records left out, or
+// restored after being left out, moved the revision the batch was stamped
+// against, so the batch is stamped again from the current one.
+func (r *Recovery) replay(ctx context.Context, record journalRecord, gapped bool) error {
 	// The kernel rejects an older sequence. A prefix the cursor has already
 	// passed was accepted; applying it again would fail a second restore.
-	if r.appliedAhead(record.Batch) {
+	if r.appliedAhead(record.Batch, gapped) {
 		return nil
 	}
 	spec := r.specFor(record)
@@ -303,6 +338,13 @@ func (r *Recovery) replay(ctx context.Context, record journalRecord) error {
 		r.svc.receipt.pinPublication(record.Publication)
 	}
 	defer r.svc.receipt.clear()
+	if gapped {
+		batch, err := r.atCurrentRevision(record.Batch)
+		if err != nil {
+			return err
+		}
+		record.Batch = batch
+	}
 	staged := stagedCommit{
 		batch: record.Batch, sources: record.Sources, routes: record.Routes, serials: record.Serials,
 		samples: record.Samples, links: record.Links, drop: record.Drop, ops: record.Ops,
@@ -310,10 +352,33 @@ func (r *Recovery) replay(ctx context.Context, record journalRecord) error {
 	return r.svc.apply(ctx, session, staged, trustedJournal)
 }
 
+// atCurrentRevision stamps the batch against the asset's current revision. A
+// batch whose stored digest does not verify is returned as it is, for the
+// kernel to refuse.
+func (r *Recovery) atCurrentRevision(batch v1.PublicationBatch) (v1.PublicationBatch, error) {
+	if digest, err := batch.ComputedDigest(); err != nil || digest != batch.BatchDigest {
+		return batch, nil
+	}
+	r.svc.mu.Lock()
+	kernel := r.svc.kernels[batch.AssetID]
+	r.svc.mu.Unlock()
+	revision := v1.Uint64("0")
+	if kernel != nil {
+		if current, _, ok := kernel.Current(); ok {
+			revision = current.Revisions.Semantic
+		}
+	}
+	batch.ExpectedSemanticRevision = revision
+	digest, err := batch.ComputedDigest()
+	batch.BatchDigest = digest
+	return batch, err
+}
+
 // appliedAhead reports that this batch's cursor already passed its sequence.
 // An equal sequence is left to the kernel, which replays the same digest
-// without a second publication.
-func (r *Recovery) appliedAhead(batch v1.PublicationBatch) bool {
+// without a second publication; a batch of a gapped asset may have been applied
+// under another digest, so there the equal sequence counts as applied.
+func (r *Recovery) appliedAhead(batch v1.PublicationBatch, gapped bool) bool {
 	want, err := strconv.ParseUint(string(batch.Sequence), 10, 64)
 	if err != nil {
 		return false
@@ -336,7 +401,7 @@ func (r *Recovery) appliedAhead(batch v1.PublicationBatch) bool {
 		if err != nil {
 			return false
 		}
-		return have > want
+		return have > want || gapped && have == want
 	}
 	return false
 }

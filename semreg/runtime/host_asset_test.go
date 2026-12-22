@@ -2,6 +2,9 @@ package runtime
 
 import (
 	"context"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -195,7 +198,7 @@ func TestOnlyASupersededAssetIsNotRestored(t *testing.T) {
 		record(moved, "asset:old", false, 7),     // superseded
 		record(stays, "asset:old", true, 9),      // an observation on a superseded asset leaves with it
 		record(moved, "asset:new", false, 1),     // the asset now configured
-		record(moved, "asset:kept", false, 2),    // another instance still publishes under it
+		record(moved, "asset:kept", false, 2),    // the instance moved off an asset another still names
 		record(stays, "asset:foreign", true, 3),  // an observation alone supersedes nothing
 		record(removed, "asset:other", false, 4), // the instance is not planned
 	}
@@ -204,7 +207,7 @@ func TestOnlyASupersededAssetIsNotRestored(t *testing.T) {
 	for _, item := range kept {
 		positions = append(positions, item.record.Position)
 	}
-	if !slices.Equal(positions, []uint64{1, 2, 3, 4}) || passed != 9 {
+	if !slices.Equal(positions, []uint64{1, 3, 4}) || passed != 9 {
 		t.Fatalf("kept %v, passed %d", positions, passed)
 	}
 }
@@ -225,5 +228,141 @@ func TestCommitsAreOrderedAfterTheRecordsNotRestored(t *testing.T) {
 	}
 	if position := svc.positionUnsafe(); position != 9 {
 		t.Fatalf("commit position after the restore = %d, want 9", position)
+	}
+}
+
+// copyState copies a running host's state directory, which is what a process
+// that ended without closing leaves behind.
+func copyState(t *testing.T, from, to string) {
+	t.Helper()
+	err := filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(from, path)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return os.MkdirAll(filepath.Join(to, relative), 0o700)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(to, relative), data, 0o600)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An instance that moves off an asset another instance still names, and two
+// instances that swap their assets, hold their resources under the new asset
+// only, and every instance's publication stays readable over later restarts.
+func TestMovingOffAnAssetLeavesNoResourceBehind(t *testing.T) {
+	const other v1.AssetID = "asset:other"
+	const one, two = "binder.one", "binder.two"
+	for _, ending := range []string{"clean close", "crash"} {
+		t.Run(ending, func(t *testing.T) {
+			ctx := context.Background()
+			dir, clock := t.TempDir(), newTestClock()
+			var previous *Runtime
+			for step, assets := range [][2]v1.AssetID{
+				{sharedTestAsset, sharedTestAsset},
+				{sharedTestAsset, other}, // two moves away
+				{sharedTestAsset, other},
+				{other, sharedTestAsset}, // the names are swapped
+				{other, sharedTestAsset},
+				{sharedTestAsset, sharedTestAsset}, // shared again
+				{sharedTestAsset, sharedTestAsset},
+			} {
+				if previous != nil {
+					if ending == "crash" {
+						image := t.TempDir()
+						copyState(t, dir, image)
+						dir = image
+					} else if err := previous.Close(ctx); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var instances []life.InstanceConfig
+				for i, key := range []driver.InstanceKey{one, two} {
+					instances = append(instances, life.InstanceConfig{Driver: binderKind, Instance: key, Enabled: true,
+						Config: driver.Config{Instance: string(key), Enabled: true}, Asset: assets[i]})
+				}
+				rt, err := OpenHost(ctx, life.Installation{
+					Key: "installation.test", Bridge: "bridge.test", StateDir: dir, Clock: clock, Instances: instances,
+				}, HostOptions{}, binderFactory{ownZone: true, supplier: "configuration"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				previous = rt
+				t.Cleanup(func() { _ = rt.Close(ctx) })
+				if err := rt.Start(ctx); err != nil {
+					t.Fatalf("step %d: %v", step, err)
+				}
+				if err := rt.WaitInitial(ctx); err != nil {
+					t.Fatalf("step %d: %v", step, err)
+				}
+				view, err := rt.svc.CaptureView(ctx, driver.Filter{})
+				if err != nil || len(view.Omissions) != 0 {
+					t.Fatalf("step %d: omissions %+v, %v", step, view.Omissions, err)
+				}
+				held := map[v1.ResourceID][]v1.AssetID{}
+				facts := map[v1.AssetID]int{}
+				for _, snapshot := range view.Members {
+					for _, resource := range snapshot.Resources {
+						if resource.State == v1.ResourceCurrent {
+							held[resource.ResourceID] = append(held[resource.ResourceID], snapshot.AssetID)
+						}
+					}
+					for _, envelope := range snapshot.Facts {
+						facts[snapshot.AssetID] += len(envelope.Candidates)
+					}
+				}
+				want := map[v1.AssetID]int{}
+				for i, key := range []string{one, two} {
+					ref := life.Ref{Driver: binderKind, Instance: driver.InstanceKey(key)}
+					if status, err := rt.Snapshot(ref); err != nil || status.ObservedState != life.ObservedRunning {
+						t.Fatalf("step %d: %s status = %+v, %v", step, ref, status, err)
+					}
+					zone := v1.ResourceID("resource:zone:binder:" + key)
+					if !slices.Equal(held[zone], []v1.AssetID{assets[i]}) {
+						t.Fatalf("step %d: %s is current under %v, want %s", step, zone, held[zone], assets[i])
+					}
+					want[assets[i]]++
+				}
+				for _, asset := range []v1.AssetID{sharedTestAsset, other} {
+					if facts[asset] != want[asset] {
+						t.Fatalf("step %d: %d facts under %s, want %d", step, facts[asset], asset, want[asset])
+					}
+				}
+			}
+		})
+	}
+}
+
+// An observation of what an instance took with it to another asset has nothing
+// left to observe there; its stored record fails no restore.
+func TestObservationOfAMovedInstanceFailsNoRestore(t *testing.T) {
+	moved, observer := instanceOf("unit.moved"), instanceOf("unit.observer")
+	record := func(owner life.InstanceID, delegated bool) journalRecord {
+		return journalRecord{Instance: owner, Asset: sharedTestAsset, Delegated: delegated, Outcome: "accepted", Applied: true, Position: 1,
+			Batch: v1.PublicationBatch{AssetID: sharedTestAsset}}
+	}
+	raw, err := appendRecord(nil, record(moved, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The observation's record is refused by the publisher, as one naming a
+	// resource that left the asset is.
+	if raw, err = appendRecord(raw, record(observer, true)); err != nil {
+		t.Fatal(err)
+	}
+	recovery := openService(t, newTestClock()).BindRecovery(life.NewMemoryStore())
+	recovery.assets = map[life.InstanceID]v1.AssetID{moved: "asset:new", observer: sharedTestAsset}
+	if err := recovery.Restore(context.Background(), &life.RecoveryMaterial{Payload: raw}); err != nil {
+		t.Fatal(err)
 	}
 }

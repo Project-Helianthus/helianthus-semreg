@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,8 @@ type binderFactory struct {
 	// prefixed adds a second candidate whose id extends the first one's;
 	// twoPaths declares a second path for the same element.
 	prefixed, twoPaths bool
+	// ownZone gives each instance its own zone resource.
+	ownZone bool
 	// supplier, when set, is the path key the driver states supplied its
 	// candidate through StageSample.
 	supplier string
@@ -39,11 +42,16 @@ func (f binderFactory) Descriptor() driver.Descriptor { return driver.Descriptor
 func (f binderFactory) Plan(c driver.Config) ([]driver.InstancePlan, error) {
 	return []driver.InstancePlan{{Driver: binderKind, Instance: driver.InstanceKey(c.Instance)}}, nil
 }
-func (f binderFactory) Construct(context.Context, driver.InstancePlan) (driver.Instance, error) {
-	return &binderInstance{derived: f.derived, relation: f.relation, native: f.native, prefixed: f.prefixed, twoPaths: f.twoPaths, supplier: f.supplier, record: f.batch, links: f.links}, nil
+func (f binderFactory) Construct(_ context.Context, plan driver.InstancePlan) (driver.Instance, error) {
+	zone := ""
+	if f.ownZone {
+		zone = "resource:zone:binder:" + string(plan.Instance)
+	}
+	return &binderInstance{zone: zone, derived: f.derived, relation: f.relation, native: f.native, prefixed: f.prefixed, twoPaths: f.twoPaths, supplier: f.supplier, record: f.batch, links: f.links}, nil
 }
 
 type binderInstance struct {
+	zone               string
 	derived            bool
 	relation           bool
 	native             bool
@@ -86,7 +94,7 @@ func (i *binderInstance) publish(ctx context.Context, s driver.Session) error {
 	}
 	kind, _ := catalog.ServiceSubjectKind(op.Service)
 	class, _ := catalog.ResourceKindClass(kind)
-	text := "resource:zone:binder"
+	text := cmp.Or(i.zone, "resource:zone:binder")
 	key := v1.FactKey{PackID: op.Ref.Pack.ID, PackVersion: op.Ref.Pack.Version, FactID: op.Argument.ID,
 		Dimensions: []v1.Dimension{{ID: dimension, Value: v1.Value{Kind: v1.ValueText, Text: &text}}}}
 	producer := s.Native().(interface{ Root() driver.NodeRef }).Root()
