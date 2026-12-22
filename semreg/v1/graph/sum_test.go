@@ -123,6 +123,32 @@ func nestedMemberResult() graph.LensResult {
 	}
 }
 
+type directionMember struct {
+	unstated      bool
+	asset, source string
+}
+
+// directedResult makes the three member facts of threeMemberResult signed
+// facts of one sign reference, each as members states.
+func directedResult(members []directionMember) graph.LensResult {
+	result := threeMemberResult()
+	sign := semreg.PackElement(sumRef("sum.relation.supply"))
+	for i, member := range members {
+		fact := &result.Facts[i]
+		fact.Direction, fact.Sign = graph.DirectionSigned, &graph.LensSign{Relation: &sign}
+		fact.AssetID = semreg.AssetID("asset:" + member.asset)
+		candidate := &fact.Candidates[0]
+		if member.source != "" {
+			source := semreg.SourceID("source:" + member.source)
+			candidate.Origin.SourceID = &source
+		}
+		if member.unstated {
+			candidate.Quality.Reasons = []semreg.DefinitionID{semreg.ReasonDirectionUnstated}
+		}
+	}
+	return result
+}
+
 func requireSum(t *testing.T, got graph.MemberSum, coefficient string, exponent int32) {
 	t.Helper()
 	if got.Withheld || got.Reason != "" || got.Value == nil {
@@ -433,20 +459,112 @@ func TestSumMembers(t *testing.T) {
 		requireWithheld(t, got, graph.SumMemberUnavailable)
 	})
 
-	t.Run("native convention across assets", func(t *testing.T) {
-		result := threeMemberResult()
-		for i := range result.Facts {
-			if result.Facts[i].Aggregation != graph.AggregationMember {
-				continue
+	for _, test := range []struct {
+		name string
+		// Each member is unstated or converted, on an asset and from a
+		// source; an empty source is a candidate that names none.
+		members  []directionMember
+		withheld bool
+		unstated bool
+	}{
+		{"unstated from one source and asset is added and marked",
+			[]directionMember{{true, "a", "a"}, {true, "a", "a"}, {true, "a", "a"}}, false, true},
+		{"unstated across assets is withheld",
+			[]directionMember{{true, "a", "a"}, {true, "a", "a"}, {true, "b", "a"}}, true, false},
+		{"unstated across sources is withheld",
+			[]directionMember{{true, "a", "a"}, {true, "a", "a"}, {true, "a", "b"}}, true, false},
+		{"unstated beside a converted value is withheld",
+			[]directionMember{{true, "a", "a"}, {true, "a", "a"}, {false, "a", "a"}}, true, false},
+		{"one unstated beside converted values is withheld",
+			[]directionMember{{false, "a", "a"}, {false, "a", "a"}, {true, "a", "a"}}, true, false},
+		{"unstated members that name no source are not shown to share one",
+			[]directionMember{{true, "a", ""}, {true, "a", ""}, {true, "a", ""}}, true, false},
+		{"converted across assets and sources is added",
+			[]directionMember{{false, "a", "a"}, {false, "b", "b"}, {false, "c", ""}}, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := graph.SumMembers(directedResult(test.members), fact, scope)
+			if err != nil {
+				t.Fatal(err)
 			}
-			result.Facts[i].Direction = graph.DirectionSigned
-			result.Facts[i].Sign = &graph.LensSign{NativeConvention: true}
-		}
+			if test.withheld {
+				requireWithheld(t, got, graph.SumDirectionUnstated)
+				if got.DirectionUnstated {
+					t.Fatalf("withheld sum is marked: %+v", got)
+				}
+				return
+			}
+			requireSum(t, got, "9", 0)
+			if got.DirectionUnstated != test.unstated {
+				t.Fatalf("direction unstated = %v, want %v", got.DirectionUnstated, test.unstated)
+			}
+		})
+	}
+
+	t.Run("one unstated member keeps its mark", func(t *testing.T) {
+		result := directedResult([]directionMember{{true, "a", ""}, {false, "a", "a"}, {false, "a", "a"}})
+		result.Relations = result.Relations[:1]
 		got, err := graph.SumMembers(result, fact, scope)
 		if err != nil {
 			t.Fatal(err)
 		}
-		requireWithheld(t, got, graph.SumNativeConvention)
+		requireSum(t, got, "2", 0)
+		if !got.DirectionUnstated {
+			t.Fatalf("sum is not marked: %+v", got)
+		}
+	})
+
+	t.Run("a converted candidate beside an unstated one gives the direction", func(t *testing.T) {
+		result := directedResult([]directionMember{{false, "a", "a"}, {false, "b", "a"}, {false, "c", "a"}})
+		second := result.Facts[0].Candidates[0]
+		second.CandidateID = "candidate:resource:a:unstated"
+		second.Quality.Reasons = []semreg.DefinitionID{semreg.ReasonDirectionUnstated}
+		row := result.Facts[0].Evaluation[0]
+		row.CandidateID = second.CandidateID
+		for _, order := range [][]int{{0, 1}, {1, 0}} {
+			both := []semreg.FactCandidate{result.Facts[0].Candidates[0], second}
+			mixed := result
+			mixed.Facts = append([]graph.LensFact(nil), result.Facts...)
+			mixed.Facts[0].Candidates = []semreg.FactCandidate{both[order[0]], both[order[1]]}
+			mixed.Facts[0].Evaluation = []semreg.EvaluatedFact{result.Facts[0].Evaluation[0], row}
+			got, err := graph.SumMembers(mixed, fact, scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireSum(t, got, "9", 0)
+			if got.DirectionUnstated {
+				t.Fatalf("sum is marked: %+v", got)
+			}
+		}
+	})
+
+	t.Run("another reason or an unsigned fact does not withhold", func(t *testing.T) {
+		other := directedResult([]directionMember{{false, "a", "a"}, {false, "b", "b"}, {false, "c", "c"}})
+		other.Facts[0].Candidates[0].Quality.Reasons = []semreg.DefinitionID{"quality.reason.synthetic"}
+		unsigned := directedResult([]directionMember{{true, "a", "a"}, {false, "b", "b"}, {true, "c", "c"}})
+		for i := range unsigned.Facts {
+			unsigned.Facts[i].Direction, unsigned.Facts[i].Sign = graph.DirectionNonNegative, nil
+		}
+		for _, result := range []graph.LensResult{other, unsigned} {
+			got, err := graph.SumMembers(result, fact, scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireSum(t, got, "9", 0)
+			if got.DirectionUnstated {
+				t.Fatalf("sum is marked: %+v", got)
+			}
+		}
+	})
+
+	t.Run("signed fact without a named direction", func(t *testing.T) {
+		result := directedResult([]directionMember{{false, "a", "a"}, {false, "a", "a"}, {false, "a", "a"}})
+		result.Facts[1].Sign = &graph.LensSign{}
+		got, err := graph.SumMembers(result, fact, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireWithheld(t, got, graph.SumMixedSign)
 	})
 
 	t.Run("frontier omits a member the scope would reach", func(t *testing.T) {

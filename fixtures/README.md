@@ -80,7 +80,10 @@ separately observed demand and plan readings.
 The vehicle diagnosis vectors cover CEM, Energy Guard and Energy Broker,
 including role-specific heartbeat timeouts, separate vehicle and role selectors,
 and omitted, explicitly empty and supplied error text.
-The EVSE pack tests execute all twelve static catalog vectors, including the
+The copy declares `evse.relation.connector_supply`, the `supplies` relation
+from a connector to a vehicle that names the positive direction of the charger's
+signed values ([signed power direction](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/504)).
+The EVSE pack tests execute all fourteen static catalog vectors, including the
 five-domain catalog, relation and Portal metadata, operation safety, Tesla,
 eeBUS, Matter, and counter-policy boundaries. The static eeBUS row records
 declared inbound data qualification. The fixture creates no relation instances,
@@ -122,7 +125,7 @@ is a byte-for-byte copy of
 `api/v1/packs/infrastructure-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units. Its SHA-256 is
-`ba6ab6c6ce02424cc63df126f223ab00d27dcfdc893ccc7831dc3b24b983d717`.
+`29af403bb19ee42cfc8aa4d2db0439864911bf712c36817fa35e266e67492465`.
 The import and export energy are in `unit.joule` with a maximum of
 3.6 × 10^18. Line-to-line voltage is `infrastructure.ac.voltage_line_line`
 on `infrastructure.dimension.line_pair`, with that dimension, its service
@@ -136,7 +139,9 @@ quantity in `unit.watt` from -10^7 to 10^7 and
 on `infrastructure.dimension.grid_connection` and listed by its read
 descriptor. No capability, operation or effect rule is added.
 The infrastructure pack tests pin its source and execute every accepted static
-catalog vector. The static eeBUS row records declared inbound data
+catalog vector. The copy also holds `grid_measurement_vectors`, which describe
+the passive grid read; this repository has no such read and does not execute
+them. The static eeBUS row records declared inbound data
 qualification. The fixture creates no relation instances, Portal composition,
 routes, or operations.
 
@@ -405,11 +410,16 @@ mutable evidence URL. This preserves strict catalog admission. The catalog
 and affected pack fixtures reflect the removal of the storage, EVSE and
 infrastructure interlock fields.
 [Semantic contract update](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/376)
+In the copy of the
+[signed power direction](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/504)
+change every signed power, current and power factor element names a `supplies`
+definition as its positive direction, no entry carries `native_convention`, and
+`evse.relation.connector_supply` is added.
 The constant `graph.PinnedDigest` holds the fixture digest and
 `graph.Load` requires those exact bytes. Every in-place edit of the source catalog moves the copy, this
 digest, the constant, the root package's pinned catalog digest and the catalog
 bytes embedded in `semreg/v1/graph` together. The catalog lists six planes,
-seven core relation types, 2078 entries and ten lenses, and marks
+seven core relation types, 2087 entries and ten lenses, and marks
 `resource.site` as the installation root. It lists the identification schemes
 `scheme.ieee.eui48` and `scheme.ieee.eui64`, both with issuer `none`. It has
 no entry of disposition `unknown`; a test that needs an unknown entry sets one
@@ -422,7 +432,7 @@ authority.
 
 [`v1/graph-acceptance-vectors.json`](v1/graph-acceptance-vectors.json) is the
 `helianthus.semantic.graph.acceptance/v1` document copied byte for byte from the
-merged [storage-only inverter placement contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/392).
+merged [signed power direction contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/504).
 `TestGraphAcceptanceVectorsPin` in `semreg/v1/graph` checks the fixture
 digest. The document records the catalog digest of the pinned catalog copy.
 The active graph vectors use the synchronized digest in the header and lens
@@ -454,6 +464,17 @@ read. For the SUM-5 witness in `G-NEG-SUM-4`, it passes the supplied typed lens
 result to `graph.SumMembers` and verifies the `mixed_sign_reference` refusal.
 All records are synthetic and establish no native fact, qualification, route
 or authority.
+
+[`v1/direction-acceptance-vectors.json`](v1/direction-acceptance-vectors.json)
+is a byte-for-byte copy of `api/v1/direction-acceptance-vectors.json` from the
+merged
+[signed power direction contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/504).
+It states the positive and negative flow of ten device kinds and fifty vectors
+over converted values and values whose source states no direction.
+`TestDirectionAcceptanceVectors` in `semreg/v1/graph` checks the value, the mark
+`quality.reason.direction_unstated` and the sign reference of each vector. Its
+`matter_active_power` and `eebus` expectations belong to target consumers that
+are not in this repository.
 
 [`v1/certification-origin-vectors.json`](v1/certification-origin-vectors.json) holds
 the `helianthus.semreg.certification-origin-vectors/v1` vectors of the declared

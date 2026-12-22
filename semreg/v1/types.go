@@ -523,6 +523,24 @@ type Quality struct {
 	Reasons       []DefinitionID `json:"reasons"`
 }
 
+// ReasonDirectionUnstated is the quality reason of a candidate of a signed
+// quantity whose source states no direction (graph rule EN-4). The value is
+// published as the source gives it: it is not converted, so its sign is not the
+// positive direction of the element. A candidate of a signed fact without this
+// reason is in the element's direction. The reason changes neither validity,
+// availability nor freshness.
+const ReasonDirectionUnstated DefinitionID = "quality.reason.direction_unstated"
+
+// DirectionUnstated reports whether q carries ReasonDirectionUnstated.
+func (q Quality) DirectionUnstated() bool {
+	for _, reason := range q.Reasons {
+		if reason == ReasonDirectionUnstated {
+			return true
+		}
+	}
+	return false
+}
+
 // CausalContext bounds a causal chain for echo and loop suppression. HopCount
 // equals the length of Path, whose receivers are unique; MaxHops is 1 through
 // 16. FirstSeenAt and ExpiresAt use clock.utc and span at most 300 seconds.

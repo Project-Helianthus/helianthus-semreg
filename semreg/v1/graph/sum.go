@@ -18,17 +18,20 @@ const (
 	SumMemberConflict    SumReason = "member_conflict"
 	SumPartialCut        SumReason = "partial_cut"
 	SumMixedSign         SumReason = "mixed_sign_reference"
-	SumNativeConvention  SumReason = "native_convention"
+	SumDirectionUnstated SumReason = "direction_unstated"
 )
 
 // MemberSum is a sum of member facts or a withheld reason. Observed carries
 // the source-reported aggregates of the scope that are comparable with the
-// summed definition and is never merged into Value (SUM-6).
+// summed definition and is never merged into Value (SUM-6). DirectionUnstated
+// marks a Value added from members of one source and asset whose source states
+// no direction: its sign is not the direction of the element (EN-4, SUM-5).
 type MemberSum struct {
-	Withheld bool             `json:"withheld"`
-	Reason   SumReason        `json:"reason,omitempty"`
-	Value    *semreg.Quantity `json:"value,omitempty"`
-	Observed []LensFact       `json:"observed,omitempty"`
+	Withheld          bool             `json:"withheld"`
+	Reason            SumReason        `json:"reason,omitempty"`
+	Value             *semreg.Quantity `json:"value,omitempty"`
+	DirectionUnstated bool             `json:"direction_unstated,omitempty"`
+	Observed          []LensFact       `json:"observed,omitempty"`
 }
 
 // SumMembers adds the member facts of one definition on the resources reached
@@ -86,17 +89,18 @@ func SumMembers(result LensResult, fact semreg.DefinitionRef, scope semreg.Resou
 	if unavailable {
 		return withheldSum(SumMemberUnavailable, observed), nil
 	}
-	if reason, err := signReason(chosen); err != nil || reason != "" {
-		if err != nil {
-			return MemberSum{}, err
-		}
+	if reason := signReason(chosen); reason != "" {
+		return withheldSum(reason, observed), nil
+	}
+	unstated, reason := directionReason(chosen)
+	if reason != "" {
 		return withheldSum(reason, observed), nil
 	}
 	value, err := canonicalSum(quantities)
 	if err != nil {
 		return MemberSum{}, err
 	}
-	return MemberSum{Value: &value, Observed: observed}, nil
+	return MemberSum{Value: &value, DirectionUnstated: unstated, Observed: observed}, nil
 }
 
 func withheldSum(reason SumReason, observed []LensFact) MemberSum {
@@ -364,7 +368,8 @@ func memberUsable(row semreg.EvaluatedFact) bool {
 	return row.EffectiveAvailability == semreg.AvailabilityAvailable || row.EffectiveAvailability == semreg.AvailabilityDegraded
 }
 
-func signReason(facts []LensFact) (SumReason, error) {
+// signReason requires signed members to share one sign reference (SUM-5).
+func signReason(facts []LensFact) SumReason {
 	signed := 0
 	for _, fact := range facts {
 		if fact.Direction == DirectionSigned {
@@ -372,42 +377,72 @@ func signReason(facts []LensFact) (SumReason, error) {
 		}
 	}
 	if signed == 0 {
-		return "", nil
+		return ""
 	}
 	if signed != len(facts) {
-		return SumMixedSign, nil
+		return SumMixedSign
 	}
 	var relation *ElementRef
-	native := 0
-	assets := map[semreg.AssetID]struct{}{}
 	for _, fact := range facts {
-		assets[fact.AssetID] = struct{}{}
-		if fact.Sign == nil || fact.Sign.NativeConvention == (fact.Sign.Relation != nil) {
-			return SumMixedSign, nil
-		}
-		if fact.Sign.NativeConvention {
-			native++
-			continue
+		if fact.Sign == nil || fact.Sign.Relation == nil {
+			return SumMixedSign
 		}
 		if relation == nil {
-			copied := *fact.Sign.Relation
-			relation = &copied
+			relation = fact.Sign.Relation
 			continue
 		}
 		if *relation != *fact.Sign.Relation {
-			return SumMixedSign, nil
+			return SumMixedSign
 		}
 	}
-	if native == len(facts) {
-		if len(assets) > 1 {
-			return SumNativeConvention, nil
+	return ""
+}
+
+// directionReason applies the unstated-direction part of SUM-5 to the chosen
+// member facts. A value whose source states no direction is never added to a
+// converted value, nor across sources or assets: that withholds the sum. When
+// every signed member is unstated and from one source and asset, they are
+// added and unstated is true. A member without a source identity cannot be
+// shown to share one with another member.
+func directionReason(facts []LensFact) (unstated bool, reason SumReason) {
+	marked := 0
+	assets := map[semreg.AssetID]struct{}{}
+	sources := map[semreg.SourceID]struct{}{}
+	unsourced := false
+	for _, fact := range facts {
+		if fact.Direction != DirectionSigned || !memberUnstated(fact) {
+			continue
 		}
-		return "", nil
+		marked++
+		assets[fact.AssetID] = struct{}{}
+		for _, candidate := range fact.Candidates {
+			if candidate.Origin.SourceID == nil {
+				unsourced = true
+				continue
+			}
+			sources[*candidate.Origin.SourceID] = struct{}{}
+		}
 	}
-	if native != 0 || relation == nil {
-		return SumMixedSign, nil
+	if marked == 0 {
+		return false, ""
 	}
-	return "", nil
+	acrossSources := marked > 1 && (unsourced || len(sources) > 1)
+	if marked != len(facts) || len(assets) > 1 || acrossSources {
+		return false, SumDirectionUnstated
+	}
+	return true, ""
+}
+
+// memberUnstated reports that no candidate of the member fact is in the
+// direction of its element. A candidate without the mark is converted, and
+// classifyMember has already required every candidate to carry one value.
+func memberUnstated(fact LensFact) bool {
+	for _, candidate := range fact.Candidates {
+		if !candidate.Quality.DirectionUnstated() {
+			return false
+		}
+	}
+	return len(fact.Candidates) > 0
 }
 
 func canonicalSum(values []semreg.Quantity) (semreg.Quantity, error) {

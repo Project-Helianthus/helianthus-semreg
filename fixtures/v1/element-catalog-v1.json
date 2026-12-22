@@ -23893,7 +23893,17 @@
         },
         "aggregation": "member",
         "direction": "signed",
-        "sign_reference": "native_convention"
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.evse",
+              "version": "1.0.0"
+            }
+          },
+          "id": "evse.relation.connector_supply",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -24071,7 +24081,18 @@
           "kind": "resource.evse"
         },
         "aggregation": "member",
-        "direction": "not_applicable"
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.evse",
+              "version": "1.0.0"
+            }
+          },
+          "id": "evse.relation.connector_supply",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -45524,6 +45545,72 @@
             "version": "1.0.0"
           }
         },
+        "id": "evse.relation.connector_supply",
+        "version": "1.0.0"
+      },
+      "element_kind": "relation",
+      "disposition": "member",
+      "planes": [
+        "energy"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/evse-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/503"
+        ]
+      },
+      "attributes": {
+        "core_type": "supplies",
+        "orientation": "as_core",
+        "from_kinds": [
+          "resource.connector"
+        ],
+        "to_kinds": [
+          "resource.vehicle"
+        ],
+        "cardinality": "one_to_one",
+        "over_time": false,
+        "medium": "electrical",
+        "basis_classes": [
+          "configuration",
+          "gate_rule"
+        ],
+        "endpoint_dimensions": {
+          "from": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.dimension.connector",
+            "version": "1.0.0"
+          },
+          "to": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.dimension.vehicle",
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.evse",
+            "version": "1.0.0"
+          }
+        },
         "id": "evse.relation.connector_vehicle",
         "version": "1.0.0"
       },
@@ -47374,7 +47461,18 @@
           "kind": "resource.vehicle"
         },
         "aggregation": "member",
-        "direction": "not_applicable"
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.evse",
+              "version": "1.0.0"
+            }
+          },
+          "id": "evse.relation.connector_supply",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -47914,7 +48012,17 @@
         },
         "aggregation": "member",
         "direction": "signed",
-        "sign_reference": "native_convention"
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.grid_connection_feeder",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -48353,7 +48461,17 @@
         },
         "aggregation": "member",
         "direction": "signed",
-        "sign_reference": "native_convention"
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.grid_connection_feeder",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -48454,7 +48572,17 @@
         },
         "aggregation": "member",
         "direction": "signed",
-        "sign_reference": "native_convention"
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.grid_connection_feeder",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -52091,7 +52219,17 @@
         },
         "aggregation": "member",
         "direction": "signed",
-        "sign_reference": "native_convention"
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.grid_connection_feeder",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -53125,7 +53263,17 @@
         },
         "aggregation": "member",
         "direction": "signed",
-        "sign_reference": "native_convention"
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.pv",
+              "version": "1.0.0"
+            }
+          },
+          "id": "pv.relation.inverter_array",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -53170,7 +53318,17 @@
         },
         "aggregation": "aggregate",
         "direction": "signed",
-        "sign_reference": "native_convention"
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.pv",
+              "version": "1.0.0"
+            }
+          },
+          "id": "pv.relation.inverter_array",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -53303,7 +53461,17 @@
         },
         "aggregation": "aggregate",
         "direction": "signed",
-        "sign_reference": "native_convention"
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.pv",
+              "version": "1.0.0"
+            }
+          },
+          "id": "pv.relation.inverter_array",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -53670,7 +53838,17 @@
         },
         "aggregation": "member",
         "direction": "signed",
-        "sign_reference": "native_convention"
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.pv",
+              "version": "1.0.0"
+            }
+          },
+          "id": "pv.relation.inverter_array",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -53715,7 +53893,17 @@
         },
         "aggregation": "member",
         "direction": "signed",
-        "sign_reference": "native_convention"
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.pv",
+              "version": "1.0.0"
+            }
+          },
+          "id": "pv.relation.inverter_array",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -66554,7 +66742,17 @@
         },
         "aggregation": "member",
         "direction": "signed",
-        "sign_reference": "native_convention"
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.storage",
+              "version": "1.1.0"
+            }
+          },
+          "id": "storage.relation.interface_supply",
+          "version": "1.1.0"
+        }
       }
     },
     {
@@ -66599,7 +66797,17 @@
         },
         "aggregation": "member",
         "direction": "signed",
-        "sign_reference": "native_convention"
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.storage",
+              "version": "1.1.0"
+            }
+          },
+          "id": "storage.relation.interface_supply",
+          "version": "1.1.0"
+        }
       }
     },
     {
@@ -100839,6 +101047,17 @@
             }
           },
           "id": "evse.relation.connector_phase",
+          "version": "1.0.0"
+        },
+        {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.evse",
+              "version": "1.0.0"
+            }
+          },
+          "id": "evse.relation.connector_supply",
           "version": "1.0.0"
         },
         {

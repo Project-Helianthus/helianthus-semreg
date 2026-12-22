@@ -14,10 +14,10 @@ import (
 
 // fixtureHash is the SHA-256 of fixtures/v1/evse-pack-vectors.json.
 var fixtureHash = [sha256.Size]byte{
-	0x6e, 0x42, 0xd5, 0x4f, 0x09, 0x17, 0x7f, 0x61,
-	0x33, 0xc2, 0x3d, 0xff, 0x37, 0xd5, 0xd3, 0xcb,
-	0xca, 0xc7, 0x8c, 0x96, 0x22, 0xd2, 0xa4, 0xd5,
-	0x9c, 0xee, 0x8c, 0xce, 0xeb, 0x67, 0x4b, 0xba,
+	0xbd, 0xc1, 0x10, 0x12, 0x65, 0x38, 0x47, 0x40,
+	0x1b, 0xf8, 0x79, 0x11, 0xe6, 0x9f, 0x55, 0xb0,
+	0x1f, 0xc4, 0xab, 0x32, 0x7e, 0x32, 0xcd, 0x66,
+	0x23, 0x13, 0x8c, 0xd0, 0x94, 0x48, 0x06, 0xd7,
 }
 
 type evseVector struct {
@@ -94,6 +94,7 @@ func TestEVSEStaticRelationsAndPortalReferences(t *testing.T) {
 		{"evse.relation.connector_session", "evse.dimension.connector", "evse.dimension.session", "one_to_many_over_time"},
 		{"evse.relation.evse_meter", "evse.dimension.evse", "evse.dimension.meter", "one_to_many"},
 		{"evse.relation.connector_vehicle", "evse.dimension.connector", "evse.dimension.vehicle", "one_to_one"},
+		{"evse.relation.connector_supply", "evse.dimension.connector", "evse.dimension.vehicle", "one_to_one"},
 	}
 	relations := evseArray(t, definitions["relations"])
 	if len(relations) != len(wantRelations) {
@@ -139,7 +140,7 @@ func validateEVSEBaseline(t *testing.T, document map[string]any) {
 	for _, count := range []struct {
 		value any
 		want  int
-	}{{definitions["fields"], 379}, {definitions["fact_dimensions"], 7}, {definitions["services"], 7}, {definitions["relations"], 6}, {definitions["capabilities"], 26}, {definitions["operations"], 15}, {definitions["effect_rules"], 15}, {definitions["portal_contributions"], 8}} {
+	}{{definitions["fields"], 379}, {definitions["fact_dimensions"], 7}, {definitions["services"], 7}, {definitions["relations"], 7}, {definitions["capabilities"], 26}, {definitions["operations"], 15}, {definitions["effect_rules"], 15}, {definitions["portal_contributions"], 8}} {
 		if len(evseArray(t, count.value)) != count.want {
 			t.Fatalf("catalog count %d", count.want)
 		}

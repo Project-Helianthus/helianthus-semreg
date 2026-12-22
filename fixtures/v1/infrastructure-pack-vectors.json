@@ -2418,6 +2418,254 @@
       }
     ]
   },
+  "grid_measurement_vectors": {
+    "baseline": {
+      "point": {
+        "grid_connection": "grid-a",
+        "phase": null,
+        "meter": "meter-a",
+        "source_id": "source-a",
+        "source_epoch_id": "epoch-a",
+        "binding_id": "binding-a",
+        "driver_generation": 1,
+        "channel": "boundary-power",
+        "quantity": "pcc_power"
+      },
+      "scopes": [{"grid_connection": "grid-a", "phase": null, "current": true}],
+      "meter_relations": [{"grid_connection": "grid-a", "meter": "meter-a", "current": true}],
+      "orientations": [{
+        "point": {
+          "grid_connection": "grid-a",
+          "phase": null,
+          "meter": "meter-a",
+          "source_id": "source-a",
+          "source_epoch_id": "epoch-a",
+          "binding_id": "binding-a",
+          "driver_generation": 1,
+          "channel": "boundary-power",
+          "quantity": "pcc_power"
+        },
+        "positive": "import",
+        "current": true
+      }],
+      "value": {"coefficient": "125", "exponent10": -1},
+      "sample_status": "valid_current",
+      "signed_sample": true
+    },
+    "cases": [
+      {
+        "id": "positive_import",
+        "changes": {},
+        "expect": {"coefficient": "125", "exponent10": -1}
+      },
+      {
+        "id": "negative_export_on_import_positive_source",
+        "changes": {"value.coefficient": "-125"},
+        "expect": {"coefficient": "-125", "exponent10": -1}
+      },
+      {
+        "id": "positive_export_on_export_positive_source",
+        "changes": {"orientations.0.positive": "export"},
+        "expect": {"coefficient": "-125", "exponent10": -1}
+      },
+      {
+        "id": "negative_import_on_export_positive_source",
+        "changes": {"orientations.0.positive": "export", "value.coefficient": "-125"},
+        "expect": {"coefficient": "125", "exponent10": -1}
+      },
+      {
+        "id": "direct_boundary",
+        "changes": {"point.meter": null, "orientations.0.point.meter": null, "meter_relations": []},
+        "expect": {"coefficient": "125", "exponent10": -1}
+      },
+      {
+        "id": "other_configured_meter_keeps_exact_channel",
+        "changes": {"meter_relations": [
+          {"grid_connection": "grid-a", "meter": "meter-a", "current": true},
+          {"grid_connection": "grid-a", "meter": "meter-b", "current": true}
+        ]},
+        "expect": {"coefficient": "125", "exponent10": -1}
+      },
+      {
+        "id": "missing_meter_association",
+        "changes": {"meter_relations": []},
+        "expect": null
+      },
+      {
+        "id": "ambiguous_meter_boundary",
+        "changes": {"meter_relations": [
+          {"grid_connection": "grid-a", "meter": "meter-a", "current": true},
+          {"grid_connection": "grid-b", "meter": "meter-a", "current": true}
+        ]},
+        "expect": null
+      },
+      {
+        "id": "stale_meter_association",
+        "changes": {"meter_relations.0.current": false},
+        "expect": null
+      },
+      {
+        "id": "meter_association_at_wrong_boundary",
+        "changes": {"meter_relations.0.grid_connection": "grid-b"},
+        "expect": null
+      },
+      {
+        "id": "site_total_without_boundary_scope",
+        "changes": {"scopes": []},
+        "expect": null
+      },
+      {
+        "id": "pcc_power_cannot_be_a_phase",
+        "changes": {"point.phase": "phase-a", "scopes.0.phase": "phase-a", "orientations.0.point.phase": "phase-a"},
+        "expect": null
+      },
+      {
+        "id": "missing_native_channel",
+        "changes": {"point.channel": null, "orientations.0.point.channel": null},
+        "expect": null
+      },
+      {
+        "id": "ambiguous_scope",
+        "changes": {"scopes": [
+          {"grid_connection": "grid-a", "phase": null, "current": true},
+          {"grid_connection": "grid-b", "phase": null, "current": true}
+        ]},
+        "expect": null
+      },
+      {
+        "id": "stale_scope",
+        "changes": {"scopes.0.current": false},
+        "expect": null
+      },
+      {
+        "id": "stale_sample",
+        "changes": {"sample_status": "stale"},
+        "expect": null
+      },
+      {
+        "id": "invalid_sample",
+        "changes": {"sample_status": "invalid"},
+        "expect": null
+      },
+      {
+        "id": "missing_sample",
+        "changes": {"value": null},
+        "expect": null
+      },
+      {
+        "id": "missing_orientation",
+        "changes": {"orientations": []},
+        "expect": null
+      },
+      {
+        "id": "unknown_orientation",
+        "changes": {"orientations.0.positive": "unknown"},
+        "expect": null
+      },
+      {
+        "id": "stale_orientation",
+        "changes": {"orientations.0.current": false},
+        "expect": null
+      },
+      {
+        "id": "qualified_import_positive_zero",
+        "changes": {"value": {"coefficient": "0", "exponent10": 0}},
+        "expect": {"coefficient": "0", "exponent10": 0}
+      },
+      {
+        "id": "qualified_export_positive_zero",
+        "changes": {"value": {"coefficient": "0", "exponent10": 0}, "orientations.0.positive": "export"},
+        "expect": {"coefficient": "0", "exponent10": 0}
+      },
+      {
+        "id": "zero_without_orientation",
+        "changes": {"value": {"coefficient": "0", "exponent10": 0}, "orientations": []},
+        "expect": null
+      },
+      {
+        "id": "phase_power_with_own_orientation",
+        "changes": {
+          "point.phase": "phase-a", "point.channel": "phase-power", "point.quantity": "phase_power",
+          "scopes.0.phase": "phase-a",
+          "orientations.0.point.phase": "phase-a", "orientations.0.point.channel": "phase-power",
+          "orientations.0.point.quantity": "phase_power", "orientations.0.positive": "export"
+        },
+        "expect": {"coefficient": "-125", "exponent10": -1}
+      },
+      {
+        "id": "signed_phase_current_with_own_orientation",
+        "changes": {
+          "point.phase": "phase-a", "point.channel": "phase-current", "point.quantity": "phase_current",
+          "scopes.0.phase": "phase-a",
+          "orientations.0.point.phase": "phase-a", "orientations.0.point.channel": "phase-current",
+          "orientations.0.point.quantity": "phase_current", "orientations.0.positive": "export",
+          "value": {"coefficient": "42", "exponent10": -1}
+        },
+        "expect": {"coefficient": "-42", "exponent10": -1}
+      },
+      {
+        "id": "current_magnitude_is_not_signed",
+        "changes": {
+          "point.phase": "phase-a", "point.channel": "phase-current", "point.quantity": "phase_current",
+          "scopes.0.phase": "phase-a",
+          "orientations.0.point.phase": "phase-a", "orientations.0.point.channel": "phase-current",
+          "orientations.0.point.quantity": "phase_current", "signed_sample": false
+        },
+        "expect": null
+      },
+      {
+        "id": "voltage_without_phase_attribution",
+        "changes": {"point.quantity": "phase_voltage"},
+        "expect": null
+      },
+      {
+        "id": "voltage_on_wrong_phase",
+        "changes": {"point.phase": "phase-a", "point.quantity": "phase_voltage", "scopes.0.phase": "phase-b"},
+        "expect": null
+      },
+      {
+        "id": "direction_separated_import_keeps_its_value",
+        "changes": {"point.quantity": "import_active_power"},
+        "expect": {"coefficient": "125", "exponent10": -1}
+      },
+      {
+        "id": "direction_separated_export_keeps_its_value",
+        "changes": {"point.quantity": "export_active_power"},
+        "expect": {"coefficient": "125", "exponent10": -1}
+      }
+    ],
+    "mixed_connection": [
+      {
+        "id": "boundary_power",
+        "changes": {},
+        "expect": {"coefficient": "125", "exponent10": -1}
+      },
+      {
+        "id": "phase_power_cannot_use_boundary_sign",
+        "changes": {
+          "point.phase": "phase-a", "point.channel": "phase-power", "point.quantity": "phase_power",
+          "scopes.0.phase": "phase-a"
+        },
+        "expect": null
+      },
+      {
+        "id": "phase_current_cannot_use_boundary_power",
+        "changes": {
+          "point.phase": "phase-b", "point.channel": "phase-current", "point.quantity": "phase_current",
+          "scopes.0.phase": "phase-b"
+        },
+        "expect": null
+      },
+      {
+        "id": "phase_voltage_needs_no_orientation",
+        "changes": {
+          "point.phase": "phase-b", "point.channel": "phase-voltage", "point.quantity": "phase_voltage",
+          "scopes.0.phase": "phase-b", "value": {"coefficient": "23", "exponent10": 1}
+        },
+        "expect": {"coefficient": "23", "exponent10": 1}
+      }
+    ]
+  },
   "vectors": [
     {
       "id": "baseline",

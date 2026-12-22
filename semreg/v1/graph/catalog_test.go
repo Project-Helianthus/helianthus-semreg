@@ -87,7 +87,7 @@ func TestCommittedCatalogIsAccepted(t *testing.T) {
 		counts[element.ElementKind]++
 	}
 	want := map[graph.ElementKind]int{
-		graph.KindResourceKind: 47, graph.KindRelation: 48, graph.KindDimension: 101, graph.KindService: 53,
+		graph.KindResourceKind: 47, graph.KindRelation: 49, graph.KindDimension: 101, graph.KindService: 53,
 		graph.KindFact: 1277, graph.KindCapability: 178, graph.KindOperation: 135, graph.KindEffectRule: 135,
 		graph.KindEvidenceState: 12, graph.KindLifecycleState: 13, graph.KindPresentation: 59, graph.KindEvent: 28,
 	}
@@ -96,8 +96,8 @@ func TestCommittedCatalogIsAccepted(t *testing.T) {
 			t.Errorf("%s entries = %d, want %d", kind, counts[kind], n)
 		}
 	}
-	if n := len(catalog.Elements()); n != 2086 {
-		t.Errorf("entries = %d, want 2086", n)
+	if n := len(catalog.Elements()); n != 2087 {
+		t.Errorf("entries = %d, want 2087", n)
 	}
 	if n := len(catalog.Planes()); n != 6 {
 		t.Errorf("planes = %d, want 6", n)
@@ -1093,12 +1093,6 @@ func TestCAT7SignReference(t *testing.T) {
 			t.Fatalf("supplies sign reference rejected:\n%s", joinFindings(findings))
 		}
 	})
-	t.Run("native convention outside the accepted seed", func(t *testing.T) {
-		doc := decodeDocument(t)
-		entry := element(t, doc, "evse.ac.active_power")
-		entry["admission"].(document)["arm"] = "matter_baseline"
-		requireFinding(t, findingsOf(t, doc), "CAT-7", "", semreg.InvalidValue, "evse.ac.active_power")
-	})
 }
 
 func TestCAT8CanonicalOrder(t *testing.T) {
@@ -1212,7 +1206,11 @@ func TestDecodeIsStrict(t *testing.T) {
 		delete(element(t, doc, "evse.ac.active_power")["attributes"].(document), "sign_reference")
 	})
 	mutated("sign reference on an unsigned fact", semreg.InvalidValue, func(doc document) {
-		element(t, doc, "evse.ac.voltage")["attributes"].(document)["sign_reference"] = "native_convention"
+		element(t, doc, "evse.ac.voltage")["attributes"].(document)["sign_reference"] =
+			elementRef(packOwner(evsePack), "evse.relation.connector_supply")
+	})
+	mutated("native convention as sign reference", semreg.InvalidValue, func(doc document) {
+		element(t, doc, "evse.ac.active_power")["attributes"].(document)["sign_reference"] = "native_convention"
 	})
 	mutated("direction on a fact that is not a quantity", semreg.InvalidValue, func(doc document) {
 		element(t, doc, "evse.status.fault")["attributes"].(document)["direction"] = "non_negative"
@@ -1337,8 +1335,8 @@ func TestCatalogCoversThePackVectorRelationsAndPortalContributions(t *testing.T)
 		portals = append(portals, storageRef(item.ID))
 	}
 
-	if len(relations) != 40 || len(portals) != 56 {
-		t.Fatalf("pack vectors declare %d relations and %d Portal contributions, want 40 and 56", len(relations), len(portals))
+	if len(relations) != 41 || len(portals) != 56 {
+		t.Fatalf("pack vectors declare %d relations and %d Portal contributions, want 41 and 56", len(relations), len(portals))
 	}
 	declared := map[semreg.DefinitionRef]bool{}
 	for _, spec := range relations {

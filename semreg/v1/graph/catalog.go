@@ -30,7 +30,7 @@ const CatalogOrder = "owner kind, pack id, pack version, element id, element ver
 // copy of the accepted catalog. Load accepts no other bytes, and a
 // graph-enforced registry of the root package accepts no catalog with another
 // digest.
-const PinnedDigest semreg.Digest = "sha256:0b4f01fa058d39345e16031aa5fa6423522a99703fd649e2bb6ffaaff8c4dca0"
+const PinnedDigest semreg.Digest = "sha256:fb9ea15fdfcde07cf048af92546e6dd08bb5f661539eecb9fdaeb4f6b4f657f2"
 
 // Status is the document status.
 type Status string
@@ -209,10 +209,6 @@ const (
 	TargetProjectionVocabulary PresentationTarget = "projection_vocabulary"
 )
 
-// SignNativeConvention is the sign reference of a fact that keeps the native
-// sign convention of its seed pack.
-const SignNativeConvention = "native_convention"
-
 // IssuerNone is the issuer registry of a globally unique scheme.
 const IssuerNone = "none"
 
@@ -335,11 +331,10 @@ type FactSubject struct {
 	QualifierDimension *ElementRef
 }
 
-// SignReference is the sign reference of a signed fact: a relation definition
-// or the native convention of a seed entry.
+// SignReference is the sign reference of a signed fact: the supplies relation
+// definition whose nominal direction is its positive direction (EN-4, CAT-7).
 type SignReference struct {
-	NativeConvention bool
-	Relation         *ElementRef
+	Relation *ElementRef
 }
 
 // FactAttributes are the attributes of a fact. SignReference is set exactly
@@ -1636,19 +1631,8 @@ func decodeSubject(wire subjectWire) (FactSubject, error) {
 }
 
 func decodeSignReference(raw json.RawMessage) (*SignReference, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) > 0 && trimmed[0] == '"' {
-		var text string
-		if err := json.Unmarshal(trimmed, &text); err != nil {
-			return nil, newError(semreg.InvalidValue, "sign reference")
-		}
-		if text != SignNativeConvention {
-			return nil, errorf(semreg.InvalidValue, "sign reference %q", text)
-		}
-		return &SignReference{NativeConvention: true}, nil
-	}
 	var wire refWire
-	if err := strictDecode(trimmed, &wire, "sign reference"); err != nil {
+	if err := strictDecode(raw, &wire, "sign reference"); err != nil {
 		return nil, err
 	}
 	ref, err := decodeRef(wire)
