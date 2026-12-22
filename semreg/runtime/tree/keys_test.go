@@ -47,6 +47,8 @@ func TestKeyRoundTripAndNonCanonicalRejected(t *testing.T) {
 		"native with one part":           node.String() + "/attributes/native/" + one,
 		"native with three parts":        node.String() + "/attributes/native/" + mustSegment(t, "a", "b", "c"),
 		"semantic method with two parts": node.String() + "/methods/sem/" + tuple,
+		"semantic stream":                node.String() + "/streams/sem/" + one,
+		"native stream with one part":    node.String() + "/streams/native/" + one,
 		"trailing segment":               key.String() + "/extra",
 		"empty segment":                  node.String() + "/attributes/native/",
 	}

@@ -13,6 +13,7 @@ import (
 
 // Keyword is a fixed word of the tree grammar:
 // /installations/<installation>/instances/<driver-kind>/<instance>/transports/<transport>/devices/<device>/{attributes,methods}/{sem,native}/<key>
+// An event stream has the facet streams, in the native domain only.
 type Keyword string
 
 // Keyword values.
@@ -23,6 +24,7 @@ const (
 	KeywordDevices       Keyword = "devices"
 	KeywordAttributes    Keyword = "attributes"
 	KeywordMethods       Keyword = "methods"
+	KeywordStreams       Keyword = "streams"
 	KeywordSem           Keyword = "sem"
 	KeywordNative        Keyword = "native"
 )
@@ -289,14 +291,14 @@ func parseNode(s string) (NodePath, []string, error) {
 	return path, steps, nil
 }
 
-// Facet says whether a key is an attribute or a method.
+// Facet says whether a key is an attribute, a method or an event stream.
 type Facet = Keyword
 
 // Domain says whether a key is semantic or native.
 type Domain = Keyword
 
-// Key is the one key of an attribute or a method: the node it belongs to, its
-// facet, its domain and its encoded segment.
+// Key is the one key of an attribute, a method or an event stream: the node it
+// belongs to, its facet, its domain and its encoded segment.
 type Key struct {
 	Node    NodePath
 	Facet   Facet
@@ -313,7 +315,7 @@ func (k Key) String() string {
 	return node + "/" + string(k.Facet) + "/" + string(k.Domain) + "/" + k.Segment
 }
 
-// ParseKey parses an attribute or method key. It rejects a non-canonical
+// ParseKey parses an attribute, method or stream key. It rejects a non-canonical
 // encoding, an invalid ancestry and anything the grammar does not name, and a
 // key that does not render back to the same text.
 func ParseKey(s string) (Key, error) {
@@ -328,11 +330,14 @@ func ParseKey(s string) (Key, error) {
 		return Key{}, keyError("a key is a node, a facet, a domain and a segment")
 	}
 	key := Key{Node: node, Facet: Facet(rest[0]), Domain: Domain(rest[1]), Segment: rest[2]}
-	if key.Facet != KeywordAttributes && key.Facet != KeywordMethods {
-		return Key{}, keyError("facet %q is neither attributes nor methods", rest[0])
+	if key.Facet != KeywordAttributes && key.Facet != KeywordMethods && key.Facet != KeywordStreams {
+		return Key{}, keyError("facet %q is not attributes, methods or streams", rest[0])
 	}
 	if key.Domain != KeywordSem && key.Domain != KeywordNative {
 		return Key{}, keyError("domain %q is neither sem nor native", rest[1])
+	}
+	if key.Facet == KeywordStreams && key.Domain != KeywordNative {
+		return Key{}, keyError("a stream key is native")
 	}
 	parts, err := DecodeSegment(key.Segment)
 	if err != nil {
@@ -357,8 +362,8 @@ func ParseKey(s string) (Key, error) {
 // attribute.
 const IndexPart = "index"
 
-// NativeSegment is the segment of a native member or method: its namespace and
-// its stable local id.
+// NativeSegment is the segment of a native member, method or stream: its
+// namespace and its stable local id.
 func NativeSegment(namespace driver.NamespaceID, local driver.MemberID) (string, error) {
 	return EncodeSegment(string(namespace), string(local))
 }

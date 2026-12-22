@@ -56,6 +56,9 @@ func TestNativeRegistrySignaturesAndSpecs(t *testing.T) {
 	if _, ok := registry.(driver.ObservedNativeRegistry); ok {
 		t.Fatal("scalar-only registry exposes the optional observation port")
 	}
+	if _, ok := registry.(driver.StreamingNativeRegistry); ok {
+		t.Fatal("scalar-only registry exposes the optional stream port")
+	}
 	if root := registry.Root(); root.Validate() != nil {
 		t.Errorf("root = %+v is not a valid node reference", root)
 	}
@@ -137,4 +140,46 @@ func TestNativeSpecRules(t *testing.T) {
 		wantInvalid(t, "method spec with invalid "+name, s.Validate())
 	}
 	_ = v1.DefinitionID("")
+}
+
+// streamingNative adds the optional stream port to the synthetic registry.
+type streamingNative struct {
+	syntheticNative
+	specs   []driver.MethodSpec
+	streams map[driver.MemberID]driver.NativeStream
+}
+
+func (n *streamingNative) Stream(_ driver.NodeRef, s driver.MethodSpec, produce driver.NativeStream) error {
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	n.specs, n.streams = append(n.specs, s), map[driver.MemberID]driver.NativeStream{s.Local: produce}
+	return nil
+}
+
+func TestStreamingNativeRegistryIsAnOptionalPort(t *testing.T) {
+	native := &streamingNative{}
+	var registry driver.NativeRegistry = native
+	streaming, ok := registry.(driver.StreamingNativeRegistry)
+	if !ok {
+		t.Fatal("the registry does not expose the stream port")
+	}
+	spec := driver.MethodSpec{Local: "events", Schema: "schema.events", Visibility: "diagnostic", Scope: "scope.test"}
+	if err := streaming.Stream(streaming.Root(), spec, func(_ context.Context, input []byte, emit func([]byte)) error {
+		emit(input)
+		emit([]byte("event"))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(native.specs) != 1 || native.specs[0] != spec {
+		t.Fatalf("declared streams = %+v", native.specs)
+	}
+	var got []string
+	if err := native.streams["events"](context.Background(), []byte("in"), func(event []byte) { got = append(got, string(event)) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != "in" || got[1] != "event" {
+		t.Fatalf("events = %q", got)
+	}
 }
