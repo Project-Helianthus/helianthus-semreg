@@ -105,8 +105,10 @@ func TestViewDeclarationListedDescribedAndReadThroughMember(t *testing.T) {
 			t.Fatalf("surface names = %+v, %v", names, err)
 		}
 	}
-	if _, err := tree.DriverNames("ns_a", tree.VerbRead, string(ref)); !errors.Is(err, tree.ErrNoName) {
-		t.Fatalf("naming a direct view read = %v", err)
+	for _, verb := range []tree.Verb{tree.VerbRead, tree.VerbSubscribe} {
+		if _, err := tree.DriverNames("ns_a", verb, string(ref)); !errors.Is(err, tree.ErrNoName) {
+			t.Fatalf("naming a direct view %s = %v", verb, err)
+		}
 	}
 	if _, err := tree.DriverNames("ns_other", tree.VerbDescribe, string(ref)); !errors.Is(err, tree.ErrNoName) {
 		t.Fatalf("naming a view in another namespace = %v", err)

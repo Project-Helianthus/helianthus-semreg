@@ -30,7 +30,7 @@ type CutID string
 // NodeRef refers to a node by bridge and resource id.
 type NodeRef = driver.NodeRef
 
-// Ref is the path of a node or the key of an attribute, method or view.
+// Ref is the path of a node or the key of an attribute, method, stream or view.
 type Ref string
 
 // AttrRef is the key of an attribute.
@@ -70,6 +70,7 @@ const (
 	EntryAttribute EntryKind = "attribute"
 	EntryMethod    EntryKind = "method"
 	EntryView      EntryKind = "view"
+	EntryStream    EntryKind = "stream"
 )
 
 // Filter narrows a List by what the descriptors declare. An unset member does
@@ -90,7 +91,7 @@ type Page struct {
 	Filter Filter
 }
 
-// Descriptor is the typed descriptor of a node, attribute, method or view.
+// Descriptor is the typed descriptor of a node, attribute, method, stream or view.
 type Descriptor struct {
 	Ref        Ref
 	Kind       EntryKind
@@ -732,6 +733,11 @@ func (c *TreeCut) children(path NodePath) []Descriptor {
 			out = append(out, c.viewDescriptor(view))
 		}
 	}
+	for _, stream := range c.reg.streams {
+		if stream.key.Node.equal(path) {
+			out = append(out, c.streamDescriptor(stream))
+		}
+	}
 	if level, _ := path.Level(); level == LevelInstallation {
 		out = append(out, c.semanticDescriptors()...)
 	}
@@ -802,8 +808,8 @@ func parseToken(token string) (pageToken, error) {
 	return out, nil
 }
 
-// List returns the children of a node: child nodes, attributes, methods and views, in
-// the order of their canonical id bytes, one page of the caller's size, pinned
+// List returns the children of a node: child nodes, attributes, methods, streams
+// and views, in the order of their canonical id bytes, one page of the caller's size, pinned
 // to this cut.
 func (c *TreeCut) List(ctx context.Context, node NodeRef, page Page) (Entries, error) {
 	if page.Size < 1 {
@@ -849,7 +855,7 @@ func (c *TreeCut) List(ctx context.Context, node NodeRef, page Page) (Entries, e
 	return out, nil
 }
 
-// Describe returns the descriptor of a node, attribute, method or view.
+// Describe returns the descriptor of a node, attribute, method, stream or view.
 func (c *TreeCut) Describe(ctx context.Context, ref Ref) (Descriptor, error) {
 	if path, err := ParseNodePath(string(ref)); err == nil {
 		if d, ok := c.nodeDescriptor(path); ok {
@@ -868,12 +874,19 @@ func (c *TreeCut) Describe(ctx context.Context, ref Ref) (Descriptor, error) {
 		return Descriptor{}, treeError(semreg.DanglingReference, "view")
 	}
 	if key.Domain == KeywordNative {
-		if key.Facet == KeywordAttributes {
+		switch key.Facet {
+		case KeywordAttributes:
 			if m, ok := c.reg.members[key.String()]; ok {
 				return c.memberDescriptor(m), nil
 			}
-		} else if m, ok := c.reg.methods[key.String()]; ok {
-			return c.methodDescriptor(m), nil
+		case KeywordMethods:
+			if m, ok := c.reg.methods[key.String()]; ok {
+				return c.methodDescriptor(m), nil
+			}
+		case KeywordStreams:
+			if s, ok := c.reg.streams[key.String()]; ok {
+				return c.streamDescriptor(s), nil
+			}
 		}
 		return Descriptor{}, treeError(semreg.DanglingReference, "member")
 	}

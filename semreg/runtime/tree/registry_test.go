@@ -30,6 +30,28 @@ func TestNamespacePlanGivesOneMemberTheSameNameInBothSurfaces(t *testing.T) {
 			t.Errorf("method verb %s: %v", verb, err)
 		}
 	}
+	stream := nativeRef(t, "ns_a", node, tree.KeywordStreams, "events")
+	for verb, want := range map[tree.Verb]tree.DriverName{
+		tree.VerbSubscribe: {GraphQL: "ns_a_subscribe", MCP: "ns_a_v1_subscribe", Key: string(stream)},
+		tree.VerbDescribe:  {GraphQL: "ns_a_describe", MCP: "ns_a_v1_describe", Key: string(stream)},
+	} {
+		if names, err := tree.DriverNames("ns_a", verb, string(stream)); err != nil || names != want {
+			t.Errorf("stream verb %s = %+v, %v", verb, names, err)
+		}
+	}
+	for _, verb := range []tree.Verb{tree.VerbRead, tree.VerbPrepare, tree.VerbCall} {
+		if _, err := tree.DriverNames("ns_a", verb, string(stream)); !errors.Is(err, tree.ErrNoName) {
+			t.Errorf("stream verb %s = %v, want ErrNoName", verb, err)
+		}
+	}
+	for _, other := range []tree.Ref{key, method} {
+		if _, err := tree.DriverNames("ns_a", tree.VerbSubscribe, string(other)); !errors.Is(err, tree.ErrNoName) {
+			t.Errorf("subscribe on %s = %v, want ErrNoName", other, err)
+		}
+	}
+	if _, err := tree.DriverNames("ns_b", tree.VerbSubscribe, string(stream)); !errors.Is(err, tree.ErrNoName) {
+		t.Errorf("subscribe in another namespace = %v, want ErrNoName", err)
+	}
 	for name, call := range map[string]func() error{
 		"read on a method":        func() error { _, err := tree.DriverNames("ns_a", tree.VerbRead, string(method)); return err },
 		"call on an attribute":    func() error { _, err := tree.DriverNames("ns_a", tree.VerbCall, string(key)); return err },
@@ -57,8 +79,12 @@ func TestNamespacePlanGivesOneMemberTheSameNameInBothSurfaces(t *testing.T) {
 			t.Errorf("tree verb %s = %q %q %v %v", verb, graphql, mcp, err1, err2)
 		}
 	}
-	if _, err := tree.TreeName(tree.SurfaceMCP, "wipe"); !errors.Is(err, tree.ErrNoName) {
-		t.Errorf("an unknown verb = %v", err)
+	for _, verb := range []tree.Verb{"wipe", tree.VerbSubscribe} {
+		for _, surface := range []tree.Surface{tree.SurfaceGraphQL, tree.SurfaceMCP} {
+			if name, err := tree.TreeName(surface, verb); !errors.Is(err, tree.ErrNoName) {
+				t.Errorf("verb %s has the tree name %q, %v", verb, name, err)
+			}
+		}
 	}
 }
 

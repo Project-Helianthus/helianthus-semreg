@@ -136,7 +136,7 @@ func (s MemberSpec) Validate() error {
 	return nil
 }
 
-// MethodSpec declares one method of a node.
+// MethodSpec declares one method or one event stream of a node.
 type MethodSpec struct {
 	Local      MemberID  `json:"local"`
 	Schema     SchemaRef `json:"schema"`
@@ -156,6 +156,25 @@ type NativeReader func(context.Context) ([]byte, error)
 // encoded result, as its schema states.
 type NativeMethod func(context.Context, []byte) ([]byte, error)
 
+// NativeStream produces the events of one subscription to an event stream. Input
+// is the subscriber's encoded argument and each event is one encoding, both as
+// the stream's schema states. The host makes one call per subscription and
+// generation. The callback emits until ctx ends and then returns. The host ends
+// ctx when the subscriber leaves or the generation is fenced. It does not wait
+// for a fenced generation's callback to return before it calls the next
+// generation's. A generation that registers the stream under another schema ends
+// the earlier subscriptions and is not called for them.
+//
+// Emit copies the event and does not wait for the subscriber, so a callback is
+// never held by one. It may be called from any goroutine. Events emitted after
+// ctx ended or the callback returned are discarded.
+//
+// Instance.Stop can precede the fence, so a driver whose Stop waits for its
+// callbacks ends them itself. A callback that returns early, with or without an
+// error, emits nothing more for its generation; the subscription stays open and
+// the next generation's callback continues it.
+type NativeStream func(ctx context.Context, input []byte, emit func(event []byte)) error
+
 // NativeRegistry is the instance- and generation-rooted registry of the driver's
 // diagnostic namespace. Instance and transport setup are registered before
 // device discovery. SemReg's runtime implements it.
@@ -173,4 +192,11 @@ type NativeRegistry interface {
 type ObservedNativeRegistry interface {
 	NativeRegistry
 	ObserveMember(NodeRef, MemberSpec, ObservedReader) error
+}
+
+// StreamingNativeRegistry is the optional native registry port for drivers that
+// declare event streams on their nodes. Assert it on Session.Native().
+type StreamingNativeRegistry interface {
+	NativeRegistry
+	Stream(NodeRef, MethodSpec, NativeStream) error
 }

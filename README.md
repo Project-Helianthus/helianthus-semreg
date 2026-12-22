@@ -18,6 +18,19 @@ persistent phase. The existing driver `Start`, `FenceWithdrawal`, and `Stop`
 methods retain their roles. Stop and restart settle any remaining cleanup
 through the existing lifecycle path.
 
+## Native event streams
+
+A driver registers a named event stream on one of its native nodes through the
+optional `driver.StreamingNativeRegistry` port, asserted on `Session.Native()`.
+A host subscribes with `Tree.Subscribe` and the stream's tree key. It receives
+the event bytes unchanged and in order until its context ends, across driver
+generations. A generation that registers the stream under another schema ends the
+subscription with an error instead. The driver never waits for a subscriber:
+events a subscriber has not taken stay in memory. The
+[namespace plan](semreg/runtime/tree/namespace-plan.md) states the key and the
+`subscribe` names for GraphQL and MCP. Drivers and hosts that do not use streams
+need no change.
+
 ## Capability packs
 
 Capability packs are read-only at run time: no publication, evaluation or

@@ -36,6 +36,7 @@ const (
 	ChangeMember    ChangeKind = "member"
 	ChangeMethod    ChangeKind = "method"
 	ChangeView      ChangeKind = "view"
+	ChangeStream    ChangeKind = "stream"
 	ChangeWithdrawn ChangeKind = "withdrawn"
 )
 
@@ -101,8 +102,12 @@ type Registry struct {
 	members   map[string]*memberRecord
 	methods   map[string]*methodRecord
 	views     map[string]*viewRecord
-	log       []Change
-	stop      func()
+	streams   map[string]*streamRecord
+	// subscriptions are the open stream subscriptions. A registration of their key
+	// continues them, and a fence ends their callbacks.
+	subscriptions map[*streamSubscription]struct{}
+	log           []Change
+	stop          func()
 }
 
 // NewRegistry returns an empty registry with the installation node, and
@@ -122,6 +127,7 @@ func NewRegistry(cfg RegistryConfig) (*Registry, error) {
 	r := &Registry{
 		cfg: cfg, reserved: map[driver.NamespaceID]driver.Namespace{}, instances: map[InstanceRef]*instanceRecord{},
 		nodes: map[string]*nodeRecord{}, members: map[string]*memberRecord{}, methods: map[string]*methodRecord{}, views: map[string]*viewRecord{},
+		streams: map[string]*streamRecord{}, subscriptions: map[*streamSubscription]struct{}{},
 	}
 	root := NodePath{Installation: cfg.Installation}
 	r.nodes[root.String()] = &nodeRecord{path: root}
@@ -198,8 +204,9 @@ func (r *Registry) Bind(ns driver.NamespaceID, instance driver.InstanceKey, gene
 }
 
 // Fence is the generation-fence callback: it withdraws every registration the
-// instance made at or before the generation. The descriptors stay listed. A
-// registration from a fenced generation that arrives later is discarded.
+// instance made at or before the generation, and ends the contexts of its running
+// stream callbacks. The descriptors stay listed. A registration from a fenced
+// generation that arrives later is discarded.
 func (r *Registry) Fence(f Fence) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -229,6 +236,16 @@ func (r *Registry) Fence(f Fence) {
 	for _, v := range r.views {
 		if v.instance == f.Instance && v.generation <= record.fenced && !v.withdrawn {
 			v.withdrawn, changed = true, true
+		}
+	}
+	for _, s := range r.streams {
+		if s.instance == f.Instance && s.generation <= record.fenced && !s.withdrawn {
+			s.withdrawn, s.produce, changed = true, nil, true
+		}
+	}
+	for sub := range r.subscriptions {
+		if run := sub.latest; run != nil && run.instance == f.Instance && run.generation <= record.fenced {
+			run.cancel()
 		}
 	}
 	if changed {
@@ -264,7 +281,10 @@ type InstanceRegistry struct {
 	root       NodePath
 }
 
-var _ driver.ObservedNativeRegistry = (*InstanceRegistry)(nil)
+var (
+	_ driver.ObservedNativeRegistry  = (*InstanceRegistry)(nil)
+	_ driver.StreamingNativeRegistry = (*InstanceRegistry)(nil)
+)
 
 // Root is the NodeRef of the calling instance's own node, where its
 // procedures are registered.
@@ -418,6 +438,7 @@ type registered struct {
 	members map[string]memberRecord
 	methods map[string]methodRecord
 	views   map[string]viewRecord
+	streams map[string]streamRecord
 }
 
 // detach copies every registration together with the log position of the same
@@ -425,7 +446,7 @@ type registered struct {
 func (r *Registry) detach() (registered, uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := registered{nodes: map[string]nodeRecord{}, members: map[string]memberRecord{}, methods: map[string]methodRecord{}, views: map[string]viewRecord{}}
+	out := registered{nodes: map[string]nodeRecord{}, members: map[string]memberRecord{}, methods: map[string]methodRecord{}, views: map[string]viewRecord{}, streams: map[string]streamRecord{}}
 	out.roster = r.rosterLocked()
 	for k, v := range r.nodes {
 		out.nodes[k] = *v
@@ -438,6 +459,9 @@ func (r *Registry) detach() (registered, uint64) {
 	}
 	for k, v := range r.views {
 		out.views[k] = *v
+	}
+	for k, v := range r.streams {
+		out.streams[k] = *v
 	}
 	return out, uint64(len(r.log))
 }
