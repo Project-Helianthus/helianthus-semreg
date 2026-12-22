@@ -231,6 +231,119 @@ func TestSubscriptionContinuesOnTheReplacementGeneration(t *testing.T) {
 	}
 }
 
+// The replacement registers the key under another schema while the subscriber is
+// still taking the old generation's events.
+func TestSubscriptionEndsWhenTheReplacementChangesTheSchema(t *testing.T) {
+	w, instance, first := streamWorld(t)
+	produce, firstCalls := streamDriver()
+	if err := first.Stream(first.Root(), methodSpec("events"), produce); err != nil {
+		t.Fatal(err)
+	}
+	streamCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, release, done := make(chan string, 8), make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- w.tree.Subscribe(streamCtx, nativeRef(t, "ns_a", mustPath(t, first.Root()), tree.KeywordStreams, "events"), tree.Input{}, func(event []byte) {
+			events <- string(event)
+			<-release
+		})
+	}()
+	one := receive(t, "the first callback", firstCalls)
+	for _, event := range []string{"one.1", "one.2", "one.3"} {
+		one.emit([]byte(event))
+	}
+	if got := receive(t, "the first event", events); got != "one.1" {
+		t.Fatalf("first event = %q", got)
+	}
+	source := errors.New("the source failed")
+	one.finish <- source
+	receive(t, "the first callback to return", one.returned)
+	w.life.fence(instance, 1, "stopped")
+
+	w.life.set(instance, "running", 2)
+	second := w.bind("ns_a", "inst.1", 2)
+	changed := methodSpec("events")
+	changed.Schema = "schema.changed"
+	replacement, secondCalls := streamDriver()
+	if err := second.Stream(second.Root(), changed, replacement); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	select {
+	case err := <-done:
+		if !errors.Is(err, tree.ErrUnavailable) || !strings.Contains(err.Error(), "schema.changed") || !errors.Is(err, source) || errors.Is(err, context.Canceled) {
+			t.Fatalf("Subscribe = %v, want the schema change and the callback's error", err)
+		}
+	case <-secondCalls:
+		t.Fatal("the subscription reached a callback of another schema")
+	case <-time.After(20 * time.Second):
+		t.Fatal("the subscription did not report the schema change")
+	}
+	for _, want := range []string{"one.2", "one.3"} {
+		if got := receive(t, "event "+want, events); got != want {
+			t.Fatalf("event = %q, want %q", got, want)
+		}
+	}
+	if len(events) != 0 || len(secondCalls) != 0 {
+		t.Fatal("the ended subscription continued")
+	}
+}
+
+// Generation 1 is still cleaning up while generation 2 comes and goes.
+func TestReplacementDoesNotWaitForTheOldCallbackToReturn(t *testing.T) {
+	for _, fencedAtOnce := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replacement fenced at once %t", fencedAtOnce), func(t *testing.T) {
+			w, instance, first := streamWorld(t)
+			started, cleaning, release := make(chan func([]byte), 1), make(chan struct{}), make(chan struct{})
+			if err := first.Stream(first.Root(), methodSpec("events"), func(ctx context.Context, _ []byte, emit func([]byte)) error {
+				started <- emit
+				<-ctx.Done()
+				close(cleaning)
+				<-release
+				return errors.New("the old generation failed in its cleanup")
+			}); err != nil {
+				t.Fatal(err)
+			}
+			s := subscribe(t, w, nativeRef(t, "ns_a", mustPath(t, first.Root()), tree.KeywordStreams, "events"), "input")
+			emit := receive(t, "the old callback", started)
+			w.life.fence(instance, 1, "stopped")
+			receive(t, "the old callback to start its cleanup", cleaning)
+
+			w.life.set(instance, "running", 2)
+			second := w.bind("ns_a", "inst.1", 2)
+			replacement, calls := streamDriver()
+			if err := second.Stream(second.Root(), methodSpec("events"), replacement); err != nil {
+				t.Fatal(err)
+			}
+			if fencedAtOnce {
+				w.life.fence(instance, 2, "stopped")
+			}
+			two := receive(t, "the replacement callback", calls)
+			if !fencedAtOnce {
+				emit([]byte("late"))
+				two.emit([]byte("two.1"))
+				s.want(t, "two.1")
+				w.life.fence(instance, 2, "stopped")
+			}
+			receive(t, "the replacement callback to return", two.returned)
+			s.cancel()
+			select {
+			case err := <-s.done:
+				t.Fatalf("Subscribe returned before the old callback: %v", err)
+			case <-time.After(20 * time.Millisecond):
+			}
+			close(release)
+			if err := s.end(t); err != context.Canceled {
+				t.Fatalf("Subscribe = %v, want only the context's error", err)
+			}
+			if len(calls) != 0 {
+				t.Fatal("the replacement was called more than once")
+			}
+			s.wantNoMore(t)
+		})
+	}
+}
+
 func TestCancelledSubscriptionLeavesNoCallbackAndNoGoroutine(t *testing.T) {
 	w, instance, b := streamWorld(t)
 	produce, calls := streamDriver()
@@ -279,6 +392,68 @@ func TestCancelledSubscriptionLeavesNoCallbackAndNoGoroutine(t *testing.T) {
 		t.Fatalf("Subscribe between generations = %v", err)
 	}
 	wantNone("between generations")
+}
+
+// The host recovers a panic of its receiver and keeps the parent context live.
+func TestPanickingReceiverEndsTheSubscription(t *testing.T) {
+	w, instance, b := streamWorld(t)
+	produce, calls := streamDriver()
+	if err := b.Stream(b.Root(), methodSpec("events"), produce); err != nil {
+		t.Fatal(err)
+	}
+	streamCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	recovered := make(chan any, 1)
+	go func() {
+		defer func() { recovered <- recover() }()
+		_ = w.tree.Subscribe(streamCtx, nativeRef(t, "ns_a", mustPath(t, b.Root()), tree.KeywordStreams, "events"), tree.Input{}, func(event []byte) {
+			panic(string(event))
+		})
+	}()
+	call := receive(t, "the callback", calls)
+	call.emit([]byte("first"))
+	if got := receive(t, "the host to recover the panic", recovered); got != "first" {
+		t.Fatalf("recovered %v, want the receiver's panic", got)
+	}
+	select {
+	case <-call.returned:
+	default:
+		t.Fatal("the panic left the driver's callback running")
+	}
+	if streamCtx.Err() != nil {
+		t.Fatal("the parent context ended")
+	}
+
+	// The driver may still hold emit; the queue behind it keeps nothing more.
+	heap := func() uint64 {
+		runtime.GC()
+		var stats runtime.MemStats
+		runtime.ReadMemStats(&stats)
+		return stats.HeapAlloc
+	}
+	const count, size = 64, 1 << 20
+	event := make([]byte, size)
+	before := heap()
+	for i := 0; i < count; i++ {
+		call.emit(event)
+	}
+	if after := heap(); after > before+count*size/2 {
+		t.Fatalf("the unread queue grew by %d bytes after the panic", after-before)
+	}
+	runtime.KeepAlive(call)
+
+	w.life.fence(instance, 1, "stopped")
+	w.life.set(instance, "running", 2)
+	second := w.bind("ns_a", "inst.1", 2)
+	replacement, secondCalls := streamDriver()
+	if err := second.Stream(second.Root(), methodSpec("events"), replacement); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-secondCalls:
+		t.Fatal("the ended subscription continued on the replacement")
+	case <-time.After(20 * time.Millisecond):
+	}
 }
 
 // The driver of this test feeds every subscriber from one loop, so an emit that

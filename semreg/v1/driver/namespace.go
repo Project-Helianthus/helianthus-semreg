@@ -160,7 +160,10 @@ type NativeMethod func(context.Context, []byte) ([]byte, error)
 // is the subscriber's encoded argument and each event is one encoding, both as
 // the stream's schema states. The host makes one call per subscription and
 // generation. The callback emits until ctx ends and then returns. The host ends
-// ctx when the subscriber leaves or the generation is fenced.
+// ctx when the subscriber leaves or the generation is fenced. It does not wait
+// for a fenced generation's callback to return before it calls the next
+// generation's. A generation that registers the stream under another schema ends
+// the earlier subscriptions and is not called for them.
 //
 // Emit copies the event and does not wait for the subscriber, so a callback is
 // never held by one. It may be called from any goroutine. Events emitted after

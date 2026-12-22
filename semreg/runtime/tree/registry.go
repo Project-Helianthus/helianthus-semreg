@@ -103,12 +103,11 @@ type Registry struct {
 	methods   map[string]*methodRecord
 	views     map[string]*viewRecord
 	streams   map[string]*streamRecord
-	// running are the stream callbacks in progress; a fence ends them.
-	running map[*streamRun]struct{}
-	// streamed is closed and replaced at every stream registration.
-	streamed chan struct{}
-	log      []Change
-	stop     func()
+	// subscriptions are the open stream subscriptions. A registration of their key
+	// continues them, and a fence ends their callbacks.
+	subscriptions map[*streamSubscription]struct{}
+	log           []Change
+	stop          func()
 }
 
 // NewRegistry returns an empty registry with the installation node, and
@@ -128,7 +127,7 @@ func NewRegistry(cfg RegistryConfig) (*Registry, error) {
 	r := &Registry{
 		cfg: cfg, reserved: map[driver.NamespaceID]driver.Namespace{}, instances: map[InstanceRef]*instanceRecord{},
 		nodes: map[string]*nodeRecord{}, members: map[string]*memberRecord{}, methods: map[string]*methodRecord{}, views: map[string]*viewRecord{},
-		streams: map[string]*streamRecord{}, running: map[*streamRun]struct{}{}, streamed: make(chan struct{}),
+		streams: map[string]*streamRecord{}, subscriptions: map[*streamSubscription]struct{}{},
 	}
 	root := NodePath{Installation: cfg.Installation}
 	r.nodes[root.String()] = &nodeRecord{path: root}
@@ -244,8 +243,8 @@ func (r *Registry) Fence(f Fence) {
 			s.withdrawn, s.produce, changed = true, nil, true
 		}
 	}
-	for run := range r.running {
-		if run.instance == f.Instance && run.generation <= record.fenced {
+	for sub := range r.subscriptions {
+		if run := sub.latest; run != nil && run.instance == f.Instance && run.generation <= record.fenced {
 			run.cancel()
 		}
 	}

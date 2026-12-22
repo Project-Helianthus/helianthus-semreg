@@ -49,10 +49,14 @@ func (b *InstanceRegistry) Stream(ref driver.NodeRef, spec driver.MethodSpec, pr
 	if held, ok := b.r.streams[key.String()]; ok && !(held.withdrawn && held.generation < b.generation) {
 		return fmt.Errorf("%w: %s", ErrDuplicate, key.String())
 	}
-	b.r.streams[key.String()] = &streamRecord{key: key, spec: spec, produce: produce, namespace: b.ns, instance: b.instance, generation: b.generation}
+	registration := &streamRecord{key: key, spec: spec, produce: produce, namespace: b.ns, instance: b.instance, generation: b.generation}
+	b.r.streams[key.String()] = registration
 	b.r.record(ChangeStream, key.String())
-	close(b.r.streamed)
-	b.r.streamed = make(chan struct{})
+	for sub := range b.r.subscriptions {
+		if sub.key == key.String() {
+			b.r.continueWith(sub, registration)
+		}
+	}
 	return nil
 }
 
@@ -66,38 +70,96 @@ func (r *Registry) stream(key string) (streamRecord, bool) {
 	return *s, true
 }
 
-// streamRun is one driver callback in progress, for one subscription and one
-// generation. The registry sets its instance and generation when it admits it.
+// streamRun is one driver callback, for one subscription and one generation.
 type streamRun struct {
 	instance   InstanceRef
 	generation uint64
 	ctx        context.Context
 	cancel     context.CancelFunc
+	// err is the callback's error as call reports it, set before the run is done.
+	err error
 
 	mu    sync.Mutex
 	ended bool
 }
 
-// startStream admits the run for the key's live registration, unless that is the
-// generation the subscription already ran. Admission and Fence share the
-// registry's lock, so a fence either precedes the run or ends it. With nothing
-// to run, the returned channel closes at the next stream registration.
-func (r *Registry) startStream(key string, run *streamRun, previous *uint64) (driver.NativeStream, <-chan struct{}) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	s, ok := r.streams[key]
-	if !ok || s.withdrawn || previous != nil && s.generation == *previous {
-		return nil, r.streamed
-	}
-	run.instance, run.generation = s.instance, s.generation
-	r.running[run] = struct{}{}
-	return s.produce, nil
+// end discards every event the callback emits from now on.
+func (run *streamRun) end() {
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	run.ended = true
 }
 
-func (r *Registry) endStream(run *streamRun) {
+// streamSubscription is one open Subscribe call. The registry's lock guards
+// latest and changed, and adding to runs.
+type streamSubscription struct {
+	key    string
+	schema driver.SchemaRef
+	ctx    context.Context
+	input  []byte
+	queue  *eventQueue
+	// latest is the callback of the newest generation, nil before the first.
+	latest *streamRun
+	runs   sync.WaitGroup
+	// replaced is closed when a generation registers the key under the schema
+	// changed instead of the subscribed one.
+	replaced chan struct{}
+	changed  driver.SchemaRef
+}
+
+// subscribe opens the subscription on the key's registration and starts its
+// callback, unless the key names no stream or the stream is withdrawn.
+func (r *Registry) subscribe(sub *streamSubscription) (streamRecord, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.running, run)
+	s, ok := r.streams[sub.key]
+	if !ok {
+		return streamRecord{}, false
+	}
+	if !s.withdrawn {
+		sub.schema = s.spec.Schema
+		r.subscriptions[sub] = struct{}{}
+		r.continueWith(sub, s)
+	}
+	return *s, true
+}
+
+// unsubscribe closes the subscription: no further callback starts for it.
+func (r *Registry) unsubscribe(sub *streamSubscription) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.subscriptions, sub)
+}
+
+// continueWith starts the registration's callback for the subscription, or ends
+// the subscription when the schema is not the one it was opened under. The
+// caller holds the registry's lock, so each generation gets its one call at its
+// registration and a later fence ends it. The previous callback, whose
+// generation is fenced, may still be cleaning up; it emits nothing more.
+func (r *Registry) continueWith(sub *streamSubscription, s *streamRecord) {
+	if sub.ctx.Err() != nil {
+		return
+	}
+	if sub.latest != nil {
+		sub.latest.end()
+	}
+	if s.spec.Schema != sub.schema {
+		sub.changed = s.spec.Schema
+		close(sub.replaced)
+		delete(r.subscriptions, sub)
+		return
+	}
+	run := &streamRun{instance: s.instance, generation: s.generation}
+	run.ctx, run.cancel = context.WithCancel(sub.ctx)
+	sub.latest = run
+	sub.runs.Add(1)
+	go r.produce(sub, run, s.produce)
+}
+
+// produce runs one callback of a subscription to its return.
+func (r *Registry) produce(sub *streamSubscription, run *streamRun, call driver.NativeStream) {
+	defer sub.runs.Done()
+	run.err = run.call(call, cloneBytes(sub.input), sub.queue)
 }
 
 // eventQueue holds the events the subscriber has not taken yet. It keeps every
@@ -127,22 +189,26 @@ func (q *eventQueue) take() [][]byte {
 }
 
 // Subscribe delivers the events of a native stream, each with its unchanged
-// bytes and in the order the driver emitted them, until ctx ends. It calls
-// deliver on the calling goroutine, one event at a time, and returns after the
-// driver's callback has returned.
+// bytes and in the order the driver emitted them, until ctx ends or the stream's
+// schema changes. It calls deliver on the calling goroutine, one event at a time,
+// and returns after the driver's callbacks have returned.
 //
 // The subscription holds no cut. It resolves the key against the current
 // registrations, and when the generation is replaced it continues with the new
-// generation's callback under the same key. A key that names no stream is a
-// dangling reference, and a stream that is withdrawn when Subscribe is called is
-// refused with ErrUnavailable.
+// generation's callback under the same key, without waiting for the old callback
+// to return. A replacement that registers the key under another schema is not
+// called: Subscribe delivers the events it already holds and returns
+// ErrUnavailable. A key that names no stream is a dangling reference, and a
+// stream that is withdrawn when Subscribe is called is refused with
+// ErrUnavailable.
 //
 // The driver never waits for deliver: events the subscriber has not taken are
 // kept in memory. A callback that returns before its context ended leaves the
 // subscription waiting for the next generation. Subscribe returns the context's
-// error, joined with the error of the last callback unless that error is the end
-// of the callback's own context.
-func (t *Tree) Subscribe(ctx context.Context, stream StreamRef, input Input, deliver func(event []byte)) error {
+// error or the schema change, joined with the error of the newest generation's
+// callback unless that error is the end of the callback's own context. A panic in
+// deliver also ends the subscription and its callbacks before it reaches the caller.
+func (t *Tree) Subscribe(ctx context.Context, stream StreamRef, input Input, deliver func(event []byte)) (ended error) {
 	key, err := ParseKey(string(stream))
 	if err != nil {
 		return err
@@ -153,57 +219,51 @@ func (t *Tree) Subscribe(ctx context.Context, stream StreamRef, input Input, del
 	if deliver == nil {
 		return errors.New("deliver is required")
 	}
-	held, ok := t.Registry.stream(key.String())
+	subCtx, cancel := context.WithCancel(capturescope.Outside(ctx))
+	defer cancel()
+	sub := &streamSubscription{
+		key: key.String(), ctx: subCtx, input: cloneBytes(input.Encoded),
+		queue: &eventQueue{ready: make(chan struct{}, 1)}, replaced: make(chan struct{}),
+	}
+	held, ok := t.Registry.subscribe(sub)
 	if !ok {
 		return treeError(semreg.DanglingReference, "stream")
 	}
 	if held.withdrawn {
 		return fmt.Errorf("%w: stream %s is withdrawn (%s)", ErrUnavailable, stream, t.stateText(held.instance))
 	}
-	encoded := cloneBytes(input.Encoded)
-	queue := &eventQueue{ready: make(chan struct{}, 1)}
-	produced := make(chan error, 1)
-	go func() { produced <- t.Registry.produce(ctx, key.String(), encoded, queue) }()
-	for ctx.Err() == nil {
+	// Deferred, so that a panic in deliver does not leave the callbacks running.
+	defer func() {
+		cancel()
+		t.Registry.unsubscribe(sub)
+		sub.runs.Wait()
+		if sub.latest != nil && sub.latest.err != nil {
+			ended = errors.Join(ended, fmt.Errorf("stream %s: %w", stream, sub.latest.err))
+		}
+	}()
+	take := func() {
+		for _, event := range sub.queue.take() {
+			if ctx.Err() != nil {
+				return
+			}
+			deliver(event)
+		}
+	}
+	for ended == nil {
 		select {
 		case <-ctx.Done():
-		case <-queue.ready:
-			for _, event := range queue.take() {
-				if ctx.Err() != nil {
-					break
-				}
-				deliver(event)
+			ended = ctx.Err()
+		case <-sub.queue.ready:
+			take()
+		case <-sub.replaced:
+			// The old callback emits nothing more, so this takes every event left.
+			take()
+			if ended = ctx.Err(); ended == nil {
+				ended = fmt.Errorf("%w: stream %s changed its schema from %s to %s", ErrUnavailable, stream, sub.schema, sub.changed)
 			}
 		}
 	}
-	if err := <-produced; err != nil {
-		return errors.Join(ctx.Err(), fmt.Errorf("stream %s: %w", stream, err))
-	}
-	return ctx.Err()
-}
-
-// produce runs the callback of each successive generation until ctx ends. It
-// returns the error of the last callback as call reports it.
-func (r *Registry) produce(ctx context.Context, key string, input []byte, queue *eventQueue) error {
-	var previous *uint64
-	var last error
-	for ctx.Err() == nil {
-		run := &streamRun{}
-		run.ctx, run.cancel = context.WithCancel(capturescope.Outside(ctx))
-		call, registered := r.startStream(key, run, previous)
-		if call == nil {
-			run.cancel()
-			select {
-			case <-registered:
-			case <-ctx.Done():
-			}
-			continue
-		}
-		last = run.call(call, cloneBytes(input), queue)
-		r.endStream(run)
-		previous = &run.generation
-	}
-	return last
+	return ended
 }
 
 // call runs the callback. It returns the callback's error unless that error is
@@ -221,9 +281,7 @@ func (run *streamRun) call(produce driver.NativeStream, input []byte, queue *eve
 			queue.push(event)
 		}
 	})
-	run.mu.Lock()
-	run.ended = true
-	run.mu.Unlock()
+	run.end()
 	if ended := run.ctx.Err(); ended != nil {
 		// Unwrap, unlike errors.Is, does not look inside joined errors.
 		for cause := err; cause != nil; cause = errors.Unwrap(cause) {

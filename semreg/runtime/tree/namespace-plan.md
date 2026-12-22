@@ -106,15 +106,19 @@ stream keys only. `subscribe` is not a tree verb: section 2 gives it no
 
 - takes the stream key and the encoded input its schema states, and needs no cut;
 - delivers each event's bytes unchanged, in the order the driver emitted them,
-  until the caller's context ends;
+  until the caller's context ends or the stream's schema changes;
 - resolves the key against the current registrations, and again when the
-  generation changes, so the same subscription continues under the same key;
+  generation changes, so the same subscription continues under the same key,
+  without waiting for the old generation's callback to return;
 - gives each subscriber its own driver callback, which never waits for that
   subscriber or another one.
 
 A callback that returns early leaves its subscription open for the next
-generation. The error of the last callback is joined to the context's error when
-the subscription ends, unless it is the end of the callback's own context. A
+generation. When a generation registers the key under another schema, its callback
+is not called for the open subscriptions: each delivers the events it already
+holds and ends as unavailable, and the caller subscribes again under the new
+schema. The error of the newest generation's callback is joined to the error that
+ends the subscription, unless it is the end of the callback's own context. A
 subscription to an unknown key is `dangling_reference`, and one opened while the
 stream is withdrawn is refused as unavailable.
 
