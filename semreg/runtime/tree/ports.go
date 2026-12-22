@@ -43,9 +43,10 @@ type CutView struct {
 	// OnToken records the issuing evaluation and returns the continuation
 	// token to hand to the caller. Nil leaves the graph token as issued.
 	OnToken func(ref graph.CutRef, eval semreg.EvaluationContext, token string) string
-	// LensAttempts are other retained captures of this cut. A page token binds
-	// the omission vector of the capture that issued it.
-	LensAttempts []LensAttempt
+	// LensAttempts returns other retained captures of this cut. A page token
+	// binds the omission vector of the capture that issued it. Only a lens read
+	// that carries a page token calls it. Nil means there are none.
+	LensAttempts func() []LensAttempt
 }
 
 // LensAttempt is one retained capture a lens page token of the same cut may

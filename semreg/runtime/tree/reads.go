@@ -189,8 +189,8 @@ func retrieveLens(view CutView, digest semreg.Digest, request graph.LensRequest,
 		notIncluded: omissions(view),
 		evals:       lensEvals(view, request.PageToken != ""),
 	}}
-	if request.PageToken != "" {
-		for _, extra := range view.LensAttempts {
+	if request.PageToken != "" && view.LensAttempts != nil {
+		for _, extra := range view.LensAttempts() {
 			// The shared store holds the newest body of this digest. A token
 			// bound to an earlier capture has to read that capture's cut, or
 			// the resumed page reports the newer completeness.
@@ -633,6 +633,11 @@ func (s *ScopedInput) resolve(ctx context.Context, ref graph.CutRef) (CutView, e
 	}
 	if !ok {
 		return CutView{}, treeError(semreg.DanglingReference, "cut is not captured in this session")
+	}
+	// Any other lookup failure leaves retention unconfirmed. The caller gets
+	// that error, and the view stays for a later read.
+	if lookup != nil {
+		return CutView{}, lookup
 	}
 	return view, nil
 }

@@ -119,7 +119,8 @@ func (h *hostCuts) Lookup(ctx context.Context, ref graph.CutRef) (tree.CutView, 
 	}
 	out := h.viewOf(view)
 	if idOnly(ref) {
-		out.LensAttempts = h.lensAttempts(view.Ref.CutID, view.Ref)
+		id, current := view.Ref.CutID, view.Ref
+		out.LensAttempts = func() []tree.LensAttempt { return h.lensAttempts(id, current) }
 	}
 	return out, nil
 }
