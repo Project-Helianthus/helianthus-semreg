@@ -19,13 +19,16 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/life"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
+	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/catalog"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
 // InstanceConfig is one configured instance: its driver kind, its configured
 // key, whether it is enabled, the two byte operands the selected factory
-// decodes, and its optional opaque secret reference.
+// decodes, its optional opaque secret reference and its optional asset
+// identifier. The instance's device is published under AssetID; without it
+// the host derives the identifier from the instance key.
 type InstanceConfig struct {
 	Kind      driver.DriverKind  `json:"kind"`
 	Instance  driver.InstanceKey `json:"instance"`
@@ -33,6 +36,7 @@ type InstanceConfig struct {
 	Transport json.RawMessage    `json:"transport,omitempty"`
 	Options   json.RawMessage    `json:"options,omitempty"`
 	SecretRef string             `json:"secret_ref,omitempty"`
+	AssetID   v1.AssetID         `json:"asset_id,omitempty"`
 }
 
 // Config is the configuration envelope of a host. Policy and secret references
@@ -433,7 +437,7 @@ func open(ctx context.Context, env environment, cfg Config, selected []driver.Fa
 			unmatched = append(unmatched, string(ic.Kind)+"/"+string(ic.Instance))
 			continue
 		}
-		inst.Instances = append(inst.Instances, life.InstanceConfig{Driver: ic.Kind, Instance: ic.Instance, Enabled: ic.Enabled, Config: config})
+		inst.Instances = append(inst.Instances, life.InstanceConfig{Driver: ic.Kind, Instance: ic.Instance, Enabled: ic.Enabled, Config: config, Asset: ic.AssetID})
 	}
 	wrapped := make([]driver.Factory, len(selected))
 	for i, factory := range selected {

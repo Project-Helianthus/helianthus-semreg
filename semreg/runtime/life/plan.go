@@ -48,12 +48,15 @@ type Installation struct {
 
 // InstanceConfig is one configured instance of a driver. Config carries the two
 // operands and the secret reference; the runtime passes the configured
-// Instance and Enabled in the driver.Config it hands the factory.
+// Instance and Enabled in the driver.Config it hands the factory. Asset is the
+// optional asset identifier the instance publishes under; the factory does not
+// receive it.
 type InstanceConfig struct {
 	Driver   driver.DriverKind
 	Instance driver.InstanceKey
 	Enabled  bool
 	Config   driver.Config
+	Asset    v1.AssetID
 }
 
 // Ref names one configured instance by its driver kind and instance key.
@@ -96,6 +99,9 @@ type PlannedInstance struct {
 	Config  driver.Config
 	Plan    driver.InstancePlan
 	Links   []Link
+	// Asset is the configured asset identifier; it is empty when none is
+	// configured.
+	Asset   v1.AssetID
 	factory driver.Factory
 }
 
@@ -204,6 +210,12 @@ func Plan(inst Installation, factories ...driver.Factory) (PlanSet, error) {
 			continue
 		}
 		configured[ref] = true
+		if ic.Asset != "" {
+			if err := ic.Asset.Validate(); err != nil {
+				p.fail("asset: "+err.Error(), ref)
+				continue
+			}
+		}
 		config := driver.Config{
 			Instance:  string(ic.Instance),
 			Enabled:   ic.Enabled,
@@ -213,6 +225,7 @@ func Plan(inst Installation, factories ...driver.Factory) (PlanSet, error) {
 		}
 		planned, ok := p.planInstance(ref, ic.Enabled, config, factories)
 		if ok {
+			planned.Asset = ic.Asset
 			set.Instances = append(set.Instances, planned)
 		}
 	}
