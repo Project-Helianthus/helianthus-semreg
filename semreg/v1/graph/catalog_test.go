@@ -512,6 +512,7 @@ func TestValidateReportsTheFirstFindingAsStableError(t *testing.T) {
 }
 
 func TestCAT1Completeness(t *testing.T) {
+	t.Parallel()
 	t.Run("pack field missing", func(t *testing.T) {
 		doc := decodeDocument(t)
 		removeElement(t, doc, "evse.ac.voltage")
@@ -569,6 +570,7 @@ func TestCAT1Completeness(t *testing.T) {
 // qualifier at another entry. The qualifier key is the owner kind, the pack
 // id, the pack version, the element id and the element version.
 func TestCAT1QualifierDimensionIsNamedByTheFactsItQualifies(t *testing.T) {
+	t.Parallel()
 	const dimension = "infrastructure.dimension.measurement_type"
 	facts := []string{
 		"infrastructure.accuracy.measured", "infrastructure.accuracy.ratio_maximum",
@@ -640,6 +642,7 @@ func releaseLiteral() document {
 }
 
 func TestDecodeLimitReleaseMember(t *testing.T) {
+	t.Parallel()
 	for _, ref := range []semreg.DefinitionRef{
 		evseRef("evse.operation.set_allocated_current"),
 		{Pack: pvPack, ID: "pv.operation.set_active_power_limit", Version: "1.0.0"},
@@ -715,6 +718,7 @@ type releaseMetadataPack struct {
 func (p releaseMetadataPack) Metadata() semreg.PackMetadata { return p.metadata }
 
 func TestCAT2LimitReleaseAgreement(t *testing.T) {
+	t.Parallel()
 	const id = "evse.operation.set_allocated_current"
 	for _, name := range []string{"catalog missing", "metadata missing", "both missing", "metadata value differs", "metadata kind differs"} {
 		t.Run(name, func(t *testing.T) {
@@ -767,6 +771,7 @@ func TestCAT2LimitReleaseAgreement(t *testing.T) {
 }
 
 func TestCAT2Agreement(t *testing.T) {
+	t.Parallel()
 	t.Run("service fact-key dimension", func(t *testing.T) {
 		doc := decodeDocument(t)
 		attributes := element(t, doc, "evse.service.connector")["attributes"].(document)
@@ -815,6 +820,7 @@ func TestCAT2Agreement(t *testing.T) {
 }
 
 func TestCAT3Dispositions(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		id     string
 		mutate func(document)
@@ -846,6 +852,7 @@ func TestCAT3Dispositions(t *testing.T) {
 }
 
 func TestCAT4Closure(t *testing.T) {
+	t.Parallel()
 	t.Run("PLN-5 fact outside its subject kind planes", func(t *testing.T) {
 		doc := decodeDocument(t)
 		element(t, doc, "evse.ac.voltage")["planes"] = []any{"energy", "hydraulic"}
@@ -938,6 +945,7 @@ func TestCAT4Closure(t *testing.T) {
 }
 
 func TestCAT5Ownership(t *testing.T) {
+	t.Parallel()
 	t.Run("pack relation crossing packs", func(t *testing.T) {
 		doc := decodeDocument(t)
 		attributes := element(t, doc, "evse.relation.asset_evse")["attributes"].(document)
@@ -980,6 +988,7 @@ func TestCAT5Ownership(t *testing.T) {
 }
 
 func TestCAT6Admission(t *testing.T) {
+	t.Parallel()
 	issue := "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/68"
 	cases := map[string]struct {
 		entry  string
@@ -1103,6 +1112,7 @@ func TestCAT8CanonicalOrder(t *testing.T) {
 }
 
 func TestCAT9IdentificationSchemes(t *testing.T) {
+	t.Parallel()
 	scheme := func(arm string) document {
 		return document{
 			"id": "scheme.synthetic", "issuer_registry": "none", "token_form": "synthetic token",
@@ -1137,6 +1147,7 @@ func TestCAT9IdentificationSchemes(t *testing.T) {
 }
 
 func TestDecodeIsStrict(t *testing.T) {
+	t.Parallel()
 	raw := fixtureBytes(t)
 	statusLine := []byte(`"status": "accepted",`)
 	if !bytes.Contains(raw, statusLine) {
@@ -1435,6 +1446,7 @@ func readJSON(t *testing.T, path string, out any) {
 }
 
 func TestVehicleCoordinationEffectAgreement(t *testing.T) {
+	t.Parallel()
 	committedCatalog(t)
 	for _, tc := range []struct{ effect, presence, other string }{
 		{"change_vehicle_power_curve", "curve.slots_present", "tariff.description_record"},

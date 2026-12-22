@@ -165,6 +165,7 @@ func reversedPreconditions(t *testing.T) []operation.Precondition {
 }
 
 func TestRetentionReplacementAtMostOnce(t *testing.T) {
+	t.Parallel()
 	rig := newRig(t, thermalSpec())
 	request := rig.plant.request([]semreg.TypedField{{ID: rig.plant.operation.Argument.ID, Value: zoneTemperature()}}, 20*time.Second)
 	selection, refusal := selectCase(request)

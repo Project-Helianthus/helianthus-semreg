@@ -45,6 +45,7 @@ func demandLevel(metadata *semreg.PackMetadata) *semreg.FieldMetadata {
 }
 
 func TestPackMetadataBuiltinQueries(t *testing.T) {
+	t.Parallel()
 	registry, err := packs.NewMetadataRegistry()
 	if err != nil {
 		t.Fatal(err)

@@ -11,9 +11,15 @@ import (
 )
 
 func TestHostObservesTwoLossRetriesAfterStop(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// Each BACKOFF must still be the visible status when this goroutine reads
+	// it, and STOP must land before the second retry is due. Both windows are
+	// one retry delay long, so the delay has to outlast a loaded computer. The
+	// deadline covers the first delay, which is waited out, on top of the
+	// test's own work.
+	const retryDelay = 5 * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	site, attempts, ref := openAdmissionHostWithRetry(t, ctx, time.Second, 101, 401, 807)
+	site, attempts, ref := openAdmissionHostWithRetry(t, ctx, retryDelay, 101, 401, 807)
 	var journal life.AdmissionObservation
 	if err := site.Start(life.WithAdmissionObservation(ctx, &journal)); err != nil {
 		t.Fatal(err)
