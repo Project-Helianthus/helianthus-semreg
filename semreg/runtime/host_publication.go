@@ -387,18 +387,26 @@ func bindingSources(snapshot v1.Snapshot) map[v1.NativeBindingID]v1.SourceID {
 
 // sourceFacts keeps the candidates the source published. An observed candidate
 // belongs to the source of its binding. A candidate without a binding belongs to
-// another source when its identifier carries the stamp of that source's epoch.
+// another source when its identifier carries the stamp of that source's epoch. An
+// epoch the source holds itself names no other source: its observation sources
+// publish under it too.
 func sourceFacts(snapshot v1.Snapshot, source v1.SourceID) []v1.FactEnvelope {
 	bound := bindingSources(snapshot)
+	own := map[v1.SourceEpochID]bool{}
+	for _, descriptor := range snapshot.Sources {
+		if descriptor.SourceID == source {
+			own[descriptor.SourceEpochID] = true
+		}
+	}
 	var others []string
 	for _, descriptor := range snapshot.Sources {
-		if descriptor.SourceID != source {
+		if descriptor.SourceID != source && !own[descriptor.SourceEpochID] {
 			others = append(others, scopedID(SessionSpec{Epoch: descriptor.SourceEpochID}, ""))
 		}
 	}
 	out := make([]v1.FactEnvelope, 0, len(snapshot.Facts))
 	for _, envelope := range snapshot.Facts {
-		var own []v1.FactCandidate
+		var kept []v1.FactCandidate
 		for _, candidate := range envelope.Candidates {
 			if candidate.BindingID != nil {
 				if bound[*candidate.BindingID] != source {
@@ -409,9 +417,9 @@ func sourceFacts(snapshot v1.Snapshot, source v1.SourceID) []v1.FactEnvelope {
 			}) {
 				continue
 			}
-			own = append(own, candidate)
+			kept = append(kept, candidate)
 		}
-		envelope.Candidates = own
+		envelope.Candidates = kept
 		out = append(out, envelope)
 	}
 	return out

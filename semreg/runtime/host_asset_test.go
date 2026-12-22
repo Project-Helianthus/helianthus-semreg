@@ -163,6 +163,76 @@ func TestSharedAssetKeepsThePeersUnboundCandidate(t *testing.T) {
 	}
 }
 
+// An observation source publishes under its observer's epoch. Stopping the
+// observer still withdraws its own declared fact, which has no binding, and
+// keeps the peer's.
+func TestSharedAssetObserverWithdrawsItsDeclaredFact(t *testing.T) {
+	ctx := context.Background()
+	rt, one, two := openSharedBinders(t)
+	publish := func(session *Session, batch v1.PublicationBatch) {
+		t.Helper()
+		tx, err := (&hostPublisher{session: session, rt: rt}).Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Stage(batch); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := "resource:test"
+	evidence := []v1.EvidenceRef{testEvidence("test resource")}
+	declare := func(ref life.Ref, id string) v1.CandidateID {
+		t.Helper()
+		session := sessionOf(t, rt, ref)
+		fact := keepFresh(observedFact(session.spec, id, "binding:test", "1", "32165", newTestClock().Now(), 100))
+		fact.Key.Dimensions = []v1.Dimension{{ID: "thermal.dimension.dhw", Value: v1.Value{Kind: v1.ValueText, Text: textPointer(name)}}}
+		certification := testEvidence(id)
+		certification.Kind = v1.EvidenceKindCertification
+		fact.BindingID, fact.SourceEpochID, fact.DriverGeneration = nil, nil, nil
+		fact.Quality.Assertion = v1.AssertionInferred
+		fact.Origin = v1.OriginRef{OriginID: v1.OriginID("origin:" + id), Kind: v1.OriginDeclared, Evidence: []v1.EvidenceRef{certification}}
+		fact.Evidence = []v1.EvidenceRef{certification}
+		publish(session, v1.PublicationBatch{
+			FactUpserts: []v1.FactCandidate{fact},
+			ResourceUpserts: []v1.Resource{{
+				ResourceID: v1.ResourceID(name), Kind: "resource.domestic_hot_water", State: v1.ResourceCurrent, Revision: "1",
+				Anchor: v1.ResourceAnchor{Class: v1.AnchorFunction, Basis: v1.AnchorOperatorSlot, Slot: &name, Evidence: evidence},
+				Origin: v1.OriginRef{OriginID: "origin:test:dhw", Kind: v1.OriginOperator, Evidence: evidence},
+			}},
+		})
+		return v1.CandidateID(scopedID(session.spec, id))
+	}
+	own, peers := declare(one, "candidate:declared:one"), declare(two, "candidate:declared:two")
+
+	spec := sessionOf(t, rt, one).spec
+	spec.Source = "source:observation:binder"
+	observation, err := rt.svc.OpenSession(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish(observation, v1.PublicationBatch{SourceUpserts: []v1.SourceDescriptor{descriptorOf(spec, "observation")}})
+
+	status, err := rt.Snapshot(one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.pub.Withdraw(ctx, life.LifecycleCorrelation{InstanceID: one.ID(), Epoch: status.Epoch, Generation: status.Generation}); err != nil {
+		t.Fatal(err)
+	}
+	held := map[v1.CandidateID]bool{}
+	for _, envelope := range assetSnap(t, rt.svc, sharedTestAsset).Facts {
+		for _, candidate := range envelope.Candidates {
+			held[candidate.CandidateID] = true
+		}
+	}
+	if held[own] || !held[peers] {
+		t.Fatalf("after the withdrawal the observer's declared fact is held = %v, the peer's = %v", held[own], held[peers])
+	}
+}
+
 func TestSharedAssetStopKeepsThePeersObservation(t *testing.T) {
 	ctx := context.Background()
 	svc := openService(t, newTestClock())
