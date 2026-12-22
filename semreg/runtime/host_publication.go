@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -69,11 +70,67 @@ type hostPublication struct {
 
 var _ life.Publication = (*hostPublication)(nil)
 
+// assetFor is the asset the instance publishes under: the configured one, or
+// the one derived from the instance key.
+func (rt *Runtime) assetFor(ref life.Ref) v1.AssetID {
+	if asset := rt.byID[ref.ID()].Asset; asset != "" {
+		return asset
+	}
+	return v1.AssetID("asset:instance:" + instanceDigest(ref.ID()))
+}
+
+// sharedAsset reports that more than one planned instance publishes under the
+// asset.
+func (rt *Runtime) sharedAsset(asset v1.AssetID) bool {
+	publishers := 0
+	for _, planned := range rt.plan.Instances {
+		if rt.assetFor(planned.Ref) == asset {
+			publishers++
+		}
+	}
+	return publishers > 1
+}
+
+// commitOvertaken commits tx. A batch names the asset revision it was stamped
+// against, so while another source of a shared asset commits first the batch is
+// stamped again from the new revision. A conflict with an unchanged revision is
+// returned.
+func commitOvertaken(ctx context.Context, tx *transaction) error {
+	for {
+		err := tx.Commit(ctx)
+		var semantic *v1.Error
+		if !errors.As(err, &semantic) || semantic.ID != v1.RevisionConflict || !tx.restamp() {
+			return err
+		}
+	}
+}
+
+// restamp reopens a transaction whose commit was refused and gives its batch the
+// asset's current revision. It reports false when the revision did not move.
+func (t *transaction) restamp() bool {
+	current, err := t.session.Prepare(nil)
+	if err != nil {
+		return false
+	}
+	t.session.mu.Lock()
+	defer t.session.mu.Unlock()
+	if t.session.open != nil || t.batch == nil || t.batch.ExpectedSemanticRevision == current.ExpectedSemanticRevision {
+		return false
+	}
+	batch := *t.batch
+	batch.ExpectedSemanticRevision = current.ExpectedSemanticRevision
+	if batch.BatchDigest, err = batch.ComputedDigest(); err != nil {
+		return false
+	}
+	t.batch, t.closed, t.session.open = &batch, false, t
+	return true
+}
+
 func (rt *Runtime) specFor(ref life.Ref, corr life.LifecycleCorrelation) SessionSpec {
 	tag := instanceDigest(ref.ID())
 	return SessionSpec{
 		Driver: ref.Driver, Instance: ref.Instance,
-		Asset: v1.AssetID("asset:instance:" + tag), Source: v1.SourceID("source:instance:" + tag),
+		Asset: rt.assetFor(ref), Source: v1.SourceID("source:instance:" + tag),
 		Epoch:      v1.SourceEpochID(corr.Epoch),
 		Generation: v1.Uint64(strconv.FormatUint(uint64(corr.Generation), 10)),
 		Validators: hostValidators(), Graph: true,
@@ -154,7 +211,7 @@ func (p *hostPublication) Withdraw(ctx context.Context, corr life.LifecycleCorre
 		return err
 	}
 	root := tree.NodePath{Installation: p.rt.plan.Installation, Driver: planned.Ref.Driver, Instance: planned.Ref.Instance}.NodeID()
-	p.rt.svc.withdrawGeneration(spec.Asset, spec.Source, spec.Epoch, spec.Generation, root)
+	p.rt.svc.withdrawGeneration(spec.Asset, spec.Source, spec.Epoch, spec.Generation, root, p.rt.sharedAsset(spec.Asset))
 	return nil
 }
 
@@ -226,9 +283,10 @@ func (rt *Runtime) withdrawSpec(spec SessionSpec) SessionSpec {
 }
 
 // withdrawCommitted commits, through the managed publication path, the
-// withdrawal of everything the asset currently publishes, so the generation
-// leaves current reads and a reopened installation restores no value of it. It
-// commits nothing when nothing is current.
+// withdrawal of everything the spec's source currently publishes on the asset,
+// so the generation leaves current reads and a reopened installation restores no
+// value of it. What another source of a shared asset publishes stays. It commits
+// nothing when nothing is current.
 func (rt *Runtime) withdrawCommitted(ctx context.Context, spec SessionSpec) error {
 	if err := rt.commitWithdrawal(ctx, spec, false); err != nil {
 		return err
@@ -237,9 +295,10 @@ func (rt *Runtime) withdrawCommitted(ctx context.Context, spec SessionSpec) erro
 }
 
 // commitWithdrawal commits one withdrawal batch. The first withdraws the facts,
-// services and capabilities that are current; the second retires the source
-// epoch while the generation still has a current binding, so its effective
-// bindings leave with it. A batch that has nothing to withdraw commits nothing.
+// services and capabilities of the source that are current; the second retires
+// the source epoch while the generation still has a current binding, so its
+// effective bindings leave with it. A batch that has nothing to withdraw commits
+// nothing.
 func (rt *Runtime) commitWithdrawal(ctx context.Context, spec SessionSpec, retireBindings bool) error {
 	svc := rt.svc
 	svc.mu.Lock()
@@ -266,17 +325,18 @@ func (rt *Runtime) commitWithdrawal(ctx context.Context, spec SessionSpec, retir
 			return nil
 		}
 	} else {
+		bound := bindingSources(current)
 		for _, service := range current.Services {
-			if service.Availability != v1.AvailabilityWithdrawn {
+			if service.Availability != v1.AvailabilityWithdrawn && bound[service.BindingID] == spec.Source {
 				services = append(services, service.InstanceID)
 			}
 		}
 		for _, capability := range current.Capabilities {
-			if capability.Availability != v1.AvailabilityWithdrawn {
+			if capability.Availability != v1.AvailabilityWithdrawn && bound[capability.BindingID] == spec.Source {
 				capabilities = append(capabilities, capability.InstanceID)
 			}
 		}
-		facts = candidateIDsAscending(current.Facts)
+		facts = candidateIDsAscending(sourceFacts(current, spec.Source))
 		sort.Slice(services, func(i, j int) bool { return services[i] < services[j] })
 		sort.Slice(capabilities, func(i, j int) bool { return capabilities[i] < capabilities[j] })
 		if len(facts) == 0 && len(services) == 0 && len(capabilities) == 0 {
@@ -310,7 +370,51 @@ func (rt *Runtime) commitWithdrawal(ctx context.Context, spec SessionSpec, retir
 		_ = tx.Abort(ctx)
 		return err
 	}
+	if rt.sharedAsset(spec.Asset) {
+		return commitOvertaken(ctx, tx.(*transaction))
+	}
 	return tx.Commit(ctx)
+}
+
+// bindingSources names the source of every binding of the snapshot.
+func bindingSources(snapshot v1.Snapshot) map[v1.NativeBindingID]v1.SourceID {
+	out := make(map[v1.NativeBindingID]v1.SourceID, len(snapshot.Bindings))
+	for _, binding := range snapshot.Bindings {
+		out[binding.BindingID] = binding.SourceID
+	}
+	return out
+}
+
+// sourceFacts keeps the candidates the source published. An observed candidate
+// belongs to the source of its binding. A candidate without a binding belongs to
+// another source when its identifier carries the stamp of that source's epoch.
+func sourceFacts(snapshot v1.Snapshot, source v1.SourceID) []v1.FactEnvelope {
+	bound := bindingSources(snapshot)
+	var others []string
+	for _, descriptor := range snapshot.Sources {
+		if descriptor.SourceID != source {
+			others = append(others, scopedID(SessionSpec{Epoch: descriptor.SourceEpochID}, ""))
+		}
+	}
+	out := make([]v1.FactEnvelope, 0, len(snapshot.Facts))
+	for _, envelope := range snapshot.Facts {
+		var own []v1.FactCandidate
+		for _, candidate := range envelope.Candidates {
+			if candidate.BindingID != nil {
+				if bound[*candidate.BindingID] != source {
+					continue
+				}
+			} else if slices.ContainsFunc(others, func(stamp string) bool {
+				return strings.HasSuffix(string(candidate.CandidateID), stamp)
+			}) {
+				continue
+			}
+			own = append(own, candidate)
+		}
+		envelope.Candidates = own
+		out = append(out, envelope)
+	}
+	return out
 }
 
 // candidateIDsAscending lists every candidate of the envelopes in the ascending
@@ -328,16 +432,18 @@ func candidateIDsAscending(envelopes []v1.FactEnvelope) []v1.CandidateID {
 }
 
 // withdrawGeneration marks the generation fenced, its routes not live and every
-// source declared for the asset stopped, so SS06 resolves no value from it. A
+// source declared for the asset stopped, so SS06 resolves no value from it. On a
+// shared asset the other instances' declarations stay, and only the declarations
+// of the generation's sessions and of the instance's own producers stop. A
 // declaration that never held a sample, and one a recovery replay restored
 // through a session that is no longer registered, belongs to the asset by its
 // producer: a node at or below the instance's root.
-func (s *Service) withdrawGeneration(asset v1.AssetID, source v1.SourceID, epoch v1.SourceEpochID, generation v1.Uint64, root v1.ResourceID) {
+func (s *Service) withdrawGeneration(asset v1.AssetID, source v1.SourceID, epoch v1.SourceEpochID, generation v1.Uint64, root v1.ResourceID, shared bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stopGeneration(source, epoch, generation)
 	for key, owner := range s.assetOf {
-		if owner != asset {
+		if shared || owner != asset {
 			continue
 		}
 		declared, ok := s.declared[key]
@@ -526,7 +632,13 @@ func (t *hostTransaction) Commit(ctx context.Context) error {
 	if err := t.stageSamples(); err != nil {
 		return err
 	}
-	if err := t.PublicationTransaction.Commit(ctx); err != nil {
+	commit := t.PublicationTransaction.Commit
+	if t.rt.sharedAsset(t.session.spec.Asset) {
+		commit = func(ctx context.Context) error {
+			return commitOvertaken(ctx, t.PublicationTransaction.(*transaction))
+		}
+	}
+	if err := commit(ctx); err != nil {
 		return err
 	}
 	_ = t.rt.resolveAndSaveCheckpoint()

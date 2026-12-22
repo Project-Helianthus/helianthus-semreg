@@ -127,9 +127,19 @@ func (rt *Runtime) retireObservations(ctx context.Context, owns func(SessionSpec
 
 func (rt *Runtime) retireMemberObservations(ctx context.Context, member SessionSpec) error {
 	return rt.retireObservations(ctx, func(spec SessionSpec) bool {
-		return spec.Asset == member.Asset || spec.Driver == member.Driver && spec.Instance == member.Instance &&
+		return spec.Asset == member.Asset && !rt.svc.observesPeerLocked(spec, member.Source) || spec.Driver == member.Driver && spec.Instance == member.Instance &&
 			spec.Generation == member.Generation &&
 			(spec.Epoch == member.Epoch || strings.HasPrefix(string(spec.Epoch), string(member.Epoch)+".retry"))
+	})
+}
+
+// observesPeerLocked reports that the observation session of the spec observes
+// another source than owner: on a shared asset its grant belongs to another
+// instance. The caller holds the service lock.
+func (s *Service) observesPeerLocked(spec SessionSpec, owner v1.SourceID) bool {
+	scope := observationScopeOf(spec)
+	return slices.ContainsFunc(s.sessions, func(session *Session) bool {
+		return session.observation != nil && observationScopeOf(session.spec) == scope && session.observation.ownerSource != owner
 	})
 }
 

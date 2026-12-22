@@ -219,7 +219,9 @@ func OpenHost(ctx context.Context, inst life.Installation, options HostOptions, 
 		}
 	}
 	rt.pub = &hostPublication{rt: rt}
+	rt.recovery.assets = make(map[life.InstanceID]v1.AssetID, len(plan.Instances))
 	for _, planned := range plan.Instances {
+		rt.recovery.assets[planned.Ref.ID()] = rt.assetFor(planned.Ref)
 		rt.recovery.note(rt.specFor(planned.Ref, life.LifecycleCorrelation{InstanceID: planned.Ref.ID(), Epoch: "epoch.pending", Generation: 1}))
 	}
 	rt.sup, err = life.NewSupervisor(plan, life.Options{

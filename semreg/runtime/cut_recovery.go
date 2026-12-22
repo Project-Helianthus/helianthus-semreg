@@ -35,6 +35,7 @@ type Recovery struct {
 	applies       int
 	beforeApply   func()
 	specs         map[life.InstanceID]SessionSpec
+	assets        map[life.InstanceID]v1.AssetID // each planned instance's asset
 	continuity    uint64
 	continuityErr error
 	obligations   map[life.InstanceID]*obligation
@@ -172,6 +173,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			items = append(items, replayItem{owner: owner.Instance, record: record})
 		}
 	}
+	items, passed := r.dropSuperseded(items)
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].record.Position != items[j].record.Position {
 			return items[i].record.Position < items[j].record.Position
@@ -192,6 +194,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			r.svc.markFailed(item.owner)
 		}
 	}
+	r.svc.passPosition(passed)
 	r.noteContinuity(env)
 	r.mu.Lock()
 	r.memory = append([]byte(nil), material.Payload...)
@@ -229,6 +232,43 @@ func (r *Recovery) noteContinuity(env diskEnv) {
 		r.continuity, r.continuityErr = elapsed, nil
 	}
 	r.mu.Unlock()
+}
+
+// dropSuperseded leaves out what is stored under a superseded asset: one a
+// planned instance published under, that no planned instance publishes under
+// now. Nothing is served under it, so the same resources are not held by two
+// assets. The stored records are kept as they are and are not translated. The
+// second result is the highest commit position among the records left out.
+func (r *Recovery) dropSuperseded(items []replayItem) ([]replayItem, uint64) {
+	used := map[v1.AssetID]bool{}
+	for _, asset := range r.assets {
+		used[asset] = true
+	}
+	superseded := map[v1.AssetID]bool{}
+	for _, item := range items {
+		_, planned := r.assets[item.owner]
+		if planned && !item.record.Delegated && !used[item.record.Asset] {
+			superseded[item.record.Asset] = true
+		}
+	}
+	var passed uint64
+	kept := items[:0]
+	for _, item := range items {
+		if superseded[item.record.Asset] {
+			passed = max(passed, item.record.Position)
+			continue
+		}
+		kept = append(kept, item)
+	}
+	return kept, passed
+}
+
+// passPosition keeps later commits ordered after the stored records that were
+// not replayed.
+func (s *Service) passPosition(position uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.position = max(s.position, position)
 }
 
 // Continuity is the elapsed time from the stored anchor. An unverifiable
