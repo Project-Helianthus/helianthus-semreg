@@ -162,6 +162,10 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		}
 		selection.settingKey = &chosen.For.Key
 	}
+	request, selection, refusal = r.powerLimitOnStep(request, selection, chosen.Limits)
+	if refusal != nil {
+		return refusal.result(), nil
+	}
 	vehicle := selection.Operation.EffectFact != (semreg.DefinitionRef{})
 	var vehicleEffect operation.ExpectedEffect
 	if vehicle {
