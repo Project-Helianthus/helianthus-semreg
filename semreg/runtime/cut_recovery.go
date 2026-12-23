@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -43,6 +44,12 @@ type Recovery struct {
 	// applied is the highest stored commit position of each source that this
 	// service has applied, live or by replay.
 	applied map[publisherSource]uint64
+	// replicas holds the runtimes the stored state is built in. seqMu covers
+	// it.
+	replicas map[replicaKey]cachedReplica
+	// unheld names the assets no lane holds the state of. The next publication
+	// drops what is kept of them.
+	unheld map[v1.AssetID]bool
 }
 
 type publisherSource struct {
@@ -79,11 +86,14 @@ type obligation struct {
 	SemanticCleaned        bool
 }
 
+// diskEnv is the recovery file: the accepted state and, under their instances,
+// the entries after it.
 type diskEnv struct {
-	Owners      []ownerBlob  `json:"owners"`
-	Obligations []obligation `json:"obligations,omitempty"`
-	Anchor      []byte       `json:"anchor,omitempty"`
-	Sample      uint64       `json:"sample,omitempty"`
+	State       *recoveryState `json:"state,omitempty"`
+	Owners      []ownerBlob    `json:"owners"`
+	Obligations []obligation   `json:"obligations,omitempty"`
+	Anchor      []byte         `json:"anchor,omitempty"`
+	Sample      uint64         `json:"sample,omitempty"`
 }
 
 type ownerBlob struct {
@@ -203,8 +213,9 @@ func (r *Recovery) BindReadback(arm func()) {
 // RestoreEmpty opens nothing of its own. The publisher is already the session's.
 func (r *Recovery) RestoreEmpty(context.Context) error { return nil }
 
-// Restore replays accepted records from the committed envelope. An owner whose
-// bytes do not decode is failed closed; another owner still restores.
+// Restore loads the stored state and replays the accepted entries after it. An
+// owner whose bytes do not decode is failed closed, and so are the publishers
+// of an asset whose state cannot be restored; another owner still restores.
 func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial) error {
 	if material == nil {
 		return nil
@@ -215,15 +226,24 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	}
 	var failed []life.InstanceID
 	var cause error
-	var items []replayItem
+	skip := map[life.InstanceID]bool{}
+	fail := func(owner life.InstanceID, err error) {
+		if !skip[owner] {
+			skip[owner] = true
+			failed = append(failed, owner)
+		}
+		if cause == nil {
+			cause = err
+		}
+		r.svc.markFailed(owner)
+	}
+	corrupt := map[life.InstanceID]bool{}
+	items := env.State.history()
 	for _, owner := range env.Owners {
 		var records []journalRecord
 		if err := json.Unmarshal(owner.Records, &records); err != nil {
-			failed = append(failed, owner.Instance)
-			if cause == nil {
-				cause = err
-			}
-			r.svc.markFailed(owner.Instance)
+			corrupt[owner.Instance] = true
+			fail(owner.Instance, err)
 			continue
 		}
 		for _, record := range records {
@@ -233,8 +253,10 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			items = append(items, replayItem{owner: owner.Instance, record: record})
 		}
 	}
-	left, gapped := r.assetHistory(items)
+	movedOff, gapped := r.assetHistory(items)
+	superseded := r.supersededAssets(items)
 	items, passed := r.dropSuperseded(items)
+	items = slices.DeleteFunc(items, func(item replayItem) bool { return item.stored })
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].record.Position != items[j].record.Position {
 			return items[i].record.Position < items[j].record.Position
@@ -246,9 +268,12 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	r.mu.Lock()
 	applied := maps.Clone(r.applied)
 	r.mu.Unlock()
-	skip := map[life.InstanceID]bool{}
+	unrestored, unheld := r.restoreState(env.State, superseded, corrupt, fail)
+	if env.State != nil {
+		r.svc.passPosition(env.State.Position)
+	}
 	for _, item := range items {
-		if skip[item.owner] {
+		if skip[item.owner] || unrestored[item.record.Asset] {
 			continue
 		}
 		if position := item.record.Position; position != 0 && position <= applied[sourceOfRecord(item.record)] {
@@ -257,15 +282,10 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 		if err := r.replay(ctx, item.record, gapped[item.record.Asset]); err != nil {
 			// An observation of what an instance took with it to another
 			// asset has nothing left to observe here.
-			if item.record.Delegated && left[item.record.Asset] {
+			if item.record.Delegated && movedOff[item.record.Asset] {
 				continue
 			}
-			skip[item.owner] = true
-			failed = append(failed, item.owner)
-			if cause == nil {
-				cause = err
-			}
-			r.svc.markFailed(item.owner)
+			fail(item.owner, err)
 			continue
 		}
 		r.mu.Lock()
@@ -276,6 +296,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	r.noteContinuity(env)
 	r.mu.Lock()
 	r.memory = append([]byte(nil), material.Payload...)
+	r.unheld = unheld
 	r.obligations = map[life.InstanceID]*obligation{}
 	for i := range env.Obligations {
 		ob := env.Obligations[i]
@@ -343,17 +364,7 @@ func (r *Recovery) assetHistory(items []replayItem) (left, gapped map[v1.AssetID
 // the records kept and left out: with some left out, the replay alone counts
 // fewer commits than the kept records name.
 func (r *Recovery) dropSuperseded(items []replayItem) ([]replayItem, uint64) {
-	used := map[v1.AssetID]bool{}
-	for _, asset := range r.assets {
-		used[asset] = true
-	}
-	superseded := map[v1.AssetID]bool{}
-	for _, item := range items {
-		_, planned := r.assets[item.owner]
-		if planned && !item.record.Delegated && !used[item.record.Asset] {
-			superseded[item.record.Asset] = true
-		}
-	}
+	superseded := r.supersededAssets(items)
 	var passed uint64
 	kept := items[:0]
 	for _, item := range items {
@@ -366,6 +377,23 @@ func (r *Recovery) dropSuperseded(items []replayItem) ([]replayItem, uint64) {
 		kept = append(kept, item)
 	}
 	return kept, passed
+}
+
+// supersededAssets are those a planned instance published under and none
+// publishes under now.
+func (r *Recovery) supersededAssets(items []replayItem) map[v1.AssetID]bool {
+	used := map[v1.AssetID]bool{}
+	for _, asset := range r.assets {
+		used[asset] = true
+	}
+	superseded := map[v1.AssetID]bool{}
+	for _, item := range items {
+		_, planned := r.assets[item.owner]
+		if planned && !item.record.Delegated && !used[item.record.Asset] {
+			superseded[item.record.Asset] = true
+		}
+	}
+	return superseded
 }
 
 // passPosition keeps later commits ordered after every stored record.
@@ -386,32 +414,38 @@ func (r *Recovery) Continuity() (uint64, error) {
 type replayItem struct {
 	owner  life.InstanceID
 	record journalRecord
+	// stored marks an entry the state already holds. It is not replayed.
+	stored bool
 }
 
-// replay applies one stored record. On a gapped asset the records left out, or
-// restored after being left out, moved the revision the batch was stamped
-// against, so the batch is stamped again from the current one.
+// replay applies one stored record.
 func (r *Recovery) replay(ctx context.Context, record journalRecord, gapped bool) error {
+	return r.svc.replayRecord(ctx, r.specFor(record), record, gapped)
+}
+
+// replayRecord applies one record as spec's instance. On a gapped asset the
+// records left out, or restored after being left out, moved the revision the
+// batch was stamped against, so the batch is stamped again from the current one.
+func (s *Service) replayRecord(ctx context.Context, spec SessionSpec, record journalRecord, gapped bool) error {
 	// The kernel rejects an older sequence. A prefix the cursor has already
 	// passed was accepted; applying it again would fail a second restore.
-	if r.appliedAhead(record.Batch, gapped) {
+	if s.appliedAhead(record.Batch, gapped) {
 		return nil
 	}
-	spec := r.specFor(record)
-	session := &Session{svc: r.svc, spec: spec, id: record.Instance, scope: driver.Filter{}, delegated: record.Delegated}
-	r.svc.mu.Lock()
-	if _, err := r.svc.kernel(spec); err != nil {
-		r.svc.mu.Unlock()
+	session := &Session{svc: s, spec: spec, id: record.Instance, scope: driver.Filter{}, delegated: record.Delegated}
+	s.mu.Lock()
+	if _, err := s.kernel(spec); err != nil {
+		s.mu.Unlock()
 		return err
 	}
-	r.svc.mu.Unlock()
-	r.svc.receipt.force(record.Receipt)
+	s.mu.Unlock()
+	s.receipt.force(record.Receipt)
 	if record.Publication.Nanoseconds != "" {
-		r.svc.receipt.pinPublication(record.Publication)
+		s.receipt.pinPublication(record.Publication)
 	}
-	defer r.svc.receipt.clear()
+	defer s.receipt.clear()
 	if gapped {
-		batch, err := r.atCurrentRevision(record.Batch)
+		batch, err := s.atCurrentRevision(record.Batch)
 		if err != nil {
 			return err
 		}
@@ -422,19 +456,19 @@ func (r *Recovery) replay(ctx context.Context, record journalRecord, gapped bool
 		samples: record.Samples, links: record.Links, drop: record.Drop, ops: record.Ops,
 		declaredReplay: record.Retirement.replay(),
 	}
-	return r.svc.apply(ctx, session, staged, trustedJournal)
+	return s.apply(ctx, session, staged, trustedJournal)
 }
 
 // atCurrentRevision stamps the batch against the asset's current revision. A
 // batch whose stored digest does not verify is returned as it is, for the
 // kernel to refuse.
-func (r *Recovery) atCurrentRevision(batch v1.PublicationBatch) (v1.PublicationBatch, error) {
+func (s *Service) atCurrentRevision(batch v1.PublicationBatch) (v1.PublicationBatch, error) {
 	if digest, err := batch.ComputedDigest(); err != nil || digest != batch.BatchDigest {
 		return batch, nil
 	}
-	r.svc.mu.Lock()
-	kernel := r.svc.kernels[batch.AssetID]
-	r.svc.mu.Unlock()
+	s.mu.Lock()
+	kernel := s.kernels[batch.AssetID]
+	s.mu.Unlock()
 	revision := v1.Uint64("0")
 	if kernel != nil {
 		if current, _, ok := kernel.Current(); ok {
@@ -451,14 +485,14 @@ func (r *Recovery) atCurrentRevision(batch v1.PublicationBatch) (v1.PublicationB
 // An equal sequence is left to the kernel, which replays the same digest
 // without a second publication; a batch of a gapped asset may have been applied
 // under another digest, so there the equal sequence counts as applied.
-func (r *Recovery) appliedAhead(batch v1.PublicationBatch, gapped bool) bool {
+func (s *Service) appliedAhead(batch v1.PublicationBatch, gapped bool) bool {
 	want, err := strconv.ParseUint(string(batch.Sequence), 10, 64)
 	if err != nil {
 		return false
 	}
-	r.svc.mu.Lock()
-	defer r.svc.mu.Unlock()
-	kernel := r.svc.kernels[batch.AssetID]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kernel := s.kernels[batch.AssetID]
 	if kernel == nil {
 		return false
 	}
@@ -649,6 +683,16 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 	r.seq++
 	seq := r.seq
 	prev := append([]byte(nil), r.memory...)
+	// An intent no publication followed is not kept beside the next one. prev
+	// stays what the store holds, which a write in doubt is settled against.
+	base, err := withoutUnaccepted(prev)
+	if err == nil {
+		base, err = forget(base, r.unheld)
+	}
+	if err != nil {
+		r.mu.Unlock()
+		return err
+	}
 	receipt := r.svc.receipt.now()
 	record := journalRecord{
 		Seq: seq, Batch: staged.batch, Sources: staged.sources, Routes: staged.routes, Serials: staged.serials,
@@ -658,7 +702,7 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 		Source: session.spec.Source, Epoch: session.spec.Epoch, Publication: mono,
 		Retirement: journalRetirementOf(staged.declaredReplay),
 	}
-	intent, err := r.finish(appendRecord(prev, record))
+	intent, err := r.finish(appendRecord(base, record))
 	if err != nil {
 		r.mu.Unlock()
 		return err
@@ -671,7 +715,7 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 		return err
 	}
 	r.mu.Lock()
-	r.memory = intent
+	r.memory, r.unheld = intent, nil
 	before := r.beforeApply
 	r.mu.Unlock()
 	if before != nil {
@@ -689,8 +733,16 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 	r.applies++
 	record.Outcome, record.Applied, record.Position = "accepted", true, position
 	r.noteApplied(record)
-	outcome, err := r.finish(appendRecord(prev, record))
 	r.mu.Unlock()
+	next, err := appendRecord(base, record)
+	if err != nil {
+		return err
+	}
+	// Entries that cannot be folded stay as entries.
+	if shortened, err := r.shorten(ctx, next); err == nil {
+		next = shortened
+	}
+	outcome, err := r.finish(next, nil)
 	if err != nil {
 		return err
 	}
@@ -735,16 +787,16 @@ func (r *Recovery) material(payload []byte) *life.RecoveryMaterial {
 
 func (r *Recovery) driverIDs(payload []byte) []life.InstanceID {
 	env := decodeEnv(payload)
-	seen := map[life.InstanceID]bool{}
 	var ids []life.InstanceID
 	for _, owner := range env.Owners {
-		if owner.Instance != "" && !seen[owner.Instance] {
-			seen[owner.Instance] = true
-			ids = append(ids, owner.Instance)
-		}
+		ids = append(ids, owner.Instance)
 	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	return ids
+	for _, item := range env.State.history() {
+		ids = append(ids, item.owner)
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	return slices.DeleteFunc(ids, func(id life.InstanceID) bool { return id == "" })
 }
 
 func (s *Service) markFailed(id life.InstanceID) {
