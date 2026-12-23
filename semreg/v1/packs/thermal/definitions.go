@@ -241,6 +241,7 @@ var capabilities = map[semreg.DefinitionID]capabilitySpec{
 	"thermal.capability.read.terminal_unit":       {"thermal.service.terminal_unit", nil},
 	"thermal.capability.read.refrigerant_circuit": {"thermal.service.refrigerant_circuit", nil},
 	"thermal.capability.read.compressor":          {"thermal.service.compressor", nil},
+	"thermal.capability.read.pump":                {"thermal.service.pump", nil},
 	"thermal.capability.set_temperature":          {"thermal.service.zone", []semreg.DefinitionID{"thermal.setpoint.temperature_setpoint"}},
 	"thermal.capability.set_mode":                 {"thermal.service.system", []semreg.DefinitionID{"thermal.mode.system"}},
 }

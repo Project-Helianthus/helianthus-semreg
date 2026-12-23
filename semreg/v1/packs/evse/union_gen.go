@@ -411,7 +411,7 @@ var operationParameters = map[semreg.DefinitionID][]semreg.DefinitionID{
 	"evse.operation.set_target":                        []semreg.DefinitionID{"evse.target.added_energy", "evse.target.days", "evse.target.state_of_charge"},
 }
 
-var unionEvents = []semreg.DefinitionID{"evse.event.fault", "evse.event.rfid"}
+var unionEvents = []semreg.DefinitionID{"evse.event.energy_transfer_started", "evse.event.energy_transfer_stopped", "evse.event.ev_connected", "evse.event.ev_not_detected", "evse.event.fault", "evse.event.rfid"}
 
 var fieldQualifiers = map[semreg.DefinitionID][]semreg.DefinitionID{
 	"evse.accuracy.measured":                        {"evse.dimension.measurement_type"},

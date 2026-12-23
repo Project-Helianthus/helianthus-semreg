@@ -48,6 +48,7 @@ const (
 	gvRuleResourceOrder  = "serialization.md Array ordering: snapshot resources are ordered by resource_id"
 	gvRuleSymbolObject   = "kernel.md Symbol: the value of symbol is an object"
 	gvRuleRelationOrigin = "graph.md RelationInstance: a relation in a kernel snapshot requires origin"
+	gvRuleClosurePremise = "graph.md PLN-5: both endpoint kinds of the mutated relation admit its new planes, so the catalog mutation breaks no closure rule"
 )
 
 // gvRecordFindings walks one document record (a batch, a snapshot or an
@@ -212,6 +213,93 @@ func gvWithout(object map[string]any, member string) map[string]any {
 		}
 	}
 	return out
+}
+
+// gvClosedPlaneMutations reports whether every mutation of a register_catalog
+// vector moves a relation into planes that keep the closure rules PLN-5 and
+// PLN-6. It reads the catalog document itself and not the kernel: each plane is
+// allowed for the core type, each required plane is present, and each endpoint
+// kind admits every plane. A vector that expects a closure refusal of such a
+// mutation states a premise the catalog no longer has.
+func gvClosedPlaneMutations(t *testing.T, catalog []byte, mutations []map[string]json.RawMessage) bool {
+	t.Helper()
+	var doc struct {
+		CoreRelationTypes []struct {
+			ID       string   `json:"id"`
+			Allowed  []string `json:"allowed_planes"`
+			Required []string `json:"required_planes"`
+		} `json:"core_relation_types"`
+		Elements []struct {
+			Ref        json.RawMessage `json:"ref"`
+			Planes     []string        `json:"planes"`
+			Attributes struct {
+				CoreType  string   `json:"core_type"`
+				FromKinds []string `json:"from_kinds"`
+				ToKinds   []string `json:"to_kinds"`
+			} `json:"attributes"`
+		} `json:"elements"`
+	}
+	if err := json.Unmarshal(catalog, &doc); err != nil {
+		t.Fatal(err)
+	}
+	kindPlanes := map[string][]string{}
+	for _, element := range doc.Elements {
+		var ref struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(element.Ref, &ref); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(ref.ID, "resource.") {
+			kindPlanes[ref.ID] = element.Planes
+		}
+	}
+	admits := func(set, planes []string) bool {
+		for _, plane := range planes {
+			if !gvContains(set, plane) {
+				return false
+			}
+		}
+		return true
+	}
+	closed := func(body json.RawMessage) bool {
+		var change struct {
+			Ref    json.RawMessage `json:"ref"`
+			Planes []string        `json:"planes"`
+		}
+		if err := gvStrict(body, &change); err != nil {
+			t.Fatalf("set_planes: %v", err)
+		}
+		for _, element := range doc.Elements {
+			if !gvSameJSON(t, gvAny(t, element.Ref), change.Ref) {
+				continue
+			}
+			attributes := element.Attributes
+			for _, core := range doc.CoreRelationTypes {
+				if core.ID != attributes.CoreType {
+					continue
+				}
+				if len(change.Planes) == 0 || !admits(core.Allowed, change.Planes) || !admits(change.Planes, core.Required) {
+					return false
+				}
+				kinds := append(append([]string(nil), attributes.FromKinds...), attributes.ToKinds...)
+				for _, kind := range kinds {
+					if !admits(kindPlanes[kind], change.Planes) {
+						return false
+					}
+				}
+				return len(kinds) != 0
+			}
+		}
+		return false
+	}
+	for _, mutation := range mutations {
+		body, ok := mutation["set_planes"]
+		if !ok || len(mutation) != 1 || !closed(body) {
+			return false
+		}
+	}
+	return len(mutations) != 0
 }
 
 // gvDocumentFindingStop ends a vector whose outcome a document finding
@@ -474,6 +562,54 @@ func TestGraphVectorGraphWireDocumentRules(t *testing.T) {
 			}
 			if len(findings) != 1 || findings[0] != tc.want {
 				t.Fatalf("findings = %+v, want %+v", findings, tc.want)
+			}
+		})
+	}
+}
+
+// TestGraphVectorClosurePremise varies the planes, each member of the mutated
+// reference and the mutation kind, so a mutation that breaks a closure rule
+// never ends a vector as a document finding.
+func TestGraphVectorClosurePremise(t *testing.T) {
+	catalog := fixtureBytes(t)
+	type ref struct{ kind, pack, packVersion, id, version string }
+	str := ref{"pack", "helianthus.pack.pv", "1.0.0", "pv.relation.array_string", "1.0.0"}
+	setPlanes := func(r ref, planes ...string) map[string]json.RawMessage {
+		body := fmt.Sprintf(`{"ref":{"owner":{"kind":%q,"pack":{"id":%q,"version":%q}},"id":%q,"version":%q},"planes":%s}`,
+			r.kind, r.pack, r.packVersion, r.id, r.version, gvMarshal(t, planes))
+		return map[string]json.RawMessage{"set_planes": json.RawMessage(body)}
+	}
+	with := func(change func(*ref)) ref {
+		out := str
+		change(&out)
+		return out
+	}
+	closed := setPlanes(str, "physical", "energy")
+	broken := setPlanes(str, "physical", "hydraulic")
+	cases := []struct {
+		name      string
+		mutations []map[string]json.RawMessage
+		want      bool
+	}{
+		{"both endpoints admit the planes", []map[string]json.RawMessage{closed}, true},
+		{"an endpoint lacks a plane", []map[string]json.RawMessage{broken}, false},
+		{"the core type does not allow a plane", []map[string]json.RawMessage{setPlanes(str, "physical", "control")}, false},
+		{"a required plane is absent", []map[string]json.RawMessage{setPlanes(str, "energy")}, false},
+		{"no planes", []map[string]json.RawMessage{setPlanes(str)}, false},
+		{"owner kind", []map[string]json.RawMessage{setPlanes(with(func(r *ref) { r.kind = "native" }), "physical", "energy")}, false},
+		{"pack id", []map[string]json.RawMessage{setPlanes(with(func(r *ref) { r.pack = "helianthus.pack.evse" }), "physical", "energy")}, false},
+		{"pack version", []map[string]json.RawMessage{setPlanes(with(func(r *ref) { r.packVersion = "1.0.1" }), "physical", "energy")}, false},
+		{"element id", []map[string]json.RawMessage{setPlanes(with(func(r *ref) { r.id = "pv.relation.other" }), "physical", "energy")}, false},
+		{"element version", []map[string]json.RawMessage{setPlanes(with(func(r *ref) { r.version = "1.0.1" }), "physical", "energy")}, false},
+		{"not a relation", []map[string]json.RawMessage{setPlanes(with(func(r *ref) { r.id = "pv.dimension.string" }), "physical", "energy")}, false},
+		{"another mutation kind", []map[string]json.RawMessage{{"remove_element": closed["set_planes"]}}, false},
+		{"one of two mutations breaks closure", []map[string]json.RawMessage{closed, broken}, false},
+		{"no mutation", nil, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := gvClosedPlaneMutations(t, catalog, c.mutations); got != c.want {
+				t.Fatalf("closed = %t, want %t", got, c.want)
 			}
 		})
 	}

@@ -15,10 +15,10 @@ import (
 
 // thermalFixtureSHA256 is the SHA-256 of fixtures/v1/thermal-hvac-pack-vectors.json.
 var thermalFixtureSHA256 = [sha256.Size]byte{
-	0xcf, 0xff, 0x1b, 0x12, 0xd1, 0x80, 0x0a, 0x2d,
-	0x5a, 0xdb, 0x3e, 0x0a, 0xb3, 0xf5, 0xe6, 0x0a,
-	0x26, 0xb4, 0x3e, 0xb1, 0x79, 0x08, 0x32, 0x1c,
-	0xab, 0x1b, 0x38, 0x2e, 0xe8, 0x3c, 0x9a, 0x32,
+	0xac, 0x41, 0xd4, 0xff, 0xb2, 0xff, 0xcd, 0x59,
+	0xa7, 0x29, 0xfe, 0x47, 0x0b, 0x42, 0xaf, 0xe9,
+	0xe2, 0x14, 0x1c, 0x0e, 0x9b, 0x93, 0xe3, 0x86,
+	0x4a, 0x6f, 0x14, 0x04, 0x0a, 0x5c, 0x89, 0xb9,
 }
 
 type machineVector struct {
@@ -133,7 +133,7 @@ func validateBaseline(t *testing.T, document map[string]any) {
 	for _, count := range []struct {
 		value any
 		want  int
-	}{{definitions["fields"], 295}, {definitions["fact_dimensions"], 21}, {definitions["qualifier_dimensions"], 12}, {definitions["services"], 21}, {definitions["relations"], 15}, {definitions["capabilities"], 94}, {definitions["operations"], 81}, {definitions["effect_rules"], 81}, {definitions["portal_contributions"], 23}, {definitions["events"], 15}} {
+	}{{definitions["fields"], 295}, {definitions["fact_dimensions"], 21}, {definitions["qualifier_dimensions"], 12}, {definitions["services"], 21}, {definitions["relations"], 15}, {definitions["capabilities"], 95}, {definitions["operations"], 81}, {definitions["effect_rules"], 81}, {definitions["portal_contributions"], 23}, {definitions["events"], 17}} {
 		if len(array(t, count.value)) != count.want {
 			t.Fatalf("catalog count %d", count.want)
 		}
@@ -268,11 +268,19 @@ func baselineFailure(t *testing.T, definitions map[string]any) string {
 		}
 	}
 	capabilitiesSeen := map[string]bool{}
+	// The pump read capability was added between two existing orders; it does
+	// not move the capabilities that follow it.
+	position := 0
 	for index, entry := range array(t, definitions["capabilities"]) {
 		capability := object(t, entry)
 		id := stringValue(t, capability["id"])
 		spec, ok := capabilities[semreg.DefinitionID(id)]
-		if !ok || capabilitiesSeen[id] || capability["service"] != string(spec.service) || capability["order"] != float64(10*(index+1)) {
+		order := 125
+		if id != "thermal.capability.read.pump" {
+			position++
+			order = 10 * position
+		}
+		if !ok || capabilitiesSeen[id] || capability["service"] != string(spec.service) || capability["order"] != float64(order) {
 			t.Fatalf("capability %d: %#v", index, capability)
 		}
 		if len(spec.constraints) == 1 && isBoilerCeilingFact(string(spec.constraints[0])) {

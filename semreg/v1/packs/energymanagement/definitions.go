@@ -520,7 +520,7 @@ var operationParameters = map[semreg.DefinitionID][]semreg.DefinitionID{
 	"energy.operation.write_incentive_slot":     []semreg.DefinitionID{"energy.incentive.boundary_lower", "energy.incentive.boundary_upper", "energy.incentive.incentive_kind", "energy.incentive.slot_end", "energy.incentive.slot_start", "energy.incentive.tier_kind"},
 }
 
-var unionEvents = []semreg.DefinitionID{"energy.event.grid_conditions_changed", "energy.event.price_changed"}
+var unionEvents = []semreg.DefinitionID{"energy.event.failsafe_entered", "energy.event.grid_conditions_changed", "energy.event.heartbeat_lost", "energy.event.paused", "energy.event.power_adjust_end", "energy.event.power_adjust_start", "energy.event.price_changed", "energy.event.resumed"}
 
 func definition(id semreg.DefinitionID) semreg.DefinitionRef {
 	return semreg.DefinitionRef{Pack: pack, ID: id, Version: packVersion}

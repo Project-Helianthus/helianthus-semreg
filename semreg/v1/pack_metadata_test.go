@@ -66,13 +66,13 @@ func TestPackMetadataBuiltinQueries(t *testing.T) {
 		metadata := source.Metadata
 		index := source.Validator.Definitions()
 		want := map[semreg.DefinitionID]struct{ units, fields, services, capabilities, operations, events int }{
-			"helianthus.pack.energy_management": {8, 261, 2, 21, 19, 2},
+			"helianthus.pack.energy_management": {8, 261, 2, 21, 19, 8},
 			"helianthus.pack.equipment":         {7, 59, 2, 3, 1, 5},
-			"helianthus.pack.evse":              {13, 379, 7, 26, 15, 2},
+			"helianthus.pack.evse":              {13, 379, 7, 26, 15, 6},
 			"helianthus.pack.infrastructure":    {11, 75, 8, 6, 0, 2},
 			"helianthus.pack.pv":                {13, 103, 6, 8, 2, 0},
 			"helianthus.pack.storage":           {9, 107, 7, 20, 17, 2},
-			"helianthus.pack.thermal":           {12, 295, 21, 94, 81, 15},
+			"helianthus.pack.thermal":           {12, 295, 21, 95, 81, 17},
 		}[metadata.Pack.ID]
 		if got := struct{ units, fields, services, capabilities, operations, events int }{len(metadata.Units), len(metadata.Fields), len(metadata.Services), len(metadata.Capabilities), len(metadata.Operations), len(metadata.Events)}; got != want {
 			t.Fatalf("metadata shape for %s = %+v, want %+v", metadata.Pack.ID, got, want)

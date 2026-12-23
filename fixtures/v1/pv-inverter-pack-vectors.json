@@ -160,6 +160,7 @@
         {"id":"pv.relation.inverter_array","ref":{"pack":{"id":"helianthus.pack.pv","version":"1.0.0"},"id":"pv.relation.inverter_array","version":"1.0.0"},"from":"pv.dimension.inverter","to":"pv.dimension.array","cardinality":"one_to_many","order":20},
         {"id":"pv.relation.array_string","ref":{"pack":{"id":"helianthus.pack.pv","version":"1.0.0"},"id":"pv.relation.array_string","version":"1.0.0"},"from":"pv.dimension.array","to":"pv.dimension.string","cardinality":"one_to_many","order":30},
         {"id":"pv.relation.inverter_input","ref":{"pack":{"id":"helianthus.pack.pv","version":"1.0.0"},"id":"pv.relation.inverter_input","version":"1.0.0"},"from":"pv.dimension.inverter","to":"pv.dimension.input","cardinality":"one_to_many","order":40},
+        {"id":"pv.relation.inverter_string","ref":{"pack":{"id":"helianthus.pack.pv","version":"1.0.0"},"id":"pv.relation.inverter_string","version":"1.0.0"},"from":"pv.dimension.inverter","to":"pv.dimension.string","cardinality":"one_to_many","order":45},
         {"id":"pv.relation.inverter_phase","ref":{"pack":{"id":"helianthus.pack.pv","version":"1.0.0"},"id":"pv.relation.inverter_phase","version":"1.0.0"},"from":"pv.dimension.inverter","to":"pv.dimension.phase","cardinality":"one_to_many","order":50}
       ],
       "capabilities": [

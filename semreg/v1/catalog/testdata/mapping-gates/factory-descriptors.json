@@ -3,12 +3,33 @@
   "sources": [
     {
       "source_url": "https://github.com/Project-Helianthus/helianthus-canbusreg/blob/main/driver/can_factory.go",
-      "revision": "https://github.com/Project-Helianthus/helianthus-canbusreg/pull/306",
+      "revision": "https://github.com/Project-Helianthus/helianthus-canbusreg/pull/322",
       "factory": "driver.NewFactory()",
       "families": [
         {
           "native_owner": "Project-Helianthus/helianthus-canbusreg",
+          "family_id": "gree-vrf-can",
+          "packs": [
+            "helianthus.pack.thermal@1.0.0"
+          ]
+        },
+        {
+          "native_owner": "Project-Helianthus/helianthus-canbusreg",
+          "family_id": "growatt-bms-can-common",
+          "packs": [
+            "helianthus.pack.storage@1.1.0"
+          ]
+        },
+        {
+          "native_owner": "Project-Helianthus/helianthus-canbusreg",
           "family_id": "growatt-bms-can-link",
+          "packs": [
+            "helianthus.pack.storage@1.1.0"
+          ]
+        },
+        {
+          "native_owner": "Project-Helianthus/helianthus-canbusreg",
+          "family_id": "growatt-bms-can-monitor",
           "packs": [
             "helianthus.pack.storage@1.1.0"
           ]
@@ -23,6 +44,13 @@
         {
           "native_owner": "Project-Helianthus/helianthus-canbusreg",
           "family_id": "growatt-bms-can-v104",
+          "packs": [
+            "helianthus.pack.storage@1.1.0"
+          ]
+        },
+        {
+          "native_owner": "Project-Helianthus/helianthus-canbusreg",
+          "family_id": "growatt-bms-can-v108",
           "packs": [
             "helianthus.pack.storage@1.1.0"
           ]

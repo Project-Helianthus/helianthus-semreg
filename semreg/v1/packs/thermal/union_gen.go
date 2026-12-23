@@ -574,7 +574,7 @@ var operationParameters = map[semreg.DefinitionID][]semreg.DefinitionID{
 	"thermal.operation.set_valve_state":   []semreg.DefinitionID{"thermal.setpoint.valve_target_level", "thermal.valve.open_duration"},
 }
 
-var unionEvents = []semreg.DefinitionID{"thermal.event.active_preset_changed", "thermal.event.active_program_changed", "thermal.event.detector_alarms_changed", "thermal.event.detector_sensor_fault", "thermal.event.freeze_changed", "thermal.event.leak_changed", "thermal.event.local_temperature_changed", "thermal.event.maintenance_due", "thermal.event.occupancy_changed", "thermal.event.running_mode_changed", "thermal.event.running_state_changed", "thermal.event.setpoint_changed", "thermal.event.system_mode_changed", "thermal.event.valve_fault", "thermal.event.valve_state_changed"}
+var unionEvents = []semreg.DefinitionID{"thermal.event.active_preset_changed", "thermal.event.active_program_changed", "thermal.event.detector_alarms_changed", "thermal.event.detector_sensor_fault", "thermal.event.dhw_boost_ended", "thermal.event.dhw_boost_started", "thermal.event.freeze_changed", "thermal.event.leak_changed", "thermal.event.local_temperature_changed", "thermal.event.maintenance_due", "thermal.event.occupancy_changed", "thermal.event.running_mode_changed", "thermal.event.running_state_changed", "thermal.event.setpoint_changed", "thermal.event.system_mode_changed", "thermal.event.valve_fault", "thermal.event.valve_state_changed"}
 
 var fieldQualifiers = map[semreg.DefinitionID][]semreg.DefinitionID{
 	heatingSetpointValue:   {heatingSetpointDimension},
