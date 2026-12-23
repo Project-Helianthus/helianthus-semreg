@@ -51,7 +51,7 @@ func TestCatalogFieldMetadataCanonicalReadFromSameCut(t *testing.T) {
 	if err := json.Unmarshal(wire, &read); err != nil {
 		t.Fatal(err)
 	}
-	if read.Digest != graph.PinnedDigest || len(read.Entries) != 2086 || len(read.FieldMetadata) != 1277 {
+	if read.Digest != graph.PinnedDigest || len(read.Entries) != 2087 || len(read.FieldMetadata) != 1277 {
 		t.Fatalf("catalog digest %s, entries %d, metadata %d", read.Digest, len(read.Entries), len(read.FieldMetadata))
 	}
 	checkCatalogOperationFields(t, frozen.Entries, frozen.FieldMetadata)

@@ -59,10 +59,11 @@ type LensRelation struct {
 }
 
 // LensSign is the sign reference copied onto a lens fact so a sum does not
-// need the catalog (SUM-5).
+// need the catalog (SUM-5). It names the positive direction of the element. A
+// candidate whose source states no direction carries
+// semreg.ReasonDirectionUnstated and is not in that direction (EN-4).
 type LensSign struct {
-	NativeConvention bool        `json:"native_convention,omitempty"`
-	Relation         *ElementRef `json:"relation,omitempty"`
+	Relation *ElementRef `json:"relation,omitempty"`
 }
 
 // LensFact is one fact whose subject is a reached resource and whose
@@ -759,7 +760,7 @@ func signOf(reference *SignReference) *LensSign {
 	if reference == nil {
 		return nil
 	}
-	sign := &LensSign{NativeConvention: reference.NativeConvention}
+	sign := &LensSign{}
 	if reference.Relation != nil {
 		definition := *reference.Relation
 		sign.Relation = &definition

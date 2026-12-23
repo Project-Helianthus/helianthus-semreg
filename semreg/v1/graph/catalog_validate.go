@@ -1282,21 +1282,16 @@ func (v *validator) signReferences() {
 			continue
 		}
 		sign := element.Fact.SignReference
-		switch {
-		case sign == nil:
+		if sign == nil || sign.Relation == nil {
 			v.add("CAT-7", "", semreg.InvalidValue, element.Ref.String(), "signed fact names no sign reference")
-		case sign.NativeConvention:
-			if element.Admission.Arm != ArmAcceptedPack || !v.seed(element) {
-				v.add("CAT-7", "", semreg.InvalidValue, element.Ref.String(), "native_convention is allowed only for a seed entry")
-			}
-		default:
-			named, ok := v.entry(*sign.Relation)
-			switch {
-			case !ok:
-				v.add("CAT-7", "", semreg.MembershipMissing, element.Ref.String(), "sign reference %s has no entry", *sign.Relation)
-			case named.Relation == nil || named.Relation.CoreType != CoreSupplies:
-				v.add("CAT-7", "", semreg.InvalidValue, element.Ref.String(), "sign reference %s is not a supplies relation definition", *sign.Relation)
-			}
+			continue
+		}
+		named, ok := v.entry(*sign.Relation)
+		switch {
+		case !ok:
+			v.add("CAT-7", "", semreg.MembershipMissing, element.Ref.String(), "sign reference %s has no entry", *sign.Relation)
+		case named.Relation == nil || named.Relation.CoreType != CoreSupplies:
+			v.add("CAT-7", "", semreg.InvalidValue, element.Ref.String(), "sign reference %s is not a supplies relation definition", *sign.Relation)
 		}
 	}
 }
