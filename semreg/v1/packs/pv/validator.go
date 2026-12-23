@@ -130,10 +130,13 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 	if len(fs) == 0 && c.Definition.ID == operations[limitReleaseOperation].capability {
 		return nil
 	}
-	s := capabilities[c.Definition.ID]
-	if ownerAdmitsWatts(c) {
-		return v.constraintsOK(fs, s.constraints)
+	// A constraint on a value that the operation sets records an observation.
+	// The request is checked against the operation's declaration, and the
+	// setting route supplies the limits of the requested value.
+	if operationID, argument, ok := observingOperation(c.Definition.ID); ok {
+		return argumentsOK(v, operationID, argument, fs)
 	}
+	s := capabilities[c.Definition.ID]
 	if len(fs) != len(s.constraints) {
 		return fail(semreg.InvalidValue, "pv capability constraints")
 	}
@@ -150,6 +153,24 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 	}
 	return nil
 }
+
+// observingOperation returns the operation of a capability whose constraints
+// are all values that the operation sets.
+func observingOperation(capability semreg.DefinitionID) (semreg.DefinitionID, semreg.DefinitionID, bool) {
+	for operationID, spec := range operations {
+		if spec.capability != capability {
+			continue
+		}
+		for _, constraint := range capabilities[capability].constraints {
+			if constraint != spec.argument && !containsID(operationParameters[operationID], constraint) {
+				return "", "", false
+			}
+		}
+		return operationID, spec.argument, true
+	}
+	return "", "", false
+}
+
 func (v validator) EvaluatePredicate(c semreg.FactCandidate, p semreg.PredicateOp, e semreg.Value) (bool, error) {
 	if err := c.Validate(); err != nil {
 		return false, err

@@ -49,11 +49,12 @@ func TestRouterBookkeepingStaysWithinTheKernelRetention(t *testing.T) {
 }
 
 // TestStorageMatchConstraintsAtThePackLevel calls the storage pack's
-// MatchConstraints directly. Constraints alone and constraints plus each subset
-// of the operation's optional parameters match; each of the following is
-// refused: a changed constraint value, a repeated constraint, an undeclared
-// field, and a repeated optional parameter. Narrowing the subset match to the
-// full parameter list, or dropping the declared-parameter check, fails a case.
+// MatchConstraints directly. The observed value or a new one, alone and with
+// each subset of the operation's optional parameters, matches; each of the
+// following is refused: a repeated primary argument, an undeclared field, a
+// repeated optional parameter, and parameters without the primary argument.
+// Narrowing the subset match to the full parameter list, or dropping the
+// declared-parameter check, fails a case.
 func TestStorageMatchConstraintsAtThePackLevel(t *testing.T) {
 	validator := storage.New()
 	var checked int
@@ -78,7 +79,11 @@ func TestStorageMatchConstraintsAtThePackLevel(t *testing.T) {
 			}
 			return semreg.TypedField{ID: ref.ID, Value: qtyExp("3", 1, "unit.second")}
 		}
-		accepted := map[string][]semreg.TypedField{"constraints alone": {constraint}}
+		accepted := map[string][]semreg.TypedField{
+			"constraints alone":            {constraint},
+			"new value":                    {{ID: op.Argument.ID, Value: other}},
+			"new value with one parameter": {{ID: op.Argument.ID, Value: other}, parameter(op.Parameters[0])},
+		}
 		for i, ref := range op.Parameters {
 			accepted["constraints plus "+string(ref.ID)] = []semreg.TypedField{constraint, parameter(ref)}
 			for _, later := range op.Parameters[i+1:] {
@@ -98,8 +103,6 @@ func TestStorageMatchConstraintsAtThePackLevel(t *testing.T) {
 			}
 		}
 		rejected := map[string][]semreg.TypedField{
-			"changed constraint value":                          {{ID: op.Argument.ID, Value: other}},
-			"changed constraint with parameter":                 {{ID: op.Argument.ID, Value: other}, first},
 			"repeated constraint":                               {constraint, constraint, first},
 			"valid field that is no parameter of the operation": {constraint, {ID: foreign, Value: power}},
 			"repeated optional parameter":                       {constraint, first, first},

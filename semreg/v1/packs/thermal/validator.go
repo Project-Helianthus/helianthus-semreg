@@ -125,18 +125,6 @@ func (v validator) MatchConstraints(capability semreg.CapabilityInstance, fields
 		return failure(semreg.MissingMember, "constraints")
 	}
 	switch capability.Definition.ID {
-	case "thermal.capability.set_temperature":
-		// The scalar constraint records the observed setpoint. Session
-		// admission checks the independently typed target against owner limits.
-		return argumentsOK(v, "thermal.operation.set_temperature", "thermal.setpoint.temperature_setpoint", fields)
-	case directRoomSetpointCapability:
-		// The scalar constraint describes the observation. The setting route
-		// supplies the limits for the independently typed request.
-		return argumentsOK(v, directRoomSetpointOperation, directRoomSetpointValue, fields)
-	case "thermal.capability.set_heat_generator_heating_flow_temperature_maximum":
-		return argumentsOK(v, "thermal.operation.set_heat_generator_heating_flow_temperature_maximum", "thermal.limit.heat_generator_heating_flow_temperature_maximum", fields)
-	case "thermal.capability.set_heat_generator_dhw_charging_flow_temperature_maximum":
-		return argumentsOK(v, "thermal.operation.set_heat_generator_dhw_charging_flow_temperature_maximum", "thermal.limit.heat_generator_dhw_charging_flow_temperature_maximum", fields)
 	case heatingSetpointCapability:
 		return matchAddressedSetpointConstraints(v, heatingSetpointSelector, heatingSetpointOperation, heatingSetpointValue, fields)
 	case coolingSetpointCapability:
@@ -146,6 +134,12 @@ func (v validator) MatchConstraints(capability semreg.CapabilityInstance, fields
 	}
 	if mode, ok := modeChoices[capability.Definition.ID]; ok {
 		return matchModeChoice(v, mode.argument, capability.Constraints[0].Value.Symbols, fields)
+	}
+	// A constraint on a value that the operation sets records an observation.
+	// The request is checked against the operation's declaration, and the
+	// setting route supplies the limits of the requested value.
+	if operationID, argument, ok := observingOperation(capability.Definition.ID); ok {
+		return argumentsOK(v, operationID, argument, fields)
 	}
 	spec := capabilities[capability.Definition.ID]
 	if len(fields) != len(spec.constraints) {
@@ -167,6 +161,28 @@ func (v validator) MatchConstraints(capability semreg.CapabilityInstance, fields
 	}
 	return nil
 }
+
+// observingOperation returns the operation of a capability whose constraints
+// are all values that the operation sets. A DHW overrun constraint is the
+// command that the capability performs, so it stays a condition.
+func observingOperation(capability semreg.DefinitionID) (semreg.DefinitionID, semreg.DefinitionID, bool) {
+	for operationID, spec := range operations {
+		if spec.capability != capability {
+			continue
+		}
+		if _, command := dhwOverrunControls[operationID]; command {
+			return "", "", false
+		}
+		for _, constraint := range capabilities[capability].constraints {
+			if constraint != spec.argument && !containsID(operationParameters[operationID], constraint) {
+				return "", "", false
+			}
+		}
+		return operationID, spec.argument, true
+	}
+	return "", "", false
+}
+
 func (v validator) EvaluatePredicate(candidate semreg.FactCandidate, predicate semreg.PredicateOp, expected semreg.Value) (bool, error) {
 	if err := candidate.Validate(); err != nil {
 		return false, err

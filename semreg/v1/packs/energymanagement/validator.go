@@ -149,14 +149,12 @@ func (v validator) MatchConstraints(capability semreg.CapabilityInstance, fields
 	if fields == nil {
 		return fail(semreg.MissingMember, "constraints")
 	}
-	spec := capabilities[capability.Definition.ID]
-	if len(spec.constraints) == 0 && len(fields) != 0 {
-		for operationID, op := range operations {
-			if op.capability == capability.Definition.ID && argumentsOK(v, operationID, primaryArgument(operationID, op.argument, fields), fields) == nil {
-				return nil
-			}
-		}
+	// A setting request is checked against the operation's declaration, and the
+	// setting route supplies the limits of the requested value.
+	if operationID, argument, ok := observingOperation(capability.Definition.ID); ok {
+		return argumentsOK(v, operationID, primaryArgument(operationID, argument, fields), fields)
 	}
+	spec := capabilities[capability.Definition.ID]
 	if len(fields) != len(spec.constraints) {
 		return fail(semreg.InvalidValue, "energymanagement capability constraints")
 	}
@@ -172,6 +170,23 @@ func (v validator) MatchConstraints(capability semreg.CapabilityInstance, fields
 		}
 	}
 	return nil
+}
+
+// observingOperation returns the operation of a capability whose constraints
+// are all values that the operation sets.
+func observingOperation(capability semreg.DefinitionID) (semreg.DefinitionID, semreg.DefinitionID, bool) {
+	for operationID, spec := range operations {
+		if spec.capability != capability {
+			continue
+		}
+		for _, constraint := range capabilities[capability].constraints {
+			if constraint != spec.argument && !containsID(operationParameters[operationID], constraint) {
+				return "", "", false
+			}
+		}
+		return operationID, spec.argument, true
+	}
+	return "", "", false
 }
 
 func (v validator) EvaluatePredicate(candidate semreg.FactCandidate, predicate semreg.PredicateOp, expected semreg.Value) (bool, error) {

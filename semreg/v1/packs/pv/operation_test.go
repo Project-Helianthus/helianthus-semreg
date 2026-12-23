@@ -67,13 +67,12 @@ func intentFor(id semreg.DefinitionID) operation.Intent {
 	return i
 }
 func TestPVExportKernelLifecycle(t *testing.T) {
-	t.Run("constraint rejects before authority", func(t *testing.T) {
+	t.Run("a new value is admitted over the observed one", func(t *testing.T) {
 		f := newPVFixtureFor(t, "pv.operation.set_export_limit", func(c *semreg.CapabilityInstance) { c.Constraints[0].Value = alternate(c.Constraints[0].Value) })
 		calls := 0
 		_, e := f.kernel.Admit(f.snapshot, f.current, f.intent, operation.AuthorityResolverFunc(func(operation.Intent, operation.Route, semreg.EvaluationContext) error { calls++; return nil }))
-		require(t, e, semreg.AmbiguousRoute)
-		if calls != 0 {
-			t.Fatal(calls)
+		if e != nil || calls != 1 {
+			t.Fatal(e, calls)
 		}
 	})
 	for _, outcome := range []operation.Outcome{operation.OutcomeRejected, operation.OutcomeFailedNoContact, operation.OutcomeAcknowledgedUnverified, operation.OutcomeApplied, operation.OutcomeNoEffect, operation.OutcomeConflict, operation.OutcomeIndeterminate} {
@@ -182,15 +181,14 @@ func TestPVTerminalOutcomesAndConstraintGate(t *testing.T) {
 			t.Fatalf("matching admit %v, authority calls %d", err, calls)
 		}
 	})
-	t.Run("non-admitting published constraint rejects before authority", func(t *testing.T) {
+	t.Run("published observation differing from the request admits", func(t *testing.T) {
 		fixture := newPVFixture(t, func(capability *semreg.CapabilityInstance) {
 			capability.Constraints[0].Value = alternate(capability.Constraints[0].Value)
 		})
 		calls := 0
 		_, err := fixture.kernel.Admit(fixture.snapshot, fixture.current, fixture.intent, operation.AuthorityResolverFunc(func(operation.Intent, operation.Route, semreg.EvaluationContext) error { calls++; return nil }))
-		require(t, err, semreg.AmbiguousRoute)
-		if calls != 0 {
-			t.Fatalf("authority called before route rejection: %d", calls)
+		if err != nil || calls != 1 {
+			t.Fatalf("new value admit %v, authority calls %d", err, calls)
 		}
 	})
 

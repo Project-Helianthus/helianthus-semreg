@@ -101,15 +101,14 @@ func TestEVSETerminalOutcomesAndConstraintGate(t *testing.T) {
 			t.Fatalf("matching admit %v, authority calls %d", err, calls)
 		}
 	})
-	t.Run("non-admitting published constraint rejects before authority", func(t *testing.T) {
+	t.Run("published observation differing from the request admits", func(t *testing.T) {
 		fixture := newEVSEFixture(t, func(capability *semreg.CapabilityInstance) {
 			capability.Constraints[0].Value = alternate(capability.Constraints[0].Value)
 		})
 		calls := 0
 		_, err := fixture.kernel.Admit(fixture.snapshot, fixture.current, fixture.intent, operation.AuthorityResolverFunc(func(operation.Intent, operation.Route, semreg.EvaluationContext) error { calls++; return nil }))
-		require(t, err, semreg.AmbiguousRoute)
-		if calls != 0 {
-			t.Fatalf("authority called before route rejection: %d", calls)
+		if err != nil || calls != 1 {
+			t.Fatalf("new value admit %v, authority calls %d", err, calls)
 		}
 	})
 

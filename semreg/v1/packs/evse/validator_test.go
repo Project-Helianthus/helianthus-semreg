@@ -83,7 +83,9 @@ func TestEVSECapabilityConstraintsAndRace(t *testing.T) {
 	require(t, v.ValidateCapability(invalid), semreg.BoundsExceeded)
 	arguments := append([]semreg.TypedField(nil), cap.Constraints...)
 	arguments[0].Value.Quantity = &semreg.Quantity{Number: semreg.Decimal{Coefficient: "1"}, Unit: "unit.ampere"}
-	require(t, v.MatchConstraints(cap, arguments), semreg.InvalidValue)
+	if err := v.MatchConstraints(cap, arguments); err != nil {
+		t.Fatalf("new allocation over the observed one: %v", err)
+	}
 
 	want := v.Definitions()
 	key, value := testKey(fields[0]), testValue(fields[0])
