@@ -4744,7 +4744,18 @@
           }
         },
         "aggregation": "member",
-        "direction": "not_applicable",
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.feeder_circuit",
+          "version": "1.0.0"
+        },
         "qualifiers": [
           {
             "owner": {
@@ -6035,7 +6046,18 @@
           }
         },
         "aggregation": "member",
-        "direction": "not_applicable",
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.feeder_circuit",
+          "version": "1.0.0"
+        },
         "qualifiers": [
           {
             "owner": {
@@ -6149,7 +6171,18 @@
           }
         },
         "aggregation": "member",
-        "direction": "not_applicable",
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.feeder_circuit",
+          "version": "1.0.0"
+        },
         "qualifiers": [
           {
             "owner": {
@@ -6250,7 +6283,18 @@
           }
         },
         "aggregation": "member",
-        "direction": "not_applicable"
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.feeder_circuit",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -6294,7 +6338,18 @@
           }
         },
         "aggregation": "member",
-        "direction": "not_applicable"
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.feeder_circuit",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -6558,7 +6613,18 @@
           }
         },
         "aggregation": "member",
-        "direction": "not_applicable"
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.feeder_circuit",
+          "version": "1.0.0"
+        }
       }
     },
     {
@@ -15332,7 +15398,18 @@
           }
         },
         "aggregation": "member",
-        "direction": "not_applicable",
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.feeder_circuit",
+          "version": "1.0.0"
+        },
         "qualifiers": [
           {
             "owner": {
@@ -15468,7 +15545,18 @@
           }
         },
         "aggregation": "member",
-        "direction": "not_applicable",
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.feeder_circuit",
+          "version": "1.0.0"
+        },
         "qualifiers": [
           {
             "owner": {
@@ -16148,7 +16236,18 @@
           }
         },
         "aggregation": "member",
-        "direction": "not_applicable",
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.feeder_circuit",
+          "version": "1.0.0"
+        },
         "qualifiers": [
           {
             "owner": {
@@ -16216,7 +16315,18 @@
           }
         },
         "aggregation": "member",
-        "direction": "not_applicable",
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.feeder_circuit",
+          "version": "1.0.0"
+        },
         "qualifiers": [
           {
             "owner": {
@@ -16284,7 +16394,18 @@
           }
         },
         "aggregation": "member",
-        "direction": "not_applicable",
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.feeder_circuit",
+          "version": "1.0.0"
+        },
         "qualifiers": [
           {
             "owner": {
@@ -17450,7 +17571,7 @@
           "kind": "resource.tariff"
         },
         "aggregation": "member",
-        "direction": "non_negative",
+        "direction": "not_applicable",
         "qualifiers": [
           {
             "owner": {
@@ -68117,6 +68238,96 @@
             "version": "1.1.0"
           }
         },
+        "id": "storage.state.time_remaining",
+        "version": "1.1.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "energy"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/storage-bms-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/506"
+        ]
+      },
+      "attributes": {
+        "value_kind": "quantity",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.storage",
+                "version": "1.1.0"
+              }
+            },
+            "id": "storage.dimension.pack",
+            "version": "1.1.0"
+          },
+          "kind": "resource.battery_pack"
+        },
+        "aggregation": "member",
+        "direction": "non_negative"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.storage",
+            "version": "1.1.0"
+          }
+        },
+        "id": "storage.state.time_to_full",
+        "version": "1.1.0"
+      },
+      "element_kind": "fact",
+      "disposition": "member",
+      "planes": [
+        "energy"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/storage-bms-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/506"
+        ]
+      },
+      "attributes": {
+        "value_kind": "quantity",
+        "subject": {
+          "status": "resolved",
+          "dimension": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.storage",
+                "version": "1.1.0"
+              }
+            },
+            "id": "storage.dimension.pack",
+            "version": "1.1.0"
+          },
+          "kind": "resource.battery_pack"
+        },
+        "aggregation": "member",
+        "direction": "non_negative"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.storage",
+            "version": "1.1.0"
+          }
+        },
         "id": "storage.status.alarm",
         "version": "1.1.0"
       },
@@ -84146,7 +84357,18 @@
           "kind": "resource.heat_generator"
         },
         "aggregation": "member",
-        "direction": "not_applicable"
+        "direction": "signed",
+        "sign_reference": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.infrastructure",
+              "version": "1.0.0"
+            }
+          },
+          "id": "infrastructure.relation.feeder_circuit",
+          "version": "1.0.0"
+        }
       }
     },
     {

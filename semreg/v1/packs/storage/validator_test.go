@@ -21,7 +21,7 @@ func TestStorageDefinitionAndFields(t *testing.T) {
 	if err := index.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if len(index.Fields) != 105 || len(index.Services) != 7 || len(index.Capabilities) != 20 || len(index.Operations) != 17 || len(index.EffectRules) != 17 {
+	if len(index.Fields) != 107 || len(index.Services) != 7 || len(index.Capabilities) != 20 || len(index.Operations) != 17 || len(index.EffectRules) != 17 {
 		t.Fatalf("definition index: %+v", index)
 	}
 	for _, spec := range fields {
@@ -427,5 +427,24 @@ func TestStorageSettingAcceptsAValueCheckedByItsOwner(t *testing.T) {
 			require(t, v.MatchConstraints(owned, []semreg.TypedField{arg}), semreg.InvalidValue)
 			require(t, v.MatchConstraints(owned, []semreg.TypedField{}), semreg.InvalidValue)
 		})
+	}
+}
+
+func TestStorageBatteryTimesAreInSeconds(t *testing.T) {
+	v := New()
+	for _, id := range []semreg.DefinitionID{"storage.state.time_remaining", "storage.state.time_to_full"} {
+		spec, ok := findField(id)
+		if !ok {
+			t.Fatalf("missing %s", id)
+		}
+		key, value := testKey(spec), testValue(spec)
+		value.Quantity.Unit = "unit.second"
+		if err := v.ValidateFact(key, &value); err != nil {
+			t.Fatalf("%s in seconds: %v", id, err)
+		}
+		for _, unit := range []semreg.DefinitionID{"unit.one", "unit.watt"} {
+			value.Quantity.Unit = unit
+			require(t, v.ValidateFact(key, &value), semreg.InvalidValue)
+		}
 	}
 }

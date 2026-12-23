@@ -430,3 +430,17 @@ func TestPeerDiagnosisFactShapes(t *testing.T) {
 		require(t, v.ValidateFact(counter, quantity(number, "unit.one")), semreg.InvalidValue)
 	}
 }
+
+func TestVehicleEfficiencyIsInMetresPerJoule(t *testing.T) {
+	v := New()
+	spec := must("evse.vehicle.approximate_efficiency")
+	key, value := testKey(spec), testValue(spec)
+	value.Quantity.Unit = "unit.metre_per_joule"
+	if err := v.ValidateFact(key, &value); err != nil {
+		t.Fatal(err)
+	}
+	for _, unit := range []semreg.DefinitionID{"unit.one", "unit.metre"} {
+		value.Quantity.Unit = unit
+		require(t, v.ValidateFact(key, &value), semreg.InvalidValue)
+	}
+}

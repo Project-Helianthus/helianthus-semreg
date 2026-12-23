@@ -51,7 +51,7 @@ func TestCatalogFieldMetadataCanonicalReadFromSameCut(t *testing.T) {
 	if err := json.Unmarshal(wire, &read); err != nil {
 		t.Fatal(err)
 	}
-	if read.Digest != graph.PinnedDigest || len(read.Entries) != 2087 || len(read.FieldMetadata) != 1277 {
+	if read.Digest != graph.PinnedDigest || len(read.Entries) != 2089 || len(read.FieldMetadata) != 1279 {
 		t.Fatalf("catalog digest %s, entries %d, metadata %d", read.Digest, len(read.Entries), len(read.FieldMetadata))
 	}
 	checkCatalogOperationFields(t, frozen.Entries, frozen.FieldMetadata)
@@ -82,8 +82,6 @@ func TestCatalogFieldMetadataCanonicalReadFromSameCut(t *testing.T) {
 			}
 		case "evse.coordination.curve.duration":
 			found[row.Definition.ID] = string(raw)
-		case "evse.vehicle.approximate_efficiency":
-			found[row.Definition.ID] = string(row.Unit)
 		case "evse.coordination.curve.slot_count_max":
 			found[row.Definition.ID] = string(row.Unit)
 		case "storage.setpoint.active":
@@ -93,13 +91,13 @@ func TestCatalogFieldMetadataCanonicalReadFromSameCut(t *testing.T) {
 	want := map[semreg.DefinitionID]string{
 		"pv.energy.generated":                    `{"inclusive":true,"state":"declared","value":{"coefficient":"36","exponent10":17}}`,
 		"evse.coordination.curve.duration":       duration.String(),
-		"evse.vehicle.approximate_efficiency":    `{"state":"unknown"}`,
 		"evse.coordination.curve.slot_count_max": `{"ref":{"id":"unit.one","pack":{"id":"helianthus.pack.evse","version":"1.0.0"},"version":"1.0.0"},"state":"declared"}`,
 		"storage.setpoint.active":                `{"state":"not_applicable"}`,
 	}
 	if !reflect.DeepEqual(found, want) {
 		t.Fatalf("metadata endpoints = %v, want %v", found, want)
 	}
+	checkCatalogFieldUnits(t, frozen.FieldMetadata)
 	for _, row := range frozen.FieldMetadata {
 		if row.Definition.ID == "pv.energy.generated" {
 			row.Unit.Ref.ID = "unit.watt"
@@ -124,6 +122,37 @@ func TestCatalogFieldMetadataCanonicalReadFromSameCut(t *testing.T) {
 	reread, err := cut.Catalog(ctx)
 	if err != nil || !reflect.DeepEqual(reread.FieldMetadata, newest.FieldMetadata) {
 		t.Fatalf("mutating returned metadata changed the cut: %v", err)
+	}
+}
+
+// checkCatalogFieldUnits reads the unit of each of the eight quantities. The
+// tariff threshold is in the unit of its tariff, which the unit basis of that
+// tariff states, so the definition itself declares none.
+func checkCatalogFieldUnits(t *testing.T, metadata []graph.CatalogFieldMetadata) {
+	t.Helper()
+	declared := func(pack semreg.DefinitionID, version semreg.SemanticVersion, unit semreg.DefinitionID) graph.CatalogFieldUnit {
+		return graph.CatalogFieldUnit{State: graph.FieldMetadataDeclared, Ref: &semreg.DefinitionRef{
+			Pack: semreg.PackRef{ID: pack, Version: version}, ID: unit, Version: version}}
+	}
+	want := map[semreg.DefinitionID]graph.CatalogFieldUnit{
+		"storage.state.time_remaining":        declared("helianthus.pack.storage", "1.1.0", "unit.second"),
+		"storage.state.time_to_full":          declared("helianthus.pack.storage", "1.1.0", "unit.second"),
+		"evse.vehicle.approximate_efficiency": declared("helianthus.pack.evse", "1.0.0", "unit.metre_per_joule"),
+		"infrastructure.ac.harmonic_current":  declared("helianthus.pack.infrastructure", "1.0.0", "unit.ampere"),
+		"infrastructure.ac.harmonic_phase":    declared("helianthus.pack.infrastructure", "1.0.0", "unit.radian"),
+		"energy.grid.carbon_intensity":        declared("helianthus.pack.energy_management", "1.0.0", "unit.kilogram_per_joule"),
+		"energy.grid.local_carbon_intensity":  declared("helianthus.pack.energy_management", "1.0.0", "unit.kilogram_per_joule"),
+		"energy.tariff.component_threshold":   {State: graph.FieldMetadataUnknown},
+	}
+	found := map[semreg.DefinitionID]graph.CatalogFieldUnit{}
+	for _, row := range metadata {
+		if _, ok := want[row.Definition.ID]; ok {
+			found[row.Definition.ID] = row.Unit
+		}
+	}
+	if !reflect.DeepEqual(found, want) {
+		got, _ := json.Marshal(found)
+		t.Fatalf("field units = %s", got)
 	}
 }
 

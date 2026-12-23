@@ -534,6 +534,18 @@
         },
         {
           "dimension": "storage.dimension.pack",
+          "id": "storage.state.time_remaining",
+          "kind": "quantity",
+          "unit": "unit.second"
+        },
+        {
+          "dimension": "storage.dimension.pack",
+          "id": "storage.state.time_to_full",
+          "kind": "quantity",
+          "unit": "unit.second"
+        },
+        {
+          "dimension": "storage.dimension.pack",
           "id": "storage.status.charge_direction",
           "kind": "symbol",
           "symbols": [

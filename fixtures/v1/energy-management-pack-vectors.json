@@ -503,7 +503,7 @@
           "dimension": "energy.dimension.subject",
           "optional": true,
           "order": 220,
-          "direction": "not_applicable",
+          "direction": "signed",
           "unit": "unit.watt",
           "bounds": {
             "minimum": null,
@@ -524,7 +524,7 @@
           "dimension": "energy.dimension.subject",
           "optional": true,
           "order": 230,
-          "direction": "not_applicable",
+          "direction": "signed",
           "unit": "unit.watt",
           "bounds": {
             "minimum": null,
@@ -545,7 +545,7 @@
           "dimension": "energy.dimension.subject",
           "optional": true,
           "order": 240,
-          "direction": "not_applicable",
+          "direction": "signed",
           "unit": "unit.watt",
           "qualifiers": [
             "energy.dimension.adjustment_range"
@@ -569,7 +569,7 @@
           "dimension": "energy.dimension.subject",
           "optional": true,
           "order": 250,
-          "direction": "not_applicable",
+          "direction": "signed",
           "unit": "unit.watt",
           "qualifiers": [
             "energy.dimension.adjustment_range"
@@ -721,7 +721,7 @@
           "dimension": "energy.dimension.subject",
           "optional": true,
           "order": 320,
-          "direction": "not_applicable",
+          "direction": "signed",
           "unit": "unit.watt",
           "bounds": {
             "minimum": null,
@@ -1114,7 +1114,7 @@
           "dimension": "energy.dimension.subject",
           "optional": true,
           "order": 500,
-          "direction": "not_applicable",
+          "direction": "signed",
           "unit": "unit.watt",
           "qualifiers": [
             "energy.dimension.series",
@@ -1139,7 +1139,7 @@
           "dimension": "energy.dimension.subject",
           "optional": true,
           "order": 510,
-          "direction": "not_applicable",
+          "direction": "signed",
           "unit": "unit.watt",
           "qualifiers": [
             "energy.dimension.series",
@@ -1164,7 +1164,7 @@
           "dimension": "energy.dimension.subject",
           "optional": true,
           "order": 520,
-          "direction": "not_applicable",
+          "direction": "signed",
           "unit": "unit.watt",
           "qualifiers": [
             "energy.dimension.series",
@@ -1284,7 +1284,7 @@
           "dimension": "energy.dimension.subject",
           "optional": true,
           "order": 570,
-          "direction": "not_applicable",
+          "direction": "signed",
           "unit": "unit.watt",
           "qualifiers": [
             "energy.dimension.series",
@@ -1309,7 +1309,7 @@
           "dimension": "energy.dimension.subject",
           "optional": true,
           "order": 580,
-          "direction": "not_applicable",
+          "direction": "signed",
           "unit": "unit.watt",
           "qualifiers": [
             "energy.dimension.series",
@@ -3039,7 +3039,7 @@
           "dimension": "energy.dimension.tariff",
           "optional": true,
           "order": 1360,
-          "direction": "non_negative",
+          "direction": "not_applicable",
           "qualifiers": [
             "energy.dimension.component"
           ],
@@ -3409,7 +3409,8 @@
           "bounds": {
             "minimum": null,
             "maximum": null
-          }
+          },
+          "unit": "unit.kilogram_per_joule"
         },
         {
           "id": "energy.grid.carbon_level",
@@ -3456,7 +3457,8 @@
           "bounds": {
             "minimum": null,
             "maximum": null
-          }
+          },
+          "unit": "unit.kilogram_per_joule"
         },
         {
           "id": "energy.grid.local_carbon_level",
@@ -3596,7 +3598,7 @@
           "dimension": "energy.dimension.subject",
           "optional": true,
           "order": 1650,
-          "direction": "not_applicable",
+          "direction": "signed",
           "unit": "unit.watt",
           "qualifiers": [
             "energy.dimension.direct_control_timestamp"

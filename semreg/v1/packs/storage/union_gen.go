@@ -98,6 +98,8 @@ var unionFields = []fieldSpec{
 	{"storage.setpoint.duration", semreg.ValueQuantity, "unit.second", "storage.dimension.interface", nil, nil, nil},
 	{"storage.setpoint.pcc_power", semreg.ValueQuantity, "unit.watt", "storage.dimension.interface", nil, nil, nil},
 	{"storage.state.cycle_count", semreg.ValueQuantity, "unit.one", "storage.dimension.pack", nil, nil, nil},
+	{"storage.state.time_remaining", semreg.ValueQuantity, "unit.second", "storage.dimension.pack", nil, nil, nil},
+	{"storage.state.time_to_full", semreg.ValueQuantity, "unit.second", "storage.dimension.pack", nil, nil, nil},
 	{"storage.status.charge_direction", semreg.ValueSymbol, "", "storage.dimension.pack", nil, nil, []string{"charging", "discharging", "idle", "starting"}},
 	{"storage.status.charge_faults", semreg.ValueSymbols, "", "storage.dimension.pack", nil, nil, []string{"ambient_too_cold", "ambient_too_hot", "battery_absent", "battery_over_voltage", "battery_too_cold", "battery_too_hot", "battery_under_voltage", "charger_over_voltage", "charger_under_voltage", "safety_timeout", "unspecified"}},
 	{"storage.status.charge_level", semreg.ValueSymbol, "", "storage.dimension.pack", nil, nil, []string{"critical", "ok", "warning"}},

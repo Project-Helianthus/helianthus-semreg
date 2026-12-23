@@ -184,7 +184,28 @@ func TestEverySignedElementNamesItsDirection(t *testing.T) {
 			t.Fatalf("%s: %s is not a supplies definition", element.Ref.ID, sign.Relation.ID)
 		}
 	}
-	if signed != 42 {
-		t.Fatalf("signed facts = %d, want 42", signed)
+	if signed != 54 {
+		t.Fatalf("signed facts = %d, want 54", signed)
+	}
+}
+
+// The electrical power of an appliance, of its power series and direct control,
+// and of a heat generator is positive where it is taken (EN-4).
+func TestLoadPowerElementsNameTheLoadDirection(t *testing.T) {
+	catalog := committedCatalog(t)
+	for _, id := range []string{
+		"energy.esa.minimum_power", "energy.esa.maximum_power",
+		"energy.esa.adjustment_minimum_power", "energy.esa.adjustment_maximum_power",
+		"energy.esa.requested_power", "energy.series.slot_power_nominal",
+		"energy.series.slot_power_minimum", "energy.series.slot_power_maximum",
+		"energy.series.slot_adjustment_minimum_power", "energy.series.slot_adjustment_maximum_power",
+		"energy.direct_control.power", "thermal.measurement.electrical_power",
+	} {
+		element := catalogElement(t, catalog, semreg.DefinitionID(id))
+		sign := element.Fact.SignReference
+		if element.Fact.Direction != graph.DirectionSigned || sign == nil || sign.Relation == nil ||
+			sign.Relation.ID != "infrastructure.relation.feeder_circuit" {
+			t.Errorf("%s: direction %s, sign reference %+v", id, element.Fact.Direction, sign)
+		}
 	}
 }
