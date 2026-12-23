@@ -246,15 +246,17 @@ func (rt *Runtime) epochStates(spec SessionSpec) map[v1.SourceEpochID]v1.SourceS
 	return states
 }
 
-// openSpec gives the spec the first epoch of its correlation that is not
-// retired. A retry after a withdrawal opens a fresh epoch: the failed attempt's
+// openSpec gives the spec the first epoch of its correlation that has not
+// ended. A retry after a withdrawal opens a fresh epoch: the failed attempt's
 // bindings, routes and executor stay withdrawn and fenced under the old one.
+// An ended epoch keeps its name after it has left the snapshot, so no later
+// session takes it.
 func (rt *Runtime) openSpec(spec SessionSpec) SessionSpec {
 	states := rt.epochStates(spec)
 	base := spec.Epoch
 	for n := 0; ; n++ {
 		epoch := retryEpoch(base, n)
-		if state, ok := states[epoch]; ok && state != v1.SourceCurrent {
+		if state, ok := states[epoch]; ok && state != v1.SourceCurrent || rt.svc.epochEnded(spec, epoch) {
 			continue
 		}
 		spec.Epoch = epoch
@@ -264,22 +266,37 @@ func (rt *Runtime) openSpec(spec SessionSpec) SessionSpec {
 
 // withdrawSpec gives the spec the latest epoch of its correlation that is
 // current, so a withdrawal reaches what a retry published; with none current it
-// keeps the correlation's own epoch.
+// keeps the correlation's own epoch. An earlier epoch of the correlation may
+// have left the snapshot, so the latest is not found by counting up.
 func (rt *Runtime) withdrawSpec(spec SessionSpec) SessionSpec {
-	states := rt.epochStates(spec)
-	base := spec.Epoch
-	for n := 0; ; n++ {
-		state, ok := states[retryEpoch(base, n)]
-		if !ok {
-			if n == 0 {
-				continue
-			}
-			return spec
-		}
-		if state == v1.SourceCurrent {
-			spec.Epoch = retryEpoch(base, n)
+	base, latest := spec.Epoch, -1
+	for epoch, state := range rt.epochStates(spec) {
+		if n, ok := retryNumber(base, epoch); ok && state == v1.SourceCurrent && n > latest {
+			latest = n
 		}
 	}
+	if latest >= 0 {
+		spec.Epoch = retryEpoch(base, latest)
+	}
+	return spec
+}
+
+// retryNumber reports which epoch of the correlation retryEpoch named.
+func retryNumber(base, epoch v1.SourceEpochID) (int, bool) {
+	if epoch == base {
+		return 0, true
+	}
+	suffix, found := strings.CutPrefix(string(epoch), string(base)+".retry")
+	n, err := strconv.Atoi(suffix)
+	return n, found && err == nil && n > 0 && retryEpoch(base, n) == epoch
+}
+
+// epochEnded reports that the service has ended a session of the epoch for the
+// spec's source.
+func (s *Service) epochEnded(spec SessionSpec, epoch v1.SourceEpochID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.epochEndedLocked(spec.Asset, spec.Source, epoch)
 }
 
 // withdrawCommitted commits, through the managed publication path, the
@@ -336,7 +353,8 @@ func (rt *Runtime) commitWithdrawal(ctx context.Context, spec SessionSpec, retir
 				capabilities = append(capabilities, capability.InstanceID)
 			}
 		}
-		facts = candidateIDsAscending(sourceFacts(current, spec.Source))
+		publisher := life.Ref{Driver: spec.Driver, Instance: spec.Instance}.ID()
+		facts = candidateIDsAscending(sourceFacts(current, spec.Source, svc.declaredByAnother(spec.Asset, publisher)))
 		sort.Slice(services, func(i, j int) bool { return services[i] < services[j] })
 		sort.Slice(capabilities, func(i, j int) bool { return capabilities[i] < capabilities[j] })
 		if len(facts) == 0 && len(services) == 0 && len(capabilities) == 0 {
@@ -385,12 +403,27 @@ func bindingSources(snapshot v1.Snapshot) map[v1.NativeBindingID]v1.SourceID {
 	return out
 }
 
+// declaredByAnother reports the candidates without a binding that another
+// instance than publisher published on the asset.
+func (s *Service) declaredByAnother(asset v1.AssetID, publisher life.InstanceID) func(v1.CandidateID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	others := map[v1.CandidateID]bool{}
+	for candidate, issuer := range s.declaredIssuers[asset] {
+		if issuer != publisher {
+			others[candidate] = true
+		}
+	}
+	return func(candidate v1.CandidateID) bool { return others[candidate] }
+}
+
 // sourceFacts keeps the candidates the source published. An observed candidate
 // belongs to the source of its binding. A candidate without a binding belongs to
 // another source when its identifier carries the stamp of that source's epoch. An
 // epoch the source holds itself names no other source: its observation sources
-// publish under it too.
-func sourceFacts(snapshot v1.Snapshot, source v1.SourceID) []v1.FactEnvelope {
+// publish under it too. A candidate whose stamp names no epoch of the snapshot
+// outlived its epoch, and belongs to the instance that published it.
+func sourceFacts(snapshot v1.Snapshot, source v1.SourceID, declaredByAnother func(v1.CandidateID) bool) []v1.FactEnvelope {
 	bound := bindingSources(snapshot)
 	own := map[v1.SourceEpochID]bool{}
 	for _, descriptor := range snapshot.Sources {
@@ -398,10 +431,13 @@ func sourceFacts(snapshot v1.Snapshot, source v1.SourceID) []v1.FactEnvelope {
 			own[descriptor.SourceEpochID] = true
 		}
 	}
-	var others []string
+	var others, owned []string
 	for _, descriptor := range snapshot.Sources {
-		if descriptor.SourceID != source && !own[descriptor.SourceEpochID] {
-			others = append(others, scopedID(SessionSpec{Epoch: descriptor.SourceEpochID}, ""))
+		stamp := scopedID(SessionSpec{Epoch: descriptor.SourceEpochID}, "")
+		if own[descriptor.SourceEpochID] {
+			owned = append(owned, stamp)
+		} else {
+			others = append(others, stamp)
 		}
 	}
 	out := make([]v1.FactEnvelope, 0, len(snapshot.Facts))
@@ -412,10 +448,12 @@ func sourceFacts(snapshot v1.Snapshot, source v1.SourceID) []v1.FactEnvelope {
 				if bound[*candidate.BindingID] != source {
 					continue
 				}
-			} else if slices.ContainsFunc(others, func(stamp string) bool {
-				return strings.HasSuffix(string(candidate.CandidateID), stamp)
-			}) {
-				continue
+			} else {
+				stamped := func(stamp string) bool { return strings.HasSuffix(string(candidate.CandidateID), stamp) }
+				if slices.ContainsFunc(others, stamped) ||
+					!slices.ContainsFunc(owned, stamped) && declaredByAnother(candidate.CandidateID) {
+					continue
+				}
 			}
 			kept = append(kept, candidate)
 		}
@@ -534,6 +572,9 @@ func (p *hostPublisher) Begin(ctx context.Context) (driver.PublicationTransactio
 	}
 	return &hostTransaction{PublicationTransaction: tx, session: p.session, rt: p.rt}, nil
 }
+
+// LateRefusal names a batch of an epoch that has left the snapshot.
+func (p *hostPublisher) LateRefusal() error { return p.session.svc.removedEpoch(p.session) }
 
 type hostTransaction struct {
 	driver.PublicationTransaction

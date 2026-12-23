@@ -234,6 +234,9 @@ It provides:
   atomically and returns deep-copied immutable `Snapshot` values and bytes with
   exact revision, replay, lifecycle-fence, dependency-cascade and conflict
   behavior;
+- removal of ended records: an accepted batch removes an ended source epoch or
+  binding once nothing current and no observation within its retention refers to
+  it;
 - explicit retained observations, which preserve an immutable original native
   observation after its exact binding is fenced or source epoch retired. They
   retain the original value, times, evidence, source path and freshness policy

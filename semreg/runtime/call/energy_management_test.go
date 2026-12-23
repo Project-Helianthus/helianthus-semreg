@@ -109,6 +109,9 @@ func TestEnergyManagementConsumptionLimitRefusalsSendNothing(t *testing.T) {
 		{"missing capability", func(_ *testing.T, _ *rig, req *driver.OperationRequest) {
 			req.CapabilityInstanceID = "cap:missing"
 		}, StatusUnavailable, ReasonCapabilityMissing},
+		{"capability and binding left the snapshot", func(_ *testing.T, _ *rig, req *driver.OperationRequest) {
+			req.CapabilityInstanceID, req.BindingID = "cap:left", "binding:left"
+		}, StatusFailed, ReasonNoRoute},
 		{"wrong target", func(_ *testing.T, rig *rig, _ *driver.OperationRequest) {
 			route := rig.plant.settingRoute(nil)
 			route.For.Subject.ID = "resource:other-heat-pump"

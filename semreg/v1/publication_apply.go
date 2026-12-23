@@ -30,7 +30,9 @@ type applyState struct {
 	relations    map[string]RelationInstance
 	absences     map[string]RelationAbsence
 
+	originalSources      map[sourceKey]SourceDescriptor
 	originalBindings     map[NativeBindingID]NativeBinding
+	originalLinks        map[NativeBindingID]IdentityLink
 	originalServices     map[ServiceInstanceID]ServiceInstance
 	originalCapabilities map[CapabilityInstanceID]CapabilityInstance
 	originalCandidates   map[CandidateID]FactCandidate
@@ -98,7 +100,9 @@ func newApplyState(registry *Registry, snapshot *Snapshot, batch PublicationBatc
 	}
 	s.originalResources = cloneMap(s.resources)
 	s.loadRelations(snapshot)
+	s.originalSources = cloneMap(s.sources)
 	s.originalBindings = cloneMap(s.bindings)
+	s.originalLinks = cloneMap(s.links)
 	s.originalServices = cloneMap(s.services)
 	s.originalCapabilities = cloneMap(s.capabilities)
 	for _, fence := range snapshot.Fences {
@@ -589,6 +593,7 @@ func (s *applyState) commit() componentChanges {
 	batch := s.batch
 	newCursor := PublicationCursor{SourceID: batch.SourceID, SourceEpochID: batch.SourceEpochID, DriverGeneration: batch.DriverGeneration, LastSequence: batch.Sequence, LastBatchDigest: batch.BatchDigest, Fenced: containsFence(batch.GenerationFences, batch.SourceID, batch.SourceEpochID, batch.DriverGeneration)}
 	s.cursors[cursorKey{batch.SourceID, batch.SourceEpochID, batch.DriverGeneration}] = newCursor
+	s.removeEndedRecords()
 	s.normalizeRevisions()
 	s.writeSnapshot()
 
@@ -602,6 +607,146 @@ func (s *applyState) commit() componentChanges {
 	}
 	s.check(snapshot.publicationContentErrors())
 	return changed
+}
+
+// heldRecords names the source epochs and bindings that a current record or a
+// retained observation refers to.
+type heldRecords struct {
+	epochs   map[sourceKey]bool
+	anyOwner map[SourceEpochID]bool // epochs named without their source
+	bindings map[NativeBindingID]bool
+}
+
+func (h heldRecords) epoch(source *SourceID, epoch *SourceEpochID) {
+	switch {
+	case epoch == nil:
+	case source == nil:
+		h.anyOwner[*epoch] = true
+	default:
+		h.epochs[sourceKey{*source, *epoch}] = true
+	}
+}
+
+func (h heldRecords) binding(id *NativeBindingID) {
+	if id != nil {
+		h.bindings[*id] = true
+	}
+}
+
+func (h heldRecords) origin(origin OriginRef) {
+	h.binding(origin.BindingID)
+	h.epoch(origin.SourceID, origin.SourceEpochID)
+}
+
+func (h heldRecords) candidate(candidate FactCandidate) {
+	h.binding(candidate.BindingID)
+	h.epoch(candidate.Origin.SourceID, candidate.SourceEpochID)
+	h.origin(candidate.Origin)
+	if candidate.Causal != nil {
+		h.origin(candidate.Causal.Origin)
+	}
+	if candidate.Derivation != nil {
+		for _, input := range candidate.Derivation.Inputs {
+			for _, path := range input.SourcePaths {
+				h.binding(&path.BindingID)
+				h.epoch(&path.SourceID, &path.SourceEpochID)
+			}
+		}
+	}
+}
+
+// heldRecords collects what the post-state holds. Expired retained
+// observations have left it, so each one that stays holds.
+func (s *applyState) heldRecords() heldRecords {
+	held := heldRecords{epochs: map[sourceKey]bool{}, anyOwner: map[SourceEpochID]bool{}, bindings: map[NativeBindingID]bool{}}
+	for _, candidate := range s.candidates {
+		held.candidate(candidate)
+	}
+	for _, record := range s.retained {
+		held.candidate(record.Candidate)
+	}
+	for id, link := range s.links {
+		if link.State != LinkWithdrawn {
+			held.binding(&id)
+		}
+	}
+	for _, service := range s.services {
+		if service.Availability != AvailabilityWithdrawn {
+			held.binding(&service.BindingID)
+		}
+	}
+	for _, capability := range s.capabilities {
+		if capability.Availability != AvailabilityWithdrawn {
+			held.binding(&capability.BindingID)
+		}
+	}
+	for _, resource := range s.resources {
+		if resource.State == ResourceCurrent {
+			held.origin(resource.Origin)
+		}
+	}
+	for _, relation := range s.relations {
+		held.origin(relation.Origin)
+	}
+	for _, absence := range s.absences {
+		held.origin(absence.Origin)
+	}
+	return held
+}
+
+// removeEndedRecords removes, from the post-state of the batch, every record
+// that had ended before the batch and that nothing holds (kernel contract,
+// "Removal of ended records"). It runs after the batch's changes, cascades and
+// expiry pruning and before the limits are checked.
+//
+// An epoch ends when it is retired and leaves as a whole. A binding of a
+// current epoch ends when a fence takes its generation or its identity link is
+// withdrawn; the epoch keeps its descriptor, cursors and fences.
+func (s *applyState) removeEndedRecords() {
+	held := s.heldRecords()
+	for _, binding := range s.bindings {
+		if held.bindings[binding.BindingID] {
+			held.epochs[sourceKey{binding.SourceID, binding.SourceEpochID}] = true
+		}
+	}
+	gone := make(map[sourceKey]bool)
+	for key, source := range s.sources {
+		if source.State == SourceRetired && s.originalSources[key].State == SourceRetired && !held.epochs[key] && !held.anyOwner[key.epoch] {
+			gone[key] = true
+			delete(s.sources, key)
+		}
+	}
+	left := make(map[NativeBindingID]bool)
+	for id, binding := range s.bindings {
+		key := sourceKey{binding.SourceID, binding.SourceEpochID}
+		original, existed := s.originalBindings[id]
+		ended := existed && (original.State != BindingCurrent || s.originalLinks[id].State == LinkWithdrawn)
+		if gone[key] || s.sources[key].State == SourceCurrent && ended && !held.bindings[id] {
+			left[id] = true
+			delete(s.bindings, id)
+			delete(s.links, id)
+		}
+	}
+	for id, service := range s.services {
+		if left[service.BindingID] {
+			delete(s.services, id)
+		}
+	}
+	for id, capability := range s.capabilities {
+		if left[capability.BindingID] {
+			delete(s.capabilities, id)
+		}
+	}
+	for key := range s.cursors {
+		if gone[sourceKey{key.source, key.epoch}] {
+			delete(s.cursors, key)
+		}
+	}
+	for key := range s.fences {
+		if gone[sourceKey{key.source, key.epoch}] {
+			delete(s.fences, key)
+		}
+	}
 }
 
 func (s *applyState) normalizeRevisions() {

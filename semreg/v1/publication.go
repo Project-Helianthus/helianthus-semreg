@@ -489,6 +489,14 @@ func (k *PublicationKernel) applyLocked(batch PublicationBatch, publicationMonot
 	if batch.ExpectedSemanticRevision != currentRevision {
 		check(errID(RevisionConflict, "semantic revision"))
 	}
+	// A header epoch that the asset does not hold and that the batch does not
+	// declare is not the current one of its source. Nothing of such a batch can
+	// resolve, so no post-state is staged. An asset that holds no state yet
+	// reports the unresolved publication source instead.
+	if k.current != nil && !namesEpoch(k.current.Sources, batch.SourceID, batch.SourceEpochID) && !namesEpoch(batch.SourceUpserts, batch.SourceID, batch.SourceEpochID) {
+		check(errID(StaleSourceEpoch, "publication source epoch"))
+		return Snapshot{}, nil, failure
+	}
 	// Detach every pointer and slice before constructing diagnostic state.
 	batch = clonePublicationBatch(batch)
 
@@ -537,7 +545,23 @@ func (k *PublicationKernel) applyLocked(batch PublicationBatch, publicationMonot
 	k.current = &working
 	k.canonical = append([]byte(nil), canonical...)
 	k.replays[key] = publicationResult{snapshot: cloneSnapshot(working), canonical: append([]byte(nil), canonical...)}
+	// A cursor that left the snapshot recognizes no replay.
+	held := cursorMap(&working)
+	for replayKey := range k.replays {
+		if _, ok := held[replayKey]; !ok {
+			delete(k.replays, replayKey)
+		}
+	}
 	return cloneSnapshot(working), append([]byte(nil), canonical...), nil
+}
+
+func namesEpoch(sources []SourceDescriptor, source SourceID, epoch SourceEpochID) bool {
+	for _, descriptor := range sources {
+		if descriptor.SourceID == source && descriptor.SourceEpochID == epoch {
+			return true
+		}
+	}
+	return false
 }
 
 // publicationHeaderOwnershipError compares only supplied scalar ownership
