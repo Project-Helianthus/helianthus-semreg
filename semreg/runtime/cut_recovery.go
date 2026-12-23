@@ -469,14 +469,9 @@ func (s *Service) atCurrentRevision(batch v1.PublicationBatch) (v1.PublicationBa
 	if digest, err := batch.ComputedDigest(); err != nil || digest != batch.BatchDigest {
 		return batch, nil
 	}
-	s.mu.Lock()
-	kernel := s.kernels[batch.AssetID]
-	s.mu.Unlock()
 	revision := v1.Uint64("0")
-	if kernel != nil {
-		if current, _, ok := kernel.Current(); ok {
-			revision = current.Revisions.Semantic
-		}
+	if current, ok := s.committed(batch.AssetID); ok {
+		revision = current.Revisions.Semantic
 	}
 	batch.ExpectedSemanticRevision = revision
 	digest, err := batch.ComputedDigest()
@@ -493,13 +488,7 @@ func (s *Service) appliedAhead(batch v1.PublicationBatch, gapped bool) bool {
 	if err != nil {
 		return false
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	kernel := s.kernels[batch.AssetID]
-	if kernel == nil {
-		return false
-	}
-	current, _, ok := kernel.Current()
+	current, ok := s.committed(batch.AssetID)
 	if !ok {
 		return false
 	}

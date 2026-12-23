@@ -290,9 +290,15 @@ func (rt *Runtime) resolveAndSaveCheckpoint() error {
 	svc := rt.svc
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
-	snaps, position, known := svc.consistent()
+	// The cut and its resolution are read from the held snapshots and keep
+	// nothing of them.
+	held := svc.heldAssets()
+	snaps := make([]v1.Snapshot, len(held))
+	for i := range held {
+		snaps[i] = held[i].snapshot()
+	}
 	completeness := graph.CutComplete
-	if len(omissionsFor(known, snaps, driver.Filter{})) != 0 {
+	if len(omissionsFor(svc.known, snaps, driver.Filter{})) != 0 {
 		completeness = graph.CutPartial
 	}
 	cut, err := graph.AssembleCut(snaps, svc.catalog, completeness)
@@ -301,7 +307,7 @@ func (rt *Runtime) resolveAndSaveCheckpoint() error {
 		resolved, err = svc.ledger.Resolve(cut)
 		if err == nil {
 			rt.cuts.resolved = resolved
-			rt.cuts.resolvedAt = svc.cursorAt(position)
+			rt.cuts.resolvedAt = svc.cursorAt(svc.position)
 		}
 	}
 	if err == nil {

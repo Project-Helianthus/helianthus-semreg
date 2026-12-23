@@ -16,7 +16,12 @@ type AcceptedPublication struct {
 // The persistence owner must establish acceptance and journal continuity
 // before invoking it. Normal live publication uses Apply.
 func (k *PublicationKernel) ReplayAccepted(entry AcceptedPublication) (Snapshot, []byte, error) {
-	return k.applyEntry(entry.Batch, entry.PublicationMonotonic, false)
+	return k.applyEntry(entry.Batch, entry.PublicationMonotonic, false, nil)
+}
+
+// ReplayAcceptedIf is ReplayAccepted that commits as ApplyIf does.
+func (k *PublicationKernel) ReplayAcceptedIf(entry AcceptedPublication, accept func(Snapshot) error) (Snapshot, []byte, error) {
+	return k.applyEntry(entry.Batch, entry.PublicationMonotonic, false, accept)
 }
 
 // AcceptedResult is the stored replay result of one publication cursor: the
@@ -389,7 +394,7 @@ func (k *PublicationKernel) RestoreAccepted(log []AcceptedPublication) error {
 	}
 	working := newPublicationKernel(k.asset, k.registry, k.retainedLimit)
 	for _, entry := range log {
-		if _, _, err := working.applyLocked(entry.Batch, entry.PublicationMonotonic, false); err != nil {
+		if _, _, err := working.applyLocked(entry.Batch, entry.PublicationMonotonic, false, nil); err != nil {
 			return err
 		}
 	}

@@ -51,11 +51,38 @@ type acquisition struct {
 
 type held struct {
 	candidate v1.FactCandidate
-	member    v1.Snapshot
+	member    memberRef
+}
+
+// memberRef names the member snapshot a sample was admitted from. Resolution
+// reads the member from the evaluations the caller passes, so the table keeps no
+// copy of it.
+type memberRef struct{ SnapshotID v1.SnapshotID }
+
+// Member is the immutable owner member of one publication commit, prepared once
+// for every sample of that commit.
+type Member interface {
+	// Ref names the asset and the snapshot.
+	Ref() (v1.AssetID, v1.SnapshotID)
+	// Carries reports that the envelope of the canonical fact key holds the
+	// candidate at that revision.
+	Carries(key string, id v1.CandidateID, revision v1.Uint64) bool
+}
+
+// snapshotMember is a snapshot nothing was prepared for.
+type snapshotMember struct{ snapshot v1.Snapshot }
+
+func (m snapshotMember) Ref() (v1.AssetID, v1.SnapshotID) {
+	return m.snapshot.AssetID, m.snapshot.SnapshotID
+}
+
+func (m snapshotMember) Carries(key string, id v1.CandidateID, revision v1.Uint64) bool {
+	return carries(m.snapshot, key, id, revision)
 }
 
 type entry struct {
 	source  driver.Source
+	element string // the key of source.For, which no later declaration changes
 	stopped bool
 	asset   v1.AssetID
 	sample  *held
@@ -137,7 +164,7 @@ func (t *Table) Declare(s driver.Source) error {
 	if existing, ok := t.entries[key]; ok {
 		existing.source = clone(s)
 	} else {
-		t.entries[key] = &entry{source: clone(s)}
+		t.entries[key] = &entry{source: clone(s), element: elementKey(s.For)}
 	}
 	kept := t.unresolved[:0]
 	for _, u := range t.unresolved {
@@ -183,18 +210,12 @@ func (t *Table) Hold(u Unresolved) error {
 // Freeze returns a read-only table of the declarations and samples of this
 // instant. A later declaration, sample, stop or withdrawal does not reach it.
 // The values an entry points to are replaced, never edited, so they are shared.
-// A frozen sample keeps no member snapshot: resolution reads the member from
-// the evaluations the caller passes, and holding it would keep replaced
-// snapshots alive with every retained capture.
 func (t *Table) Freeze() *Table {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	entries := make(map[string]*entry, len(t.entries))
 	for key, e := range t.entries {
 		kept := *e
-		if e.sample != nil {
-			kept.sample = &held{candidate: e.sample.candidate}
-		}
 		entries[key] = &kept
 	}
 	return &Table{clock: t.clock, entries: entries}
@@ -270,14 +291,13 @@ func olderThan(a, b *acquisition) bool {
 	return false
 }
 
-func carries(member v1.Snapshot, key v1.FactKey, id v1.CandidateID, revision v1.Uint64) bool {
-	want := canonicalKey(key)
+func carries(member v1.Snapshot, want string, id v1.CandidateID, revision v1.Uint64) bool {
 	for _, envelope := range member.Facts {
-		if envelope.AssetID != member.AssetID || canonicalKey(envelope.Key) != want {
+		if envelope.AssetID != member.AssetID {
 			continue
 		}
 		for _, c := range envelope.Candidates {
-			if c.CandidateID == id && c.Revision == revision {
+			if c.CandidateID == id && c.Revision == revision && canonicalKey(envelope.Key) == want {
 				return true
 			}
 		}
@@ -294,13 +314,19 @@ func carries(member v1.Snapshot, key v1.FactKey, id v1.CandidateID, revision v1.
 // acquisition updates the current revision and the member basis and keeps the
 // original receipt; a new acquisition is stamped with a new receipt.
 func (t *Table) Admit(sample driver.Sample, member v1.Snapshot) error {
+	return t.AdmitMember(sample, snapshotMember{member})
+}
+
+// AdmitMember is Admit with a member the caller has prepared for its commit.
+func (t *Table) AdmitMember(sample driver.Sample, member Member) error {
 	if err := sample.From.Validate(); err != nil {
 		return fmt.Errorf("from: %w", err)
 	}
 	if err := sample.Candidate.Validate(); err != nil {
 		return fmt.Errorf("candidate: %w", err)
 	}
-	if err := member.AssetID.Validate(); err != nil {
+	asset, snapshot := member.Ref()
+	if err := asset.Validate(); err != nil {
 		return fmt.Errorf("member: %w", err)
 	}
 	t.mu.Lock()
@@ -310,19 +336,20 @@ func (t *Table) Admit(sample driver.Sample, member v1.Snapshot) error {
 		return ErrUndeclared
 	}
 	c := sample.Candidate
-	if canonicalKey(c.Key) != canonicalKey(e.source.For.Key) {
+	key := canonicalKey(c.Key)
+	if key != canonicalKey(e.source.For.Key) {
 		return errors.New("the candidate is not a fact of the source's element")
 	}
-	if !carries(member, c.Key, c.CandidateID, c.Revision) {
+	if !member.Carries(key, c.CandidateID, c.Revision) {
 		return errors.New("the member does not carry the exact candidate and revision")
 	}
-	next := acquisitionOf(member.AssetID, c)
+	next := acquisitionOf(asset, c)
 	if e.acq != nil && e.acq.asset == next.asset && e.acq.candidate == next.candidate && samePtr(e.acq.epoch, next.epoch) && samePtr(e.acq.generation, next.generation) {
 		if e.acq.identity == next.identity {
 			if e.sample == nil || !higherRevision(c.Revision, e.sample.candidate.Revision) {
 				return nil
 			}
-			e.sample = &held{candidate: clone(c), member: clone(member)}
+			e.sample = &held{candidate: clone(c), member: memberRef{snapshot}}
 			return nil
 		}
 		if olderThan(next, e.acq) {
@@ -331,8 +358,8 @@ func (t *Table) Admit(sample driver.Sample, member v1.Snapshot) error {
 	}
 	next.stamp = driver.ReceiptStamp{At: t.clock()}
 	e.acq = next
-	e.asset = member.AssetID
-	e.sample = &held{candidate: clone(c), member: clone(member)}
+	e.asset = asset
+	e.sample = &held{candidate: clone(c), member: memberRef{snapshot}}
 	e.removal = ""
 	e.stopped = false
 	return nil

@@ -207,9 +207,33 @@ type snapshotPacker struct {
 	state   *replayedState
 	records map[string]int
 	ids     map[v1.SnapshotID]int
+	facts   map[*heldFact]int
+}
+
+func (p *snapshotPacker) record(raw json.RawMessage) int {
+	at, ok := p.records[string(raw)]
+	if !ok {
+		at = len(p.state.Records)
+		p.records[string(raw)] = at
+		p.state.Records = append(p.state.Records, raw)
+	}
+	return at
 }
 
 func (p *snapshotPacker) add(snapshot v1.Snapshot) (int, error) {
+	return p.pack(snapshot, nil)
+}
+
+// addHeld is add for a snapshot the host holds. A fact that several of them
+// share is encoded once.
+func (p *snapshotPacker) addHeld(held *heldSnapshot) (int, error) {
+	snapshot := held.rest
+	snapshot.Facts = []v1.FactEnvelope{}
+	return p.pack(snapshot, held.facts)
+}
+
+// pack stores a snapshot whose facts are those it has or, for a held one, facts.
+func (p *snapshotPacker) pack(snapshot v1.Snapshot, facts []*heldFact) (int, error) {
 	if at, ok := p.ids[snapshot.SnapshotID]; ok {
 		return at, nil
 	}
@@ -235,13 +259,21 @@ func (p *snapshotPacker) add(snapshot v1.Snapshot) (int, error) {
 		}
 		list := make([]int, len(members))
 		for i, member := range members {
-			at, ok := p.records[string(member)]
-			if !ok {
-				at = len(p.state.Records)
-				p.records[string(member)] = at
-				p.state.Records = append(p.state.Records, member)
+			list[i] = p.record(member)
+		}
+		if name == "facts" {
+			for _, fact := range facts {
+				at, ok := p.facts[fact]
+				if !ok {
+					raw, err := json.Marshal(fact.envelope)
+					if err != nil {
+						return 0, err
+					}
+					at = p.record(raw)
+					p.facts[fact] = at
+				}
+				list = append(list, at)
 			}
-			list[i] = at
 		}
 		packed.Lists[name] = list
 		delete(packed.Fields, name)
@@ -283,6 +315,41 @@ func (s *replayedState) snapshot(at int) (v1.Snapshot, error) {
 	return snapshot, err
 }
 
+// heldInOrder is the member snapshot of each stored source, by the key of the
+// source, and the newest of them. Each is held after the one of the revision
+// before it, so they share what the publications left as it was.
+func heldInOrder(state *replayedState, snapshots []v1.Snapshot) (map[string]*heldSnapshot, *heldSnapshot, error) {
+	used := map[int]*heldSnapshot{}
+	for _, source := range state.Sources {
+		if source.Basis != nil {
+			if *source.Basis < 0 || *source.Basis >= len(snapshots) {
+				return nil, nil, fmt.Errorf("runtime: the stored state has no snapshot %d", *source.Basis)
+			}
+			used[*source.Basis] = nil
+		}
+	}
+	order := make([]int, 0, len(used))
+	for at := range used {
+		order = append(order, at)
+	}
+	sort.Slice(order, func(i, j int) bool {
+		a, b := string(snapshots[order[i]].Revisions.Semantic), string(snapshots[order[j]].Revisions.Semantic)
+		return len(a) < len(b) || len(a) == len(b) && a < b
+	})
+	var newest *heldSnapshot
+	for _, at := range order {
+		newest = holdSnapshot(snapshots[at], newest)
+		used[at] = newest
+	}
+	basis := map[string]*heldSnapshot{}
+	for _, source := range state.Sources {
+		if source.Basis != nil {
+			basis[source.Key] = used[*source.Basis]
+		}
+	}
+	return basis, newest, nil
+}
+
 // loadState puts the stored state of spec's asset into the service: the kernel,
 // the source table and what the publications recorded beside them. Routes and
 // identity claims are the caller's to place. scoped, when set, gives an
@@ -310,16 +377,9 @@ func (s *Service) loadState(spec SessionSpec, state *replayedState, scoped func(
 	if err := scratch.Restore(state.Table); err != nil {
 		return err
 	}
-	basis := map[string]v1.Snapshot{}
-	for _, source := range state.Sources {
-		if source.Basis != nil {
-			// Each source holds its own copy, as a publication leaves it.
-			snapshot, err := state.snapshot(*source.Basis)
-			if err != nil {
-				return err
-			}
-			basis[source.Key] = snapshot
-		}
+	basis, newest, err := heldInOrder(state, snapshots)
+	if err != nil {
+		return err
 	}
 	var accepted v1.AcceptedState
 	if state.Current != nil {
@@ -351,6 +411,9 @@ func (s *Service) loadState(spec SessionSpec, state *replayedState, scoped func(
 			return err
 		}
 		delete(s.known, asset)
+		if newest != nil {
+			s.held[asset] = newest
+		}
 	}
 	if err := s.table.Restore(state.Table); err != nil {
 		return err
@@ -450,7 +513,7 @@ func (s *Service) newReplica() (*replica, error) {
 		catalog: s.catalog, clock: s.clock, eval: s.eval, opened: s.opened, incarnation: s.incarnation, publication: s.publication,
 		ledger: ledger, kernels: map[v1.AssetID]*v1.PublicationKernel{}, known: map[v1.AssetID]graph.NotIncludedReason{}, hidden: map[v1.AssetID]bool{},
 		publicationOwnership: publicationOwnership{ownerOf: map[v1.AssetID]life.InstanceID{}},
-		owners:               map[string]factOwner{}, basis: map[string]v1.Snapshot{}, stopped: map[string]bool{},
+		owners:               map[string]factOwner{}, basis: map[string]*heldSnapshot{}, held: map[v1.AssetID]*heldSnapshot{}, stopped: map[string]bool{},
 		assetOf: map[string]v1.AssetID{}, declared: map[string]driver.Source{}, failed: map[life.InstanceID]bool{},
 		fencedGen: map[string]bool{}, historyBudget: maxReplayHistory, trimmedExpired: map[v1.AssetID]commitMark{},
 	}
@@ -604,7 +667,7 @@ type sourceEpoch struct {
 func (p *replica) write(asset v1.AssetID) (json.RawMessage, error) {
 	s := p.svc
 	state := &replayedState{}
-	packer := &snapshotPacker{state: state, records: map[string]int{}, ids: map[v1.SnapshotID]int{}}
+	packer := &snapshotPacker{state: state, records: map[string]int{}, ids: map[v1.SnapshotID]int{}, facts: map[*heldFact]int{}}
 	if kernel := s.kernels[asset]; kernel != nil {
 		if accepted, ok := kernel.AcceptedState(); ok {
 			p.prune(accepted.Current)
@@ -645,7 +708,7 @@ func (p *replica) write(asset v1.AssetID) (json.RawMessage, error) {
 			source.Declared = &declared
 		}
 		if basis, ok := s.basis[key]; ok {
-			at, err := packer.add(basis)
+			at, err := packer.addHeld(basis)
 			if err != nil {
 				return nil, err
 			}
@@ -932,12 +995,17 @@ func (p *replica) withdraw(asset *assetRecovery, left map[life.InstanceID]bool, 
 			return nil, err
 		}
 		// The member snapshot a sample was taken from holds the source too.
+		next := map[*heldSnapshot]*heldSnapshot{}
 		for key, basis := range s.basis {
-			next, err := kernel.SnapshotWithout(basis, withdrawal(basis))
-			if err != nil {
-				return nil, err
+			if next[basis] == nil {
+				snapshot := basis.snapshot()
+				left, err := kernel.SnapshotWithout(snapshot, withdrawal(snapshot))
+				if err != nil {
+					return nil, err
+				}
+				next[basis] = holdSnapshot(left, basis)
 			}
-			s.basis[key] = next
+			s.basis[key] = next[basis]
 		}
 	}
 

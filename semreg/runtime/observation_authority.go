@@ -93,11 +93,11 @@ func (a *observationAuthority) admitsProducer(producer driver.NodeRef) bool {
 func (a *observationAuthority) admitsWithdrawals(batch v1.PublicationBatch, snapshot v1.Snapshot) error {
 	for _, id := range batch.FactWithdrawals {
 		if !slices.ContainsFunc(snapshot.Facts, func(envelope v1.FactEnvelope) bool {
-			return a.admitsKey(envelope.Key) && slices.ContainsFunc(envelope.Candidates, func(fact v1.FactCandidate) bool {
+			return slices.ContainsFunc(envelope.Candidates, func(fact v1.FactCandidate) bool {
 				return fact.CandidateID == id && fact.Origin.SourceID != nil && *fact.Origin.SourceID == batch.SourceID &&
 					fact.SourceEpochID != nil && *fact.SourceEpochID == batch.SourceEpochID &&
 					fact.DriverGeneration != nil && *fact.DriverGeneration == batch.DriverGeneration
-			})
+			}) && a.admitsKey(envelope.Key)
 		}) {
 			return fmt.Errorf("runtime: observation withdrawal is outside the grant")
 		}

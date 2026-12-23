@@ -77,7 +77,7 @@ func (t *Table) Element(el driver.Element, evals map[SourceKey]MemberEvaluation)
 	group := make([]*entry, 0)
 	want := elementKey(el)
 	for _, e := range t.entries {
-		if elementKey(e.source.For) == want {
+		if e.element == want {
 			group = append(group, e)
 		}
 	}
@@ -247,7 +247,7 @@ func evaluate(e *entry, evals map[SourceKey]MemberEvaluation) SourceState {
 		}
 		return state
 	}
-	if fact == nil || !carries(basis.Member, c.Key, c.CandidateID, c.Revision) {
+	if fact == nil || !carries(basis.Member, canonicalKey(c.Key), c.CandidateID, c.Revision) {
 		return state
 	}
 	state.Freshness, state.Availability = fact.Freshness, fact.EffectiveAvailability
