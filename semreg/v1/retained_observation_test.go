@@ -259,8 +259,13 @@ func TestRetainedObservationExplicitWithdrawalRemovesHistoricalRecords(t *testin
 	withdraw.FactWithdrawals = []CandidateID{old.CandidateID}
 	sealPublicationBatch(t, &withdraw)
 	result, _, err := kernel.Apply(withdraw, publicationMonotonic)
-	if err != nil || len(result.Retained) != 0 || len(result.Facts) != 0 || !reflect.DeepEqual(result.Sources, retained.Sources) || !reflect.DeepEqual(result.Bindings, retained.Bindings) {
+	if err != nil || len(result.Retained) != 0 || len(result.Facts) != 0 || !reflect.DeepEqual(result.Sources, retained.Sources) || !reflect.DeepEqual(result.Fences, retained.Fences) {
 		t.Fatalf("retained explicit withdrawal changed unrelated state: result=%+v err=%v", result, err)
+	}
+	// The fence ended the binding and the withdrawn observation was all that
+	// held it, so it leaves; its current epoch keeps its descriptor and fence.
+	if len(result.Bindings) != 0 || len(result.IdentityLinks) != 0 || len(result.Services) != 0 || len(result.Capabilities) != 0 {
+		t.Fatalf("unheld fenced binding stayed: %+v", result)
 	}
 }
 

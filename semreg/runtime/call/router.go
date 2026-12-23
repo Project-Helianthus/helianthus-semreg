@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -543,6 +544,11 @@ func resourceOf(snap semreg.Snapshot, request driver.OperationRequest, selection
 		}
 	}
 	if !found {
+		// The records of a generation that ended leave the snapshot. A request
+		// that names a binding no longer held has no route, as before it left.
+		if !slices.ContainsFunc(snap.Bindings, func(binding semreg.NativeBinding) bool { return binding.BindingID == request.BindingID }) {
+			return "", failed(ReasonNoRoute)
+		}
 		return "", unavailable(ReasonCapabilityMissing)
 	}
 	for _, service := range snap.Services {

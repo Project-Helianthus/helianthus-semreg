@@ -51,6 +51,9 @@ type Session struct {
 	lineages            []sources.Lineage
 	factLineages        map[factLineageKey]sources.Lineage
 	sources             []driver.Source
+	// ended records that an accepted batch retired the session's epoch. The
+	// service lock guards it.
+	ended bool
 }
 
 type factLineageKey struct {
@@ -107,6 +110,8 @@ func (s *Service) openSession(spec SessionSpec, observation *observationAuthorit
 	if observation == nil {
 		s.ownerOf[spec.Asset] = session.id
 	}
+	session.ended = s.epochEndedLocked(spec.Asset, spec.Source, spec.Epoch) ||
+		s.epochStateLocked(spec.Asset, spec.Source, spec.Epoch) == v1.SourceRetired
 	s.sessions = append(s.sessions, session)
 	if s.recovery != nil && observation == nil {
 		s.recovery.note(spec)
@@ -128,6 +133,59 @@ func (s *Service) kernel(spec SessionSpec) (*v1.PublicationKernel, error) {
 	}
 	s.kernels[spec.Asset] = kernel
 	return kernel, nil
+}
+
+// epochStateLocked is the state of the epoch in the asset's snapshot, and empty
+// when the snapshot holds no descriptor of it.
+func (s *Service) epochStateLocked(asset v1.AssetID, source v1.SourceID, epoch v1.SourceEpochID) v1.SourceState {
+	kernel := s.kernels[asset]
+	if kernel == nil {
+		return ""
+	}
+	current, _, ok := kernel.Current()
+	if !ok {
+		return ""
+	}
+	for _, descriptor := range current.Sources {
+		if descriptor.SourceID == source && descriptor.SourceEpochID == epoch {
+			return descriptor.State
+		}
+	}
+	return ""
+}
+
+// endSessionsLocked ends the sessions of each epoch the accepted batch retired.
+func (s *Service) endSessionsLocked(batch v1.PublicationBatch) {
+	for _, session := range s.sessions {
+		if session.spec.Asset == batch.AssetID && session.spec.Source == batch.SourceID &&
+			slices.Contains(batch.SourceRetirements, session.spec.Epoch) {
+			session.ended = true
+		}
+	}
+}
+
+// epochEndedLocked reports that the service has ended a session of the epoch.
+func (s *Service) epochEndedLocked(asset v1.AssetID, source v1.SourceID, epoch v1.SourceEpochID) bool {
+	return slices.ContainsFunc(s.sessions, func(session *Session) bool {
+		return session.ended && session.spec.Asset == asset && session.spec.Source == source && session.spec.Epoch == epoch
+	})
+}
+
+// removedEpochLocked refuses a late batch of an epoch that has left the
+// snapshot. The kernel keeps no record of that epoch and would take a batch
+// that declares it under the current revision for a new one, so the service,
+// which ended the session, refuses it.
+func (s *Service) removedEpochLocked(session *Session) error {
+	if !session.ended || s.epochStateLocked(session.spec.Asset, session.spec.Source, session.spec.Epoch) != "" {
+		return nil
+	}
+	return &v1.Error{ID: v1.StaleSourceEpoch, Detail: "source epoch left the snapshot"}
+}
+
+func (s *Service) removedEpoch(session *Session) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.removedEpochLocked(session)
 }
 
 // Fence discards later commits of this generation and keeps its declaration.
@@ -250,8 +308,13 @@ func (s *Session) Begin(ctx context.Context) (driver.PublicationTransaction, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !s.retiringObservation && (s.fencedNow() || s.svc.failedNow(s.id)) {
-		return nil, &v1.Error{ID: v1.StaleDriverGeneration, Detail: "fenced generation"}
+	if !s.retiringObservation {
+		if err := s.svc.removedEpoch(s); err != nil {
+			return nil, err
+		}
+		if s.fencedNow() || s.svc.failedNow(s.id) {
+			return nil, &v1.Error{ID: v1.StaleDriverGeneration, Detail: "fenced generation"}
+		}
 	}
 	if s.svc.recovery != nil && s.svc.recovery.blocked() {
 		return nil, s.svc.recovery.refusal()
@@ -481,8 +544,13 @@ func (t *transaction) Commit(ctx context.Context) error {
 		return err
 	}
 	session := t.session
-	if !session.retiringObservation && (session.fencedNow() || session.svc.failedNow(session.id)) {
-		return &v1.Error{ID: v1.StaleDriverGeneration, Detail: "fenced generation"}
+	if !session.retiringObservation {
+		if err := session.svc.removedEpoch(session); err != nil {
+			return err
+		}
+		if session.fencedNow() || session.svc.failedNow(session.id) {
+			return &v1.Error{ID: v1.StaleDriverGeneration, Detail: "fenced generation"}
+		}
 	}
 	session.mu.Lock()
 	if t.closed {
@@ -587,7 +655,9 @@ func hasDeclaredCandidate(snapshot v1.Snapshot, request declaredRetirement) bool
 }
 
 // rememberDeclaredIssuers projects accepted upserts into an index of current
-// declarations. Journal replay supplies the same issuing owner as live apply.
+// declarations and of the other candidates without a binding. Journal replay
+// supplies the same issuing owner as live apply. The index grants retirement
+// of a declared candidate only; a withdrawal reads it for the rest.
 func (s *Service) rememberDeclaredIssuers(owner life.InstanceID, batch v1.PublicationBatch, before, after v1.Snapshot) {
 	issuers := s.declaredIssuers[batch.AssetID]
 	if len(issuers) == 0 && len(batch.FactUpserts) == 0 {
@@ -596,7 +666,7 @@ func (s *Service) rememberDeclaredIssuers(owner life.InstanceID, batch v1.Public
 	live := make(map[v1.CandidateID]v1.Uint64)
 	for _, envelope := range after.Facts {
 		for _, candidate := range envelope.Candidates {
-			if candidate.Origin.Kind == v1.OriginDeclared {
+			if candidate.Origin.Kind == v1.OriginDeclared || candidate.BindingID == nil {
 				live[candidate.CandidateID] = candidate.Revision
 			}
 		}
@@ -607,7 +677,7 @@ func (s *Service) rememberDeclaredIssuers(owner life.InstanceID, batch v1.Public
 		}
 	}
 	for _, candidate := range batch.FactUpserts {
-		if candidate.Origin.Kind != v1.OriginDeclared || live[candidate.CandidateID] != candidate.Revision ||
+		if candidate.Origin.Kind != v1.OriginDeclared && candidate.BindingID != nil || live[candidate.CandidateID] != candidate.Revision ||
 			factCandidate(before, candidate.CandidateID, candidate.Revision) != nil {
 			continue
 		}
@@ -894,8 +964,15 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !session.retiringObservation && (s.fencedGen[fenceKey(session.spec.Source, session.spec.Epoch, session.spec.Generation)] || s.failed[session.id] || s.hidden[staged.batch.AssetID]) {
-		return &v1.Error{ID: v1.StaleDriverGeneration, Detail: "fenced generation"}
+	if !session.retiringObservation {
+		if path == livePublication {
+			if err := s.removedEpochLocked(session); err != nil {
+				return err
+			}
+		}
+		if s.fencedGen[fenceKey(session.spec.Source, session.spec.Epoch, session.spec.Generation)] || s.failed[session.id] || s.hidden[staged.batch.AssetID] {
+			return &v1.Error{ID: v1.StaleDriverGeneration, Detail: "fenced generation"}
+		}
 	}
 	kernel := s.kernels[staged.batch.AssetID]
 	if kernel == nil {
@@ -945,6 +1022,7 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	if err != nil {
 		return err
 	}
+	s.endSessionsLocked(staged.batch)
 	current, _, ok := kernel.Current()
 	if !ok {
 		current = after

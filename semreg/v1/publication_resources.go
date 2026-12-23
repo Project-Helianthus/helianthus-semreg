@@ -379,11 +379,16 @@ func (s *applyState) checkAnchorKeys() {
 
 // checkResourceOrigins is PUB-3 for every upsert: a native origin names a
 // binding of the home asset, current or tombstoned, of the origin's source
-// and epoch. An operator origin needs no binding.
+// and epoch. An operator origin needs no binding. A withdrawn or retired
+// resource that keeps its recorded origin needs none either: that binding may
+// have left the snapshot with the ended records.
 func (s *applyState) checkResourceOrigins() {
 	for _, resource := range s.batch.ResourceUpserts {
 		origin := resource.Origin
 		if origin.Kind != OriginNativeObservation || origin.BindingID == nil || origin.SourceID == nil || origin.SourceEpochID == nil {
+			continue
+		}
+		if previous, ok := s.originalResources[resource.ResourceID]; ok && resource.State != ResourceCurrent && reflect.DeepEqual(previous.Origin, origin) {
 			continue
 		}
 		binding, ok := s.bindings[*origin.BindingID]

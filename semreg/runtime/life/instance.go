@@ -176,6 +176,10 @@ func (p trackedResourceIdentity) Allocate(key driver.NodeKey) (v1.ResourceID, er
 	return p.ResourceIdentity.Allocate(key)
 }
 
+// lateRefusal is the publisher of a publication handoff that can name why a
+// batch is late.
+type lateRefusal interface{ LateRefusal() error }
+
 type trackedPublisher struct {
 	inner driver.Publisher
 	track *tracker
@@ -183,6 +187,13 @@ type trackedPublisher struct {
 
 func (p trackedPublisher) Begin(ctx context.Context) (driver.PublicationTransaction, error) {
 	if err := p.track.begin(); err != nil {
+		// The publication handoff says whether the generation's source epoch
+		// has ended and left the snapshot.
+		if late, ok := p.inner.(lateRefusal); ok {
+			if cause := late.LateRefusal(); cause != nil {
+				return nil, fmt.Errorf("%w: %w", cause, err)
+			}
+		}
 		return nil, err
 	}
 	tx, err := p.inner.Begin(ctx)

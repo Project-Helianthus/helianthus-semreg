@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"sort"
 	"strconv"
 	"sync"
@@ -39,6 +40,28 @@ type Recovery struct {
 	continuity    uint64
 	continuityErr error
 	obligations   map[life.InstanceID]*obligation
+	// applied is the highest stored commit position of each source that this
+	// service has applied, live or by replay.
+	applied map[publisherSource]uint64
+}
+
+type publisherSource struct {
+	asset  v1.AssetID
+	source v1.SourceID
+}
+
+func sourceOfRecord(record journalRecord) publisherSource {
+	return publisherSource{asset: record.Batch.AssetID, source: record.Batch.SourceID}
+}
+
+// noteApplied keeps the highest applied position of the record's source. The
+// caller holds r.mu.
+func (r *Recovery) noteApplied(record journalRecord) {
+	if r.applied == nil {
+		r.applied = map[publisherSource]uint64{}
+	}
+	scope := sourceOfRecord(record)
+	r.applied[scope] = max(r.applied[scope], record.Position)
 }
 
 type ambiguousWrite struct {
@@ -218,9 +241,17 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 		}
 		return items[i].record.Seq < items[j].record.Seq
 	})
+	// A cursor that left the snapshot with its epoch recognizes no replay, so
+	// what an earlier restore or a live commit applied is told by its position.
+	r.mu.Lock()
+	applied := maps.Clone(r.applied)
+	r.mu.Unlock()
 	skip := map[life.InstanceID]bool{}
 	for _, item := range items {
 		if skip[item.owner] {
+			continue
+		}
+		if position := item.record.Position; position != 0 && position <= applied[sourceOfRecord(item.record)] {
 			continue
 		}
 		if err := r.replay(ctx, item.record, gapped[item.record.Asset]); err != nil {
@@ -235,7 +266,11 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 				cause = err
 			}
 			r.svc.markFailed(item.owner)
+			continue
 		}
+		r.mu.Lock()
+		r.noteApplied(item.record)
+		r.mu.Unlock()
 	}
 	r.svc.passPosition(passed)
 	r.noteContinuity(env)
@@ -653,6 +688,7 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 	r.mu.Lock()
 	r.applies++
 	record.Outcome, record.Applied, record.Position = "accepted", true, position
+	r.noteApplied(record)
 	outcome, err := r.finish(appendRecord(prev, record))
 	r.mu.Unlock()
 	if err != nil {
