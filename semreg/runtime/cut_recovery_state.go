@@ -36,8 +36,8 @@ type recoveryState struct {
 // published on it, in the order they first did, and Observers those that
 // observed it. A lane is the same state without the entries of some publishers:
 // the asset is restored from it when exactly those have moved to other assets.
-// Lanes are kept without one publisher, with only one and with none, which is
-// every choice for up to three publishers.
+// There is a lane for every choice of publishers, so their number doubles with
+// each publisher of the asset.
 type assetRecovery struct {
 	Asset      v1.AssetID        `json:"asset"`
 	Graph      bool              `json:"graph,omitempty"`
@@ -56,20 +56,12 @@ type recoveryLane struct {
 // join adds a publisher to the asset. Each state the asset holds goes on to
 // take the newcomer's entries, and a copy of it goes without them.
 func (a *assetRecovery) join(id life.InstanceID) {
-	count := len(a.Publishers) + 1
-	kept := func(without []life.InstanceID) bool { return len(without) <= 1 || len(without) >= count-1 }
-	var lanes []recoveryLane
 	for _, lane := range append([]recoveryLane{{State: a.State}}, a.Lanes...) {
-		if len(lane.Without) > 0 && kept(lane.Without) {
-			lanes = append(lanes, lane)
-		}
 		without := append(slices.Clone(lane.Without), id)
 		slices.Sort(without)
-		if kept(without) {
-			lanes = append(lanes, recoveryLane{Without: without, State: bytes.Clone(lane.State)})
-		}
+		a.Lanes = append(a.Lanes, recoveryLane{Without: without, State: bytes.Clone(lane.State)})
 	}
-	a.Publishers, a.Lanes = append(a.Publishers, id), lanes
+	a.Publishers = append(a.Publishers, id)
 }
 
 func (s *recoveryState) asset(record journalRecord) *assetRecovery {
@@ -900,35 +892,14 @@ func (r *Recovery) scopeSpec(scope SessionSpec) SessionSpec {
 	return spec
 }
 
-// forget drops the kept state and the entries of assets no lane holds the state
-// of. The instances that stayed publish such an asset anew, and what they publish
-// does not follow on what was kept.
-func forget(payload []byte, assets map[v1.AssetID]bool) ([]byte, error) {
-	if len(assets) == 0 {
-		return payload, nil
-	}
-	env := decodeEnv(payload)
-	entries, decoded := readTail(env)
-	for _, entry := range entries {
-		entry.gone = assets[entry.record.Asset]
-	}
-	if err := writeTail(&env, entries, decoded); err != nil {
-		return nil, err
-	}
-	if env.State != nil {
-		env.State.Assets = slices.DeleteFunc(env.State.Assets, func(asset *assetRecovery) bool { return assets[asset.Asset] })
-	}
-	return json.Marshal(env)
-}
-
 // restoreState loads the state of every asset the plan still publishes on. An
 // asset whose state cannot be restored fails its publishers; another asset
-// still restores. left names the assets whose entries are not to be replayed:
-// those that failed and unheld, those no lane holds the state of.
-func (r *Recovery) restoreState(state *recoveryState, superseded map[v1.AssetID]bool, corrupt map[life.InstanceID]bool, fail func(life.InstanceID, error)) (left, unheld map[v1.AssetID]bool) {
-	left, unheld = map[v1.AssetID]bool{}, map[v1.AssetID]bool{}
+// still restores. left names the assets that failed, whose entries are not to be
+// replayed.
+func (r *Recovery) restoreState(state *recoveryState, superseded map[v1.AssetID]bool, corrupt map[life.InstanceID]bool, fail func(life.InstanceID, error)) (left map[v1.AssetID]bool) {
+	left = map[v1.AssetID]bool{}
 	if state == nil {
-		return left, unheld
+		return left
 	}
 	var routes []storedRoute
 	for _, asset := range state.Assets {
@@ -944,22 +915,24 @@ func (r *Recovery) restoreState(state *recoveryState, superseded map[v1.AssetID]
 			}
 		}
 		raw := asset.State
+		var err error
 		if len(moved) > 0 {
 			slices.Sort(moved)
 			at := slices.IndexFunc(asset.Lanes, func(lane recoveryLane) bool { return slices.Equal(lane.Without, moved) })
 			if at < 0 {
-				// The instances that stayed publish the asset again.
-				left[asset.Asset], unheld[asset.Asset] = true, true
-				continue
+				err = fmt.Errorf("runtime: the stored state of %s has no lane without %q", asset.Asset, moved)
+			} else {
+				raw = asset.Lanes[at].State
 			}
-			raw = asset.Lanes[at].State
 		}
-		if len(raw) == 0 || r.svc.restored(asset.Asset) {
+		if err == nil && (len(raw) == 0 || r.svc.restored(asset.Asset)) {
 			continue
 		}
 		spec := SessionSpec{Asset: asset.Asset, Graph: asset.Graph, Validators: r.validatorsOf(append(slices.Clone(held), asset.Observers...)...)}
 		var stored replayedState
-		err := json.Unmarshal(raw, &stored)
+		if err == nil {
+			err = json.Unmarshal(raw, &stored)
+		}
 		if err == nil {
 			err = r.svc.loadState(spec, &stored, r.scopeSpec)
 		}
@@ -1007,7 +980,7 @@ func (r *Recovery) restoreState(state *recoveryState, superseded map[v1.AssetID]
 		r.svc.routes = append(r.svc.routes, route.Route)
 	}
 	r.svc.mu.Unlock()
-	return left, unheld
+	return left
 }
 
 // restored reports that the asset already holds a publication.

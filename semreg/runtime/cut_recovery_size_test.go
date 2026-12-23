@@ -847,10 +847,9 @@ func jointSnapshot(svc *Service) (v1.Snapshot, bool) {
 	return v1.Snapshot{}, false
 }
 
-// An asset four instances publish on is kept without one of them and with only
-// one of them. With two moved off, no kept state holds the rest: the asset is not
-// restored, no instance fails, the ones that stayed publish it again, and what
-// they publish is what the next start restores.
+// An asset four instances publish on is kept without every choice of them: with
+// any of them moved off, the ones that stayed restore what a replay of every
+// entry gives them, and go on to publish.
 func TestRestartWithPublishersMovedOffAnAssetOfFour(t *testing.T) {
 	t.Parallel()
 	clock := newTestClock()
@@ -878,14 +877,28 @@ func TestRestartWithPublishersMovedOffAnAssetOfFour(t *testing.T) {
 	kept := inner.Recovery().Payload
 	every, _ := log.everyEntry(t, kept)
 
-	for _, moved := range [][]string{{"east"}, {"east", "south", "west"}} {
-		state, _, _ := restoreMoved(t, clock, life.NewMemoryStore(), kept, "epoch:", "1", names, moved...)
-		replay, _, _ := restoreMoved(t, clock, life.NewMemoryStore(), every, "epoch:", "1", names, moved...)
+	// same compares what a restore of the kept state and one of every entry
+	// build, with each choice of the instances moved off.
+	same := func(kept, every []byte, epoch, generation string, moved []string) {
+		t.Helper()
+		state, _, _ := restoreMoved(t, clock, life.NewMemoryStore(), kept, epoch, generation, names, moved...)
+		replay, _, _ := restoreMoved(t, clock, life.NewMemoryStore(), every, epoch, generation, names, moved...)
 		got, ok := jointSnapshot(state)
 		want, wanted := jointSnapshot(replay)
-		if !ok || !wanted || got.SnapshotID != want.SnapshotID {
+		if ok != wanted || got.SnapshotID != want.SnapshotID {
 			t.Fatalf("with %v moved the kept state restores %+v, every entry %+v", moved, got.Revisions, want.Revisions)
 		}
+		sameForm(t, restoredForm(t, &Runtime{svc: state}), restoredForm(t, &Runtime{svc: replay}))
+		sameForm(t, repeated(t, &Runtime{svc: state}, log.records(t)), repeated(t, &Runtime{svc: replay}, log.records(t)))
+	}
+	for choice := range 1 << len(names) {
+		var moved []string
+		for i, name := range names {
+			if choice&(1<<i) != 0 {
+				moved = append(moved, name)
+			}
+		}
+		same(kept, every, "epoch:", "1", moved)
 	}
 
 	next := life.NewMemoryStore()
@@ -894,14 +907,15 @@ func TestRestartWithPublishersMovedOffAnAssetOfFour(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate := &gateStore{MemoryStore: next}
-	again, recovery, reopened := restoreMoved(t, clock, gate, kept, "epoch:later.", "2", names, "east", "west")
-	if snapshot, ok := jointSnapshot(again); ok {
-		t.Fatalf("with two of four moved the asset was restored: %+v", snapshot.Revisions)
+	again, recovery, reopened := restoreMoved(t, clock, loggingStore{Store: gate, log: log}, kept, "epoch:", "1", names, "east", "west")
+	stayed, ok := jointSnapshot(again)
+	if !ok || coefficientOf(stayed, "candidate:north") != valueOf(recoveryTail) || coefficientOf(stayed, "candidate:south") != valueOf(recoveryTail) {
+		t.Fatalf("with two of four moved the ones that stayed lost what they published: %+v", stayed.Revisions)
 	}
 	// The first write after the start is in doubt and lost: it is settled from
 	// the bytes the store holds.
 	_, release := gate.arm(false)
-	fact := keepFresh(observedFact(reopened["north"].spec, "candidate:north", "binding:north", "1", valueOf(1), newTestClock().Now(), 100))
+	fact := keepFresh(observedFact(reopened["north"].spec, "candidate:north", "binding:north", strconv.Itoa(recoveryTail+1), valueOf(recoveryTail+1), newTestClock().Now(), 100))
 	requireRetryable(t, "intent", commitErr(reopened["north"], func(b *v1.PublicationBatch) { b.FactUpserts = []v1.FactCandidate{fact} }, nil))
 	close(release)
 	if err := gate.ResolveReadback(context.Background()); err != nil {
@@ -909,21 +923,24 @@ func TestRestartWithPublishersMovedOffAnAssetOfFour(t *testing.T) {
 	}
 	recovery.ReadbackResolved()
 	// The publication the store refused left the session's sequence behind.
-	reopened["north"] = openPlain(t, again, "unit.north", "asset:joint", "source:north", "epoch:later.north", "2")
+	reopened["north"] = openPlain(t, again, "unit.north", "asset:joint", "source:north", "epoch:north", "1")
 	for _, name := range []string{"north", "south"} {
-		publishTurns(t, reopened[name], nodes[name], name, 1, recoveryTail)
+		publishTurns(t, reopened[name], nodes[name], name, recoveryTail+1, 2*recoveryTail)
 	}
 	published, ok := jointSnapshot(again)
-	if !ok || coefficientOf(published, "candidate:north") != valueOf(recoveryTail) || coefficientOf(published, "candidate:south") != valueOf(recoveryTail) {
+	if !ok || coefficientOf(published, "candidate:north") != valueOf(2*recoveryTail) || coefficientOf(published, "candidate:south") != valueOf(2*recoveryTail) {
 		t.Fatalf("the instances that stayed did not publish the asset again: %+v", published.Revisions)
 	}
 
-	// Neither the same plan nor the return of an instance fails an instance.
+	// The same plan restores what was published, and every other one what a
+	// replay of every entry builds.
 	after := next.Recovery().Payload
+	restored, _, _ := restoreMoved(t, clock, life.NewMemoryStore(), after, "epoch:", "1", names, "east", "west")
+	if snapshot, ok := jointSnapshot(restored); !ok || snapshot.SnapshotID != published.SnapshotID {
+		t.Fatalf("after the asset was published again: %+v, want %+v", snapshot.Revisions, published.Revisions)
+	}
+	every, _ = log.everyEntry(t, after)
 	for _, moved := range [][]string{{"east", "west"}, {"east"}, nil} {
-		restored, _, _ := restoreMoved(t, clock, life.NewMemoryStore(), after, "epoch:later.", "2", names, moved...)
-		if snapshot, ok := jointSnapshot(restored); !ok || snapshot.SnapshotID != published.SnapshotID {
-			t.Fatalf("with %v moved after the asset was published again: %+v, want %+v", moved, snapshot.Revisions, published.Revisions)
-		}
+		same(after, every, "epoch:", "1", moved)
 	}
 }

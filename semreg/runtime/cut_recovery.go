@@ -47,9 +47,6 @@ type Recovery struct {
 	// replicas holds the runtimes the stored state is built in. seqMu covers
 	// it.
 	replicas map[replicaKey]cachedReplica
-	// unheld names the assets no lane holds the state of. The next publication
-	// drops what is kept of them.
-	unheld map[v1.AssetID]bool
 }
 
 type publisherSource struct {
@@ -268,7 +265,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	r.mu.Lock()
 	applied := maps.Clone(r.applied)
 	r.mu.Unlock()
-	unrestored, unheld := r.restoreState(env.State, superseded, corrupt, fail)
+	unrestored := r.restoreState(env.State, superseded, corrupt, fail)
 	if env.State != nil {
 		r.svc.passPosition(env.State.Position)
 	}
@@ -296,7 +293,6 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	r.noteContinuity(env)
 	r.mu.Lock()
 	r.memory = append([]byte(nil), material.Payload...)
-	r.unheld = unheld
 	r.obligations = map[life.InstanceID]*obligation{}
 	for i := range env.Obligations {
 		ob := env.Obligations[i]
@@ -686,9 +682,6 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 	// An intent no publication followed is not kept beside the next one. prev
 	// stays what the store holds, which a write in doubt is settled against.
 	base, err := withoutUnaccepted(prev)
-	if err == nil {
-		base, err = forget(base, r.unheld)
-	}
 	if err != nil {
 		r.mu.Unlock()
 		return err
@@ -715,7 +708,7 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 		return err
 	}
 	r.mu.Lock()
-	r.memory, r.unheld = intent, nil
+	r.memory = intent
 	before := r.beforeApply
 	r.mu.Unlock()
 	if before != nil {
