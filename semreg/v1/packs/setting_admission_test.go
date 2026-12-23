@@ -42,8 +42,6 @@ const (
 var settingExceptions = map[semreg.DefinitionID]string{
 	"thermal.dhw.operation_start_one_time_overrun":     realCondition,
 	"thermal.dhw.operation_stop_one_time_overrun":      realCondition,
-	"storage.operation.set_charge_limit":               realCondition,
-	"storage.operation.set_discharge_limit":            realCondition,
 	"thermal.room.operation_set_zone_mode":             listsChoices,
 	"thermal.room.operation_set_zone_cooling_mode":     listsChoices,
 	"thermal.operation.set_dhw_mode":                   listsChoices,
@@ -243,15 +241,6 @@ func (c settingCase) check(t *testing.T) {
 		if err := c.validator.MatchConstraints(c.capability, c.published); err != nil {
 			t.Fatalf("the condition itself: %v", err)
 		}
-		if !strings.HasPrefix(string(c.op.Capability.ID), "storage.") {
-			return
-		}
-		// Without a published value the limit is left to the setting route.
-		c.capability.Constraints = []semreg.TypedField{}
-		if err := c.validator.MatchConstraints(c.capability, c.request); err != nil {
-			t.Fatalf("new value without a fixed limit: %v", err)
-		}
-		c.admit(t, c.request, "")
 		return
 	}
 	if c.published != nil && reflect.DeepEqual(c.published[0].Value, argumentValue(c.request, c.published[0].ID)) {

@@ -415,8 +415,8 @@ func TestStorageSettingAcceptsAValueCheckedByItsOwner(t *testing.T) {
 			arg := semreg.TypedField{ID: field, Value: semreg.Value{Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{
 				Number: semreg.Decimal{Coefficient: "4", Exponent10: 3}, Unit: "unit.watt",
 			}}}
-			if err := v.MatchConstraints(fixed, []semreg.TypedField{arg}); semreg.ErrorIdentifier(err) != semreg.InvalidValue {
-				t.Fatalf("fixed capability result: %v", err)
+			if err := v.MatchConstraints(fixed, []semreg.TypedField{arg}); err != nil {
+				t.Fatalf("new value over a published limit: %v", err)
 			}
 			owned := fixed
 			owned.Constraints = []semreg.TypedField{}

@@ -196,9 +196,12 @@ because the PackValidator boundary sees an opaque service-instance ID.
 [Public thermal/HVAC contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/packs/thermal-hvac-v1.md).
 
 The ordinary call router admits direct room setpoint requests using the
-inclusive kelvin bounds and any applicable step published by the current
-qualified setting owner.
+inclusive kelvin bounds published by the current qualified setting owner. A
+temperature that is not on the advertised step is sent as requested.
 [Direct room temperature setpoint admission](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/packs/thermal-hvac-v1.md#direct-room-temperature-setpoint-admission).
+A zone temperature route without a complete range passes the requested value to
+its driver, and a published minimum or maximum still refuses a value beyond it.
+A zone route with a complete range keeps its step.
 
 ## Infrastructure capability pack v1
 

@@ -139,6 +139,10 @@ type settingDriver struct {
 	observed v1.Value
 	limits   *driver.ValueLimits
 	reply    string
+	// unconstrained publishes the capability without a constraint.
+	unconstrained bool
+	// kind is the subject kind, where the catalog names none for the service.
+	kind v1.DefinitionID
 
 	mu         sync.Mutex
 	session    driver.Session
@@ -205,6 +209,9 @@ func (d *settingDriver) publishSetting(ctx context.Context) error {
 		return err
 	}
 	kind, _ := catalog.ServiceSubjectKind(d.op.Service)
+	if d.kind != "" {
+		kind = d.kind
+	}
 	class, _ := catalog.ResourceKindClass(kind)
 	slot, resource := string(settingResource), settingResource
 	anchor := v1.ResourceAnchor{Class: class, Basis: v1.AnchorOperatorSlot, Slot: &slot, Evidence: []v1.EvidenceRef{syntheticEvidence("anchor")}}
@@ -240,7 +247,7 @@ func (d *settingDriver) publishSetting(ctx context.Context) error {
 			Qualification: v1.QualificationQualified, Availability: v1.AvailabilityAvailable, Revision: "1"}},
 		CapabilityUpserts: []v1.CapabilityInstance{{InstanceID: "cap:setting", ServiceInstance: "service:setting", Definition: d.op.Capability, BindingID: "binding:setting",
 			Qualification: v1.QualificationQualified, Availability: v1.AvailabilityAvailable,
-			Constraints:        []v1.TypedField{{ID: d.op.Argument.ID, Value: d.observed}},
+			Constraints:        d.constraints(),
 			ActivationEvidence: []v1.EvidenceRef{syntheticEvidence("activation")}, Revision: "1"}},
 		FactUpserts: []v1.FactCandidate{d.fact(d.current, d.observed, now)},
 		ObservedAt:  wallTime(now),
@@ -254,6 +261,13 @@ func (d *settingDriver) publishSetting(ctx context.Context) error {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func (d *settingDriver) constraints() []v1.TypedField {
+	if d.unconstrained {
+		return []v1.TypedField{}
+	}
+	return []v1.TypedField{{ID: d.op.Argument.ID, Value: d.observed}}
 }
 
 func (d *settingDriver) fact(id v1.CandidateID, value v1.Value, at time.Time) v1.FactCandidate {

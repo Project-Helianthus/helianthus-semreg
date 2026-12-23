@@ -41,12 +41,14 @@ and `api/v1/packs/storage-bms-contract-tables.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units, for `helianthus.pack.storage@1.1.0`; their SHA-256 values are
 respectively
-`bd587ff8a0900945f3034ee5377cb7b014cdbd4ba9259c4e81e3d82d15427b76` and
+`02aba587c6c171db52bce38d4829e237bcf7d40a8a2df30b90d4189370627cac` and
 `46cb51c53e6058cb3b5ae7c4c7bd89c90fd1fd516a64a2ea8e06bb09d6bd3905`.
 [The storage owner bounds](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/320)
 add six routing vectors. The runtime executes them with owner-advertised limits
-for both charge and discharge, and confirms that a fixed constraint keeps
-its exact-value semantics.
+for both charge and discharge, and admits a new value over a published limit.
+A published limit is an observation, as
+[helianthus-docs-semantic #520](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/520)
+states.
 The battery time remaining and time to full
 (`storage.state.time_remaining` and `storage.state.time_to_full`) are in
 `unit.second` on `storage.dimension.pack`, with empty bounds
@@ -106,8 +108,11 @@ observations. The Gree candidate stays a candidate with unknown loss. The copy
 also holds the two hot-water boost events, `thermal.capability.read.pump` and
 the event vectors of the
 [catalog events and string relation](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/517).
+The direct room setpoint vectors are those of
+[helianthus-docs-semantic #520](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/520):
+a temperature off the step is sent as requested.
 Its SHA-256 is
-`b6af394b550bf3ef97b67313cca2d6a6fc4a03545b2682dfa63f5a1bd554cac3`;
+`ac41d4ffb2ffcd59a729fe470b42afe9e2141c0e9b93e3864a6f14040a5c89b9`;
 `TestThermalMachineFixtureVectors` compares the digest of the copy with the
 digest of the approved preimage it holds. The fixture declares 295 fields, twenty-one
 resource dimensions, twenty-one services, ninety-five capabilities and fifteen relation

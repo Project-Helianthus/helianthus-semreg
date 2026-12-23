@@ -91,3 +91,53 @@ func TestStorageSettingOwnerVectors(t *testing.T) {
 		})
 	}
 }
+
+// A new limit over a published one leaves unchanged, and the route's minimum
+// and maximum still refuse a value outside them.
+func TestStorageLimitWithANewValueIsHeldToTheRouteLimits(t *testing.T) {
+	for _, tc := range []struct {
+		operation semreg.DefinitionID
+		field     semreg.DefinitionID
+	}{
+		{"storage.operation.set_charge_limit", "storage.limit.charge_power"},
+		{"storage.operation.set_discharge_limit", "storage.limit.discharge_power"},
+	} {
+		for _, request := range []struct {
+			name   string
+			value  semreg.Value
+			reason string
+		}{
+			{"new value", wattExp("4", 3), ""},
+			{"at the minimum", wattExp("1", 3), ""},
+			{"at the maximum", wattExp("6", 3), ""},
+			{"below the minimum", wattExp("5", 2), ReasonOutsideLimit + " min="},
+			{"above the maximum", wattExp("7", 3), ReasonOutsideLimit + " max="},
+		} {
+			t.Run(string(tc.operation)+"/"+request.name, func(t *testing.T) {
+				rig := newRig(t, publishSpec{
+					name: "battery", validator: storage.New(), operation: tc.operation,
+					resource: "resource:interface:01", asset: "asset:storage", value: wattExp("3", 3), skipRegister: true,
+				})
+				route := rig.plant.settingRoute(&driver.ValueLimits{
+					Min: wattExp("1", 3).Quantity, Max: wattExp("6", 3).Quantity, Origin: driver.LimitDeviceQuery,
+					Evidence: []semreg.EvidenceRef{pubEvidence("battery-limits")},
+				})
+				if _, err := rig.router.ScopeOf(rig.scope).RegisterExecutor(route, rig.exec); err != nil {
+					t.Fatal(err)
+				}
+				rig.use([]driver.SettingRoute{route})
+				arguments := []semreg.TypedField{{ID: tc.field, Value: request.value}}
+				result := rig.invoke(nil, rig.plant.request(arguments, 20*time.Second))
+				if request.reason != "" {
+					assertIdle(t, rig.exec)
+					assertRefusal(t, result, StatusFailed, operation.OutcomeRejected, operation.DeliveryNotSent, request.reason)
+					return
+				}
+				if calls, sends := rig.exec.counts(); calls != 1 || sends != 1 || result.Status != StatusProtocolAck ||
+					!reflect.DeepEqual(rig.exec.last.Request.Arguments, arguments) {
+					t.Fatalf("calls %d, sends %d, result %+v", calls, sends, result)
+				}
+			})
+		}
+	}
+}

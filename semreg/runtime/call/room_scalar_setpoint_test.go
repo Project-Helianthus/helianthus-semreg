@@ -2,6 +2,7 @@ package call
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +26,7 @@ func TestDirectRoomSetpointUsesQualifiedOwnerLimits(t *testing.T) {
 		{"upper bound", "29815", operation.OutcomeAcknowledgedUnverified},
 		{"below minimum", "28765", operation.OutcomeRejected},
 		{"above maximum", "29865", operation.OutcomeRejected},
-		{"off step", "2944", operation.OutcomeRejected},
+		{"off step", "2944", operation.OutcomeAcknowledgedUnverified},
 		{"missing owner", "29465", operation.OutcomeRejected},
 		{"stale owner", "29465", operation.OutcomeRejected},
 		{"unqualified owner", "29465", operation.OutcomeRejected},
@@ -147,8 +148,8 @@ func TestDirectRoomSetpointUsesQualifiedOwnerLimits(t *testing.T) {
 			}
 			result := rig.invoke(nil, request)
 			switch tc.name {
-			case "below minimum", "above maximum", "off step":
-				bound := map[string]string{"below minimum": "min", "above maximum": "max", "off step": "step"}[tc.name]
+			case "below minimum", "above maximum":
+				bound := map[string]string{"below minimum": "min", "above maximum": "max"}[tc.name]
 				if !strings.HasPrefix(result.Reason, ReasonOutsideLimit+" "+bound+"=") {
 					t.Fatalf("expected %s refusal, got %s", bound, result.Reason)
 				}
@@ -160,6 +161,11 @@ func TestDirectRoomSetpointUsesQualifiedOwnerLimits(t *testing.T) {
 			}
 			if result.KernelOutcome != tc.want || calls != wantCalls || sends != wantCalls {
 				t.Fatalf("outcome %s, calls %d, sends %d: %+v", result.KernelOutcome, calls, sends, result)
+			}
+			// What leaves is the caller's own value, on the step or not.
+			if wantCalls == 1 && (!reflect.DeepEqual(rig.exec.last.Request.Arguments, request.Arguments) ||
+				!reflect.DeepEqual(rig.exec.last.ExpectedEffect.Expected, requested)) {
+				t.Fatalf("dispatch differs from the requested temperature: %+v", rig.exec.last)
 			}
 		})
 	}

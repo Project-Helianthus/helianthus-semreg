@@ -7,6 +7,7 @@ import (
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/energymanagement"
 )
 
@@ -63,6 +64,23 @@ func fieldDimension(pack semreg.PackRef, id semreg.DefinitionID) semreg.Definiti
 		}
 	}
 	return ""
+}
+
+// isRouteKeyedOperation reports a setting whose fact has dimensions beside its
+// subject that no argument names, such as a sequence, a preset or a target.
+// The fact key of its setting route states them, so the expected effect takes
+// that key.
+func isRouteKeyedOperation(ref semreg.DefinitionRef) bool {
+	op, ok := findOperation(ref)
+	if !ok || op.EffectFact != (semreg.DefinitionRef{}) || isAddressedSetpointOperation(ref) {
+		return false
+	}
+	catalog, err := graph.Embedded()
+	if err != nil {
+		return false
+	}
+	element, ok := catalog.PackEntry(op.Argument)
+	return ok && element.Fact != nil && len(element.Fact.Qualifiers) != 0
 }
 
 func isEVSEPhaseCurrentOperation(ref semreg.DefinitionRef) bool {

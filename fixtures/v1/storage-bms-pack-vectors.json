@@ -1131,7 +1131,7 @@
           "exponent10": 3
         }
       },
-      "expected": "rejected"
+      "expected": "admitted_for_dispatch"
     },
     {
       "case": "native_range",
@@ -1206,7 +1206,7 @@
           "exponent10": 3
         }
       },
-      "expected": "rejected"
+      "expected": "admitted_for_dispatch"
     }
   ]
 }
