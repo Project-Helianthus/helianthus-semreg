@@ -319,7 +319,7 @@ var unionFields = []fieldSpec{
 	{"evse.target.state_of_charge", semreg.ValueQuantity, "unit.ratio", "evse.dimension.evse", nil, nil, nil},
 	{"evse.target.time_of_day", semreg.ValueQuantity, "unit.second", "evse.dimension.evse", nil, nil, nil},
 	{"evse.vehicle.ac_power", semreg.ValueQuantity, "unit.watt", "evse.dimension.vehicle", nil, nil, nil},
-	{"evse.vehicle.approximate_efficiency", semreg.ValueQuantity, "", "evse.dimension.evse", nil, nil, nil},
+	{"evse.vehicle.approximate_efficiency", semreg.ValueQuantity, "unit.metre_per_joule", "evse.dimension.evse", nil, nil, nil},
 	{"evse.vehicle.battery_capacity", semreg.ValueQuantity, "unit.joule", "evse.dimension.vehicle", nil, nil, nil},
 	{"evse.vehicle.connection", semreg.ValueSymbol, "", "evse.dimension.vehicle", nil, nil, []string{"evse.vehicle.connection.connected", "evse.vehicle.connection.disconnected"}},
 	{"evse.vehicle.identifier", semreg.ValueText, "", "evse.dimension.vehicle", nil, nil, nil},

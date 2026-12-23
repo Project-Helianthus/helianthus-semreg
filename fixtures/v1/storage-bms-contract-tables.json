@@ -4,6 +4,8 @@
       "field_ids": [
         "storage.state.soc",
         "storage.state.soh",
+        "storage.state.time_remaining",
+        "storage.state.time_to_full",
         "storage.pack.voltage",
         "storage.pack.current",
         "storage.pack.power",
@@ -1177,6 +1179,22 @@
       },
       {
         "id": "storage.state.soh",
+        "pack": {
+          "id": "helianthus.pack.storage",
+          "version": "1.1.0"
+        },
+        "version": "1.1.0"
+      },
+      {
+        "id": "storage.state.time_remaining",
+        "pack": {
+          "id": "helianthus.pack.storage",
+          "version": "1.1.0"
+        },
+        "version": "1.1.0"
+      },
+      {
+        "id": "storage.state.time_to_full",
         "pack": {
           "id": "helianthus.pack.storage",
           "version": "1.1.0"
@@ -2571,6 +2589,28 @@
       "unit": "unit.one"
     },
     {
+      "bounds": {
+        "maximum": null,
+        "minimum": null
+      },
+      "dimension": "storage.dimension.pack",
+      "id": "storage.state.time_remaining",
+      "kind": "quantity",
+      "optional": true,
+      "unit": "unit.second"
+    },
+    {
+      "bounds": {
+        "maximum": null,
+        "minimum": null
+      },
+      "dimension": "storage.dimension.pack",
+      "id": "storage.state.time_to_full",
+      "kind": "quantity",
+      "optional": true,
+      "unit": "unit.second"
+    },
+    {
       "dimension": "storage.dimension.pack",
       "id": "storage.status.charge_direction",
       "kind": "symbol",
@@ -3319,6 +3359,8 @@
       "fields": [
         "storage.state.soc",
         "storage.state.soh",
+        "storage.state.time_remaining",
+        "storage.state.time_to_full",
         "storage.pack.voltage",
         "storage.pack.current",
         "storage.pack.power",

@@ -35,7 +35,6 @@ const (
 	listsChoices      = "a list of choices"
 	needsRecords      = "owner checked records"
 	realCondition     = "a condition"
-	noUnit            = "a quantity without a unit"
 )
 
 // The operations that are not plain observations are listed here, so that a new
@@ -48,7 +47,6 @@ var settingExceptions = map[semreg.DefinitionID]string{
 	"thermal.room.operation_set_zone_mode":             listsChoices,
 	"thermal.room.operation_set_zone_cooling_mode":     listsChoices,
 	"thermal.operation.set_dhw_mode":                   listsChoices,
-	"evse.operation.set_vehicle_efficiency":            noUnit,
 	"evse.operation.change_vehicle_incentives":         needsRecords,
 	"evse.operation.change_vehicle_power_curve":        needsRecords,
 	"evse.operation.change_vehicle_tariff_description": needsRecords,
@@ -99,11 +97,6 @@ func TestEverySettingOperationAdmitsANewValue(t *testing.T) {
 				t.Errorf("%s serves %s and %s", op.Capability.ID, other, op.Ref.ID)
 			}
 			served[op.Capability] = op.Ref.ID
-			if settingExceptions[op.Ref.ID] == noUnit {
-				counts[noUnit]++
-				requireNoPublishableUnit(t, validator, op, registry)
-				continue
-			}
 			if settingExceptions[op.Ref.ID] == needsRecords {
 				counts[needsRecords]++
 				continue
@@ -120,29 +113,12 @@ func TestEverySettingOperationAdmitsANewValue(t *testing.T) {
 			t.Errorf("%s is listed as an exception and is not in the registry", id)
 		}
 	}
-	for _, class := range []string{observesArgument, observesParameter, noConstraint, listsChoices, needsRecords, realCondition, noUnit} {
+	for _, class := range []string{observesArgument, observesParameter, noConstraint, listsChoices, needsRecords, realCondition} {
 		if counts[class] == 0 {
 			t.Errorf("no operation has %s", class)
 		}
 	}
 	t.Logf("operations by capability: %v", counts)
-}
-
-// requireNoPublishableUnit records an operation that no admission rule can
-// reach: its field is a quantity that names no unit, and a quantity without a
-// unit is not a value. A unit added to the field fails this check.
-func requireNoPublishableUnit(t *testing.T, validator settingPack, op semreg.OperationMetadata, registry *semreg.PackMetadataRegistry) {
-	t.Helper()
-	field, ok := registry.Field(op.Argument)
-	if !ok || field.ValueKind != semreg.ValueQuantity || field.CanonicalUnit != nil {
-		t.Fatalf("%s is no longer a quantity without a unit: %#v", op.Argument.ID, field)
-	}
-	for _, unit := range []semreg.DefinitionID{"", "unit.one", "unit.ratio"} {
-		value := semreg.Value{Kind: semreg.ValueQuantity, Quantity: &semreg.Quantity{Number: semreg.Decimal{Coefficient: "1"}, Unit: unit}}
-		if err := validator.ValidateField(op.Argument, semreg.TypedField{ID: op.Argument.ID, Value: value}); err == nil {
-			t.Fatalf("%s accepts unit %q", op.Argument.ID, unit)
-		}
-	}
 }
 
 type settingCase struct {

@@ -41,12 +41,16 @@ and `api/v1/packs/storage-bms-contract-tables.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units, for `helianthus.pack.storage@1.1.0`; their SHA-256 values are
 respectively
-`539d046e26ae54620f68f4c43e877860eb67e70e07ee44a9268097e8ee2e18f5` and
-`b3031f7fc3a044f7bdece53341a513b767dc7c44bd38116eae1d6d705de5d95a`.
+`bd587ff8a0900945f3034ee5377cb7b014cdbd4ba9259c4e81e3d82d15427b76` and
+`46cb51c53e6058cb3b5ae7c4c7bd89c90fd1fd516a64a2ea8e06bb09d6bd3905`.
 [The storage owner bounds](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/320)
 add six routing vectors. The runtime executes them with owner-advertised limits
 for both charge and discharge, and confirms that a fixed constraint keeps
 its exact-value semantics.
+The battery time remaining and time to full
+(`storage.state.time_remaining` and `storage.state.time_to_full`) are in
+`unit.second` on `storage.dimension.pack`, with empty bounds
+([units of the Matter quantities](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/511)).
 State of charge and state of health are in `unit.ratio` from 0 to 1. The two
 energy counters and the three energy capacities (`storage.energy.remaining`,
 `storage.energy.usable_capacity` and `storage.energy.nominal_capacity`) are in
@@ -83,6 +87,8 @@ and omitted, explicitly empty and supplied error text.
 The copy declares `evse.relation.connector_supply`, the `supplies` relation
 from a connector to a vehicle that names the positive direction of the charger's
 signed values ([signed power direction](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/504)).
+`evse.vehicle.approximate_efficiency` is in `unit.metre_per_joule`
+([units of the Matter quantities](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/511)).
 The EVSE pack tests execute all fourteen static catalog vectors, including the
 five-domain catalog, relation and Portal metadata, operation safety, Tesla,
 eeBUS, Matter, and counter-policy boundaries. The static eeBUS row records
@@ -125,7 +131,10 @@ is a byte-for-byte copy of
 `api/v1/packs/infrastructure-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units. Its SHA-256 is
-`29af403bb19ee42cfc8aa4d2db0439864911bf712c36817fa35e266e67492465`.
+`c73e771ac6aed2a64b980e9d78451d1650fc3f900f650e67e6645e56a9e96cb1`.
+The harmonic current is in `unit.ampere` and the harmonic phase in
+`unit.radian`, positive when the phase leads
+([units of the Matter quantities](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/511)).
 The import and export energy are in `unit.joule` with a maximum of
 3.6 × 10^18. Line-to-line voltage is `infrastructure.ac.voltage_line_line`
 on `infrastructure.dimension.line_pair`, with that dimension, its service
@@ -153,7 +162,12 @@ byte-for-byte copy of `api/v1/packs/equipment-acceptance-vectors.json` from
 [`v1/energy-management-pack-vectors.json`](v1/energy-management-pack-vectors.json) is a
 byte-for-byte copy of `api/v1/packs/energy-management-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`. Its SHA-256 is
-`59eabcf0dbae3d7881fa46f15bb16e89b5b0eaacc81db827105838636027bd07`.
+`4b41255d48b09e675905b260b66c22c29a100c493718aa1d22aa208a590a52e4`.
+The two grid carbon intensities are in `unit.kilogram_per_joule`, and the
+appliance, power series and direct control power fields are signed
+([units of the Matter quantities](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/511)).
+`energy.tariff.component_threshold` names no unit of its own: its unit is
+the one of its tariff.
 
 [`v1/foundation-vectors.json`](v1/foundation-vectors.json) copies the 30
 foundation-relevant vector entries from the merged semantic v1 contract at
@@ -415,11 +429,16 @@ In the copy of the
 change every signed power, current and power factor element names a `supplies`
 definition as its positive direction, no entry carries `native_convention`, and
 `evse.relation.connector_supply` is added.
+In the copy of the
+[units of the Matter quantities](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/511)
+change the two storage battery times are added, and the electrical power that
+an energy manager states, its power series and direct control, and that of a
+heat generator are signed with `infrastructure.relation.feeder_circuit`.
 The constant `graph.PinnedDigest` holds the fixture digest and
 `graph.Load` requires those exact bytes. Every in-place edit of the source catalog moves the copy, this
 digest, the constant, the root package's pinned catalog digest and the catalog
 bytes embedded in `semreg/v1/graph` together. The catalog lists six planes,
-seven core relation types, 2087 entries and ten lenses, and marks
+seven core relation types, 2089 entries and ten lenses, and marks
 `resource.site` as the installation root. It lists the identification schemes
 `scheme.ieee.eui48` and `scheme.ieee.eui64`, both with issuer `none`. It has
 no entry of disposition `unknown`; a test that needs an unknown entry sets one
@@ -432,7 +451,7 @@ authority.
 
 [`v1/graph-acceptance-vectors.json`](v1/graph-acceptance-vectors.json) is the
 `helianthus.semantic.graph.acceptance/v1` document copied byte for byte from the
-merged [signed power direction contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/504).
+merged [units of the Matter quantities](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/511).
 `TestGraphAcceptanceVectorsPin` in `semreg/v1/graph` checks the fixture
 digest. The document records the catalog digest of the pinned catalog copy.
 The active graph vectors use the synchronized digest in the header and lens
