@@ -113,27 +113,21 @@ func NewSupervisor(set PlanSet, opts Options) (*Supervisor, error) {
 
 // classifyError turns a rejected configuration into a final start failure.
 // Other start errors that report Retryable enter the manager's retry series.
+// Every failure keeps the class and cause its error supplies.
 func classifyError(err error) Failure {
+	detail := errorFailureDetail(err)
 	var rejected driver.RejectedConfiguration
 	if errors.As(err, &rejected) && rejected.ConfigRejected() {
-		return Failure{Reason: Reason{Code: ReasonConfigInvalid}}
+		return Failure{Reason: Reason{Code: ReasonConfigInvalid}, Detail: detail}
 	}
 	reason := ReasonInternalError
 	var coded interface{ ReasonCode() ReasonCode }
 	if errors.As(err, &coded) {
 		reason = coded.ReasonCode()
 	}
-	failure := Failure{Reason: Reason{Code: reason}}
+	failure := Failure{Reason: Reason{Code: reason}, Detail: detail}
 	if retryable(err) {
 		failure.Reason = Reason{Code: ReasonDependencyUnavailable, Retryable: true}
-		var legacy interface{ FailureDetail() FailureDetail }
-		var detailed driver.DetailedFailure
-		switch {
-		case errors.As(err, &legacy):
-			failure.Detail = legacy.FailureDetail()
-		case errors.As(err, &detailed):
-			failure.Detail = driverFailureDetail(detailed.FailureDetail())
-		}
 	}
 	return failure
 }

@@ -82,13 +82,17 @@ type Snapshot struct {
 	SafetyQuarantined     bool
 	ActiveOperation       uint64
 	ChangedAtUTC          time.Time
+	// LastFailure describes the last failure of the current failure series. It
+	// is zero after a successful start, at the opening of a new series and
+	// when that failure supplied no detail.
+	LastFailure FailureDetail
 }
 
 // Failure is a classified runtime failure supplied to the lifecycle manager.
 type Failure struct {
 	Reason Reason
-	// Detail optionally describes the failure for display. Only a retryable
-	// failure that schedules a retry carries it into the snapshot.
+	// Detail optionally describes the failure for display. The snapshot
+	// carries it in the retry it schedules and as LastFailure.
 	Detail FailureDetail
 }
 
@@ -347,7 +351,10 @@ type managedDriver struct {
 	retryRemaining  int
 	// retrySeries counts the retries scheduled in the current failure
 	// series; it resets together with retryRemaining.
-	retrySeries       int
+	retrySeries int
+	// lastFailure is the detail of the series' last failure; it resets
+	// together with retryRemaining.
+	lastFailure       FailureDetail
 	retryToken        uint64
 	retryCancel       context.CancelFunc
 	retryNeedsReplace bool
@@ -501,6 +508,7 @@ func (driver *managedDriver) snapshotLocked() Snapshot {
 		SafetyQuarantined:     driver.quarantined,
 		ActiveOperation:       driver.activeOperation,
 		ChangedAtUTC:          driver.changedAt,
+		LastFailure:           driver.lastFailure,
 	}
 	if driver.retry != nil {
 		retry := *driver.retry
@@ -774,6 +782,7 @@ func (manager *Manager) stopLocked(ctx context.Context, driver *managedDriver) (
 		driver.quarantined = true
 		manager.transitionLocked(driver, ObservedFailed, Reason{Code: ReasonCloseUnconfirmed}, nil, nil)
 	default:
+		driver.lastFailure = FailureDetail{}
 		manager.transitionLocked(driver, ObservedFailed, Reason{Code: ReasonInternalError}, nil, nil)
 	}
 	return finish(class), pending
@@ -906,6 +915,11 @@ func (manager *Manager) retireHeldAdmission(driver *managedDriver, control *atte
 		}
 		driver.quarantined = true
 		driver.activeOperation = 0
+		if lost {
+			driver.lastFailure = loss.failure.Detail.normalized()
+		} else {
+			driver.lastFailure = manager.classify(driver, holdErr).Detail.normalized()
+		}
 		manager.transitionLocked(driver, ObservedFailed, Reason{Code: ReasonCloseUnconfirmed}, nil, nil)
 		report.Observed, report.Reason = driver.observed, driver.reason
 		driver.mu.Unlock()
@@ -1010,6 +1024,12 @@ func (manager *Manager) finishAttempt(driver *managedDriver, control *attemptCon
 	if errors.Is(err, ErrSafetyQuarantined) || driver.runtimeQuarantined() {
 		driver.quarantined = true
 		driver.activeOperation = 0
+		// A replacement that cannot close its predecessor starts nothing: the
+		// failure it was replacing stays the last one.
+		detail := manager.classify(driver, err).Detail.normalized()
+		if detail != (FailureDetail{}) || !errors.Is(err, ErrSafetyQuarantined) {
+			driver.lastFailure = detail
+		}
 		manager.transitionLocked(driver, ObservedFailed, Reason{Code: ReasonCloseUnconfirmed}, nil, nil)
 		return
 	}
@@ -1026,6 +1046,7 @@ func (manager *Manager) finishAttempt(driver *managedDriver, control *attemptCon
 	if replace {
 		driver.needsReplace = true
 	}
+	driver.lastFailure = failure.Detail.normalized()
 	if failure.Reason.Retryable && driver.retryContinuesLocked() {
 		manager.scheduleRetryLocked(driver, operation, replace, failure.Detail, retryOrigin)
 		driver.heldProviderLoss = lost
@@ -1038,11 +1059,12 @@ func (manager *Manager) finishAttempt(driver *managedDriver, control *attemptCon
 	manager.transitionLocked(driver, ObservedFailed, failure.Reason, nil, nil)
 }
 
-// resetRetryLocked opens a new failure series: the full fast budget and the
-// persistent schedule from its first delay.
+// resetRetryLocked opens a new failure series: the full fast budget, the
+// persistent schedule from its first delay and no last failure.
 func (driver *managedDriver) resetRetryLocked() {
 	driver.retryRemaining = driver.cfg.Retry.Budget
 	driver.retrySeries = 0
+	driver.lastFailure = FailureDetail{}
 }
 
 // retryContinuesLocked reports whether a retryable failure schedules another
@@ -1245,6 +1267,7 @@ func (manager *Manager) ReportFailure(id string, correlation Correlation, failur
 	manager.fenceWithdrawalLocked(driver)
 	driver.needsReplace = true
 	driver.resetRetryLocked()
+	driver.lastFailure = failure.Detail.normalized()
 	if failure.Reason.Retryable {
 		if driver.retryContinuesLocked() {
 			manager.scheduleRetryLocked(driver, operation, true, failure.Detail, retryOrigin)

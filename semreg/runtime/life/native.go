@@ -19,10 +19,12 @@ import (
 // and only for BACKOFF.
 //
 // A BACKOFF observation may also describe the failure that scheduled the
-// retry: FailureClass is one of the closed classes and FailureCause is display
-// text from which the owner has already removed every address. A cause needs
-// its class, and neither is accepted outside BACKOFF. The service bounds and
-// re-checks the cause before it enters the view.
+// retry, and a FAILED observation the last failure: FailureClass is one of the
+// closed classes and FailureCause is display text from which the owner has
+// already removed every address. A cause needs its class, and neither is
+// accepted in another state. The service bounds and re-checks the cause before
+// it enters the view. A FAILED observation without them states that the last
+// failure supplied none.
 type NativeObservation struct {
 	State          ObservedState
 	Reason         ReasonCode
@@ -94,7 +96,7 @@ func nativeObservable(obs NativeObservation) bool {
 		return false
 	}
 	failure := obs.FailureClass != "" || obs.FailureCause != ""
-	if failure && (obs.State != ObservedBackoff || !obs.FailureClass.Valid()) {
+	if failure && ((obs.State != ObservedBackoff && obs.State != ObservedFailed) || !obs.FailureClass.Valid()) {
 		return false
 	}
 	switch obs.State {
@@ -141,9 +143,24 @@ func (s *Service) ObserveNative(corr LifecycleCorrelation, obs NativeObservation
 		return true
 	}
 	d.native = &pendingNative{corr: corr, obs: obs}
+	// A STOP or RESTART accepted before the reconciler applies the observation
+	// drops it; the admitted generation's failure is kept for its status.
+	if d.live != nil && d.inflight == nil && d.untyped == nil {
+		d.noteNativeLocked(obs)
+	}
 	d.mu.Unlock()
 	s.wakeDriver(d)
 	return true
+}
+
+// noteNativeLocked records what the native owner's report says about the last
+// failure: a failure replaces it and a recovered generation clears it. The
+// caller holds d.mu.
+func (d *driverState) noteNativeLocked(obs NativeObservation) {
+	switch obs.State {
+	case ObservedRunning, ObservedDegraded, ObservedBackoff, ObservedFailed:
+		d.failure = FailureDetail{Class: obs.FailureClass, Cause: obs.FailureCause}.displayed()
+	}
 }
 
 // applyNative publishes the queued executor observation from the reconciler
@@ -180,6 +197,7 @@ func (s *Service) applyNative(d *driverState, rec ControlRecord) {
 		d.quarantined = true
 	}
 	if apply {
+		d.noteNativeLocked(pending.obs)
 		// The decision guard spans the publication: a STOP or RESTART that
 		// begins now is refused as busy instead of committing between the
 		// checks above and the published observation.

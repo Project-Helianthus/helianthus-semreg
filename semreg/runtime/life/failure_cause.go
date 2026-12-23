@@ -1,8 +1,11 @@
 package life
 
 import (
+	"errors"
 	"regexp"
 	"strings"
+
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
 // MaxFailureCauseChars bounds the cause text of a recovery view. The cause is
@@ -34,6 +37,30 @@ var failureCauseTokenShapes = []*regexp.Regexp{
 var failureCauseOperandPrefix = regexp.MustCompile(`(?i)\b(?:dial|lookup|resolve|connect to)\s+`)
 
 var failureCauseNetworkWord = regexp.MustCompile(`^(?i:tcp|udp)\s+`)
+
+// errorFailureDetail returns the class and cause an error supplies for its
+// failure, through wrapping. The host's own lifecycle failure detail takes
+// precedence over a driver's. An error without one, and a nil error, give the
+// zero value.
+func errorFailureDetail(err error) FailureDetail {
+	var own interface{ FailureDetail() FailureDetail }
+	var detailed driver.DetailedFailure
+	switch {
+	case errors.As(err, &own):
+		return own.FailureDetail().normalized()
+	case errors.As(err, &detailed):
+		return driverFailureDetail(detailed.FailureDetail()).normalized()
+	}
+	return FailureDetail{}
+}
+
+// displayed is the detail as a status view carries it: the closed class and
+// the cause bounded and address-free.
+func (detail FailureDetail) displayed() FailureDetail {
+	detail = detail.normalized()
+	detail.Cause = sanitizeFailureCause(detail.Cause)
+	return detail
+}
 
 // sanitizeFailureCause returns the display text of a failure cause for the
 // recovery view: printable ASCII on one line, every address replaced, at most

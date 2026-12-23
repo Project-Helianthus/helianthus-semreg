@@ -285,6 +285,33 @@ func (s *Service) settle(d *driverState, a *attempt, fn func()) bool {
 	return true
 }
 
+// setFailure records the detail a FAILED observation of the driver shows: that
+// of the last failure since the last start attempt, or none.
+func (s *Service) setFailure(d *driverState, detail FailureDetail) {
+	d.mu.Lock()
+	d.failure = detail.displayed()
+	d.mu.Unlock()
+}
+
+// withFailureLocked gives a FAILED observation the driver's last failure, so a
+// later cleanup outcome (an unconfirmed close, a stalled or spent cleanup)
+// keeps it. The caller holds d.mu.
+func (d *driverState) withFailureLocked(obs observation) observation {
+	if obs.state == ObservedFailed {
+		obs.failureClass, obs.failureCause = d.failure.Class, d.failure.Cause
+	}
+	return obs
+}
+
+// startOutcomeDetail is the detail of one executor Start outcome: that of the
+// native recovery it was admitted into, or that of its error. Success has none.
+func startOutcomeDetail(err error) FailureDetail {
+	if obs, ok := recoveringStart(err); ok {
+		return FailureDetail{Class: obs.FailureClass, Cause: obs.FailureCause}
+	}
+	return errorFailureDetail(err)
+}
+
 // setCorr records the correlation the driver's next observations refer to.
 func (s *Service) setCorr(d *driverState, c LifecycleCorrelation) {
 	d.mu.Lock()
@@ -706,8 +733,10 @@ func (s *Service) runTypedAttempt(d *driverState, t Transition, a *attempt) (boo
 		a.chargedTo = 0
 		a.corr = s.corr(d, t)
 		s.setCorr(d, a.corr)
+		s.setFailure(d, FailureDetail{})
 		s.observe(d, observation{state: ObservedStarting, reason: ReasonStartRequested})
 		err := d.exec.Start(a.ctx, a.corr)
+		s.setFailure(d, startOutcomeDetail(err))
 		if s.ctx.Err() != nil {
 			return false, 0
 		}
@@ -925,6 +954,7 @@ func (s *Service) runUntyped(d *driverState) {
 				return
 			}
 			obs.epoch, obs.generation = a.corr.Epoch, a.corr.Generation
+			obs = d.withFailureLocked(obs)
 			d.corr = a.corr
 			d.untyped = nil
 			d.autoStartDone = true
@@ -1005,9 +1035,11 @@ func (s *Service) runUntyped(d *driverState) {
 		a.attemptsUsed = attempts
 		current := a.corr
 		d.corr = current
+		d.failure = FailureDetail{}
 		d.mu.Unlock()
 		s.observe(d, observation{state: ObservedStarting, reason: ReasonStartRequested})
 		err := d.exec.Start(a.ctx, current)
+		s.setFailure(d, startOutcomeDetail(err))
 		if s.ctx.Err() != nil {
 			return
 		}

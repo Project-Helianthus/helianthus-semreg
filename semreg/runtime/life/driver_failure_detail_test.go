@@ -201,22 +201,6 @@ func TestTerminalFailureDetailReachesTheRetrySnapshot(t *testing.T) {
 	}
 }
 
-func TestDetailIsCarriedOnlyWithARetryableFailure(t *testing.T) {
-	t.Parallel()
-	detail := driver.FailureDetail{Class: driver.FailureOther, Cause: "synthetic failure detail"}
-	t.Run("non-retryable start", func(t *testing.T) {
-		r, _ := newDriverStartFailureRig(t, driverStartFailure{detail: detail})
-		r.start()
-		assertDriverFailureFinal(t, r, ReasonInternalError)
-	})
-	t.Run("terminal failure without retry policy", func(t *testing.T) {
-		r, signal := newDriverTerminalFailureRig(t, driver.RetryPolicy{}, &terminalDetailProbe{detail: detail})
-		r.start()
-		close(signal)
-		assertDriverFailureFinal(t, r, ReasonProviderUnavailable)
-	})
-}
-
 func TestUnknownClassBecomesOther(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
