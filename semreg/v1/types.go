@@ -1,5 +1,7 @@
 package semreg
 
+import "encoding/json"
+
 // ContractKernelV1 is the root semantic-kernel contract identifier. It is the
 // required contract of PublicationBatch and Snapshot. The normative record
 // contract is owned by
@@ -369,7 +371,9 @@ type Quantity struct {
 
 // Value is a tagged union: exactly the payload matching Kind is non-nil and
 // every other payload is nil. Text is NFC UTF-8 of at most 4096 bytes;
-// Symbols holds 1 through 64 unique symbols sorted by namespace then token.
+// Symbols holds 0 through 64 unique symbols sorted by namespace then token. It
+// is present when the slice is not nil: the empty set says that no member
+// applies and is different from a missing value.
 // Records holds an ordered list of field records. Its owning pack validates
 // member identity, ordering, count and the meaning of an empty list.
 // The owning pack defines the allowed kind, unit, range and symbol set.
@@ -382,6 +386,19 @@ type Value struct {
 	Symbols  []Symbol       `json:"symbols,omitempty"`
 	Time     *TimePoint     `json:"time,omitempty"`
 	Records  *[]FieldRecord `json:"records,omitempty"`
+}
+
+// MarshalJSON writes the empty symbol set as "symbols":[]. The omitempty option
+// of the member would drop it; only a nil slice is an absent payload.
+func (v Value) MarshalJSON() ([]byte, error) {
+	type members Value
+	if v.Symbols == nil || len(v.Symbols) != 0 {
+		return json.Marshal(members(v))
+	}
+	return json.Marshal(struct {
+		members
+		Symbols []Symbol `json:"symbols"`
+	}{members(v), v.Symbols})
 }
 
 // Dimension qualifies a fact key with a pack-defined member. Its value is

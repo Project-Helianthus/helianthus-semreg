@@ -122,7 +122,7 @@ func validateSymbols(symbols []Symbol) error {
 	for _, s := range symbols {
 		errs = append(errs, s.Validate())
 	}
-	if len(symbols) < 1 || len(symbols) > 64 {
+	if len(symbols) > 64 {
 		errs = append(errs, errID(BoundsExceeded, "symbols"))
 	}
 	if dup {

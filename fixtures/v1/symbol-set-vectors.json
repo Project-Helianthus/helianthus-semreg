@@ -1,0 +1,48 @@
+{
+  "contract": "helianthus.semantic.kernel.acceptance/v1",
+  "source": {
+    "repository": "Project-Helianthus/helianthus-docs-semantic",
+    "path": "api/v1/acceptance-vectors.json",
+    "sha256": "fdbbfbc2d505e4b6fd6ce90f51be5bec88991781b69a594a97ff9c73e13315ba",
+    "selection": "K-POS-028,K-NEG-075",
+    "count": 2
+  },
+  "vectors": [
+    {
+      "id": "K-POS-028",
+      "polarity": "positive",
+      "record_type": "Value",
+      "operation": "validate",
+      "coverage": [
+        "serialization"
+      ],
+      "input": {
+        "kind": "symbols",
+        "symbols": []
+      },
+      "expect": {
+        "result": "accept",
+        "canonical_json": "{\"kind\":\"symbols\",\"symbols\":[]}"
+      },
+      "criterion": "An empty symbol set says that no member applies and keeps its member through encoding and decoding."
+    },
+    {
+      "id": "K-NEG-075",
+      "polarity": "negative",
+      "record_type": "Value",
+      "operation": "validate",
+      "coverage": [
+        "serialization"
+      ],
+      "input": {
+        "kind": "symbols"
+      },
+      "expect": {
+        "result": "reject",
+        "error_id": "invalid_value",
+        "state_unchanged": true
+      },
+      "criterion": "A value of kind symbols without the symbols member is not the empty set."
+    }
+  ]
+}

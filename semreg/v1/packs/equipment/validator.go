@@ -362,7 +362,7 @@ func valueOK(spec fieldSpec, value semreg.Value) error {
 			return fail(semreg.InvalidValue, "equipment symbol")
 		}
 	case semreg.ValueSymbols:
-		if len(value.Symbols) == 0 {
+		if value.Symbols == nil {
 			return fail(semreg.InvalidValue, "equipment symbols")
 		}
 		for i := range value.Symbols {
