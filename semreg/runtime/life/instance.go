@@ -489,14 +489,16 @@ func (r *instanceRuntime) withdrawFailed(corr LifecycleCorrelation) error {
 // only once its staged publications are committed or aborted.
 func (r *instanceRuntime) holdAdmission(ctx context.Context, _ AdmissionHold) error {
 	r.mu.Lock()
-	track, signal, corr := r.track, r.signal, r.corr
+	inst, track, signal, corr := r.inst, r.track, r.signal, r.corr
 	r.mu.Unlock()
 	if track == nil {
 		return nil
 	}
 	err := track.waitIdle(ctx, signal)
 	if errors.Is(err, errHeldProviderLoss) {
-		return &heldProviderLoss{runtime: r, corr: corr, failure: r.providerFailure()}
+		failure := r.providerFailure()
+		failure.Detail = terminalFailureDetail(inst)
+		return &heldProviderLoss{runtime: r, corr: corr, failure: failure}
 	}
 	return err
 }

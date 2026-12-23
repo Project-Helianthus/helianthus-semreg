@@ -25,14 +25,24 @@ var (
 type executorError struct {
 	reason ReasonCode
 	err    error
+	// detail describes the native failure behind a failed Start.
+	detail FailureDetail
 }
 
 func (e *executorError) Error() string          { return e.err.Error() }
 func (e *executorError) Unwrap() error          { return e.err }
 func (e *executorError) ReasonCode() ReasonCode { return e.reason }
 
+// FailureDetail is the class and cause the service keeps in the status.
+func (e *executorError) FailureDetail() FailureDetail { return e.detail }
+
 func executorFailure(reason ReasonCode, err error) error {
 	return &executorError{reason: reason, err: err}
+}
+
+// startFailure is executorFailure with the native owner's last failure.
+func startFailure(reason ReasonCode, err error, detail FailureDetail) error {
+	return &executorError{reason: reason, err: err, detail: detail}
 }
 
 // epochState is one source epoch of the executor in this process.
@@ -147,7 +157,8 @@ func (e *instanceExecutor) Start(ctx context.Context, corr LifecycleCorrelation)
 				if errors.Is(err, ErrSafetyQuarantined) {
 					reason = ReasonInternalError
 				}
-				return executorFailure(reason, fmt.Errorf("%w: %w", errExecutorStartFailed, err))
+				latest, _ := e.manager.Snapshot(string(e.id))
+				return startFailure(reason, fmt.Errorf("%w: %w", errExecutorStartFailed, err), latest.LastFailure)
 			}
 			break
 		}
@@ -194,11 +205,11 @@ func (e *instanceExecutor) Start(ctx context.Context, corr LifecycleCorrelation)
 					reason := snapshot.Reason.Code
 					if reason == ReasonRetryExhausted || reason == ReasonCloseUnconfirmed {
 						if reason == ReasonCloseUnconfirmed {
-							return executorFailure(ReasonCloseUnconfirmed, fmt.Errorf("%w: %s", errExecutorStartFailed, reason))
+							return startFailure(ReasonCloseUnconfirmed, fmt.Errorf("%w: %s", errExecutorStartFailed, reason), snapshot.LastFailure)
 						}
 						reason = ReasonInternalError
 					}
-					return executorFailure(reason, fmt.Errorf("%w: %s", errExecutorStartFailed, snapshot.Reason.Code))
+					return startFailure(reason, fmt.Errorf("%w: %s", errExecutorStartFailed, snapshot.Reason.Code), snapshot.LastFailure)
 				}
 			case ObservedStopped, ObservedDisabled:
 				if snapshot.DesiredState == DesiredStopped {
@@ -210,7 +221,10 @@ func (e *instanceExecutor) Start(ctx context.Context, corr LifecycleCorrelation)
 		case <-changed:
 		case <-st.fenceCh:
 		case <-ctx.Done():
-			return executorFailure(ReasonInternalError, ctx.Err())
+			// The budget ended while the native owner was still retrying: its
+			// last failure is the one to show.
+			latest, _ := e.manager.Snapshot(string(e.id))
+			return startFailure(ReasonInternalError, ctx.Err(), latest.LastFailure)
 		}
 	}
 }
@@ -254,7 +268,8 @@ func nativeObservation(snapshot Snapshot) (NativeObservation, bool) {
 		}
 		return obs, true
 	case ObservedFailed:
-		return NativeObservation{State: ObservedFailed, Reason: snapshot.Reason.Code, Quarantined: snapshot.SafetyQuarantined}, true
+		return NativeObservation{State: ObservedFailed, Reason: snapshot.Reason.Code, Quarantined: snapshot.SafetyQuarantined,
+			FailureClass: snapshot.LastFailure.Class, FailureCause: snapshot.LastFailure.Cause}, true
 	}
 	return NativeObservation{}, false
 }

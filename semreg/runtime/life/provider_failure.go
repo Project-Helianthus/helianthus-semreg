@@ -48,9 +48,7 @@ func (r *instanceRuntime) BindCorrelation(corr Correlation) {
 		case <-signal:
 			if ctx.Err() == nil {
 				failure := r.providerFailure()
-				if source, ok := inst.(driver.TerminalFailureDetailSource); ok && failure.Reason.Retryable {
-					failure.Detail = driverFailureDetail(source.TerminalFailureDetail())
-				}
+				failure.Detail = terminalFailureDetail(inst)
 				monitor.reported = r.manager.ReportFailure(string(r.id), corr, failure)
 				if monitor.reported && failure.Reason.Retryable {
 					// Replace waits for this monitor in Stop before reopening a session.
@@ -61,6 +59,15 @@ func (r *instanceRuntime) BindCorrelation(corr Correlation) {
 			}
 		}
 	}()
+}
+
+// terminalFailureDetail reads the detail of an instance whose terminal failure
+// channel closed. It is read once per failure.
+func terminalFailureDetail(inst driver.Instance) FailureDetail {
+	if source, ok := inst.(driver.TerminalFailureDetailSource); ok {
+		return driverFailureDetail(source.TerminalFailureDetail())
+	}
+	return FailureDetail{}
 }
 
 func (r *instanceRuntime) providerFailure() Failure {
