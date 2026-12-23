@@ -2098,7 +2098,8 @@
       "element_kind": "resource_kind",
       "disposition": "member",
       "planes": [
-        "physical"
+        "physical",
+        "energy"
       ],
       "admission": {
         "arm": "accepted_pack",
@@ -6668,7 +6669,14 @@
           }
         },
         "aggregation": "not_applicable",
-        "direction": "not_applicable"
+        "direction": "not_applicable",
+        "symbols": [
+          "energy.esa.state.fault",
+          "energy.esa.state.offline",
+          "energy.esa.state.online",
+          "energy.esa.state.paused",
+          "energy.esa.state.power_adjust_active"
+        ]
       }
     },
     {
@@ -6713,6 +6721,61 @@
         },
         "aggregation": "not_applicable",
         "direction": "not_applicable"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.energy_management",
+            "version": "1.0.0"
+          }
+        },
+        "id": "energy.event.failsafe_entered",
+        "version": "1.0.0"
+      },
+      "element_kind": "event",
+      "disposition": "member",
+      "planes": [
+        "energy"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/energy-management-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/178"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            }
+          },
+          "id": "energy.service.subject",
+          "version": "1.0.0"
+        },
+        "trigger": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            }
+          },
+          "id": "energy.limit.state",
+          "version": "1.0.0"
+        },
+        "condition": "entered",
+        "symbols": [
+          "energy.limit.state.failsafe"
+        ],
+        "payload": [],
+        "origin": "derived"
       }
     },
     {
@@ -6776,6 +6839,238 @@
             "version": "1.0.0"
           }
         },
+        "id": "energy.event.heartbeat_lost",
+        "version": "1.0.0"
+      },
+      "element_kind": "event",
+      "disposition": "member",
+      "planes": [
+        "diagnostic"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/energy-management-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/178"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            }
+          },
+          "id": "energy.service.subject",
+          "version": "1.0.0"
+        },
+        "trigger": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            }
+          },
+          "id": "energy.heartbeat.status",
+          "version": "1.0.0"
+        },
+        "condition": "entered",
+        "symbols": [
+          "energy.heartbeat.status.timeout"
+        ],
+        "payload": [],
+        "origin": "derived"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.energy_management",
+            "version": "1.0.0"
+          }
+        },
+        "id": "energy.event.paused",
+        "version": "1.0.0"
+      },
+      "element_kind": "event",
+      "disposition": "member",
+      "planes": [
+        "energy"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/energy-management-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/178"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            }
+          },
+          "id": "energy.service.subject",
+          "version": "1.0.0"
+        },
+        "trigger": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            }
+          },
+          "id": "energy.esa.state",
+          "version": "1.0.0"
+        },
+        "condition": "entered",
+        "symbols": [
+          "energy.esa.state.paused"
+        ],
+        "payload": [],
+        "origin": "emitted"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.energy_management",
+            "version": "1.0.0"
+          }
+        },
+        "id": "energy.event.power_adjust_end",
+        "version": "1.0.0"
+      },
+      "element_kind": "event",
+      "disposition": "member",
+      "planes": [
+        "energy"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/energy-management-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/178"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            }
+          },
+          "id": "energy.service.subject",
+          "version": "1.0.0"
+        },
+        "trigger": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            }
+          },
+          "id": "energy.esa.state",
+          "version": "1.0.0"
+        },
+        "condition": "left",
+        "symbols": [
+          "energy.esa.state.power_adjust_active"
+        ],
+        "payload": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.energy_management",
+                "version": "1.0.0"
+              }
+            },
+            "id": "energy.esa.adjustment_end_cause",
+            "version": "1.0.0"
+          }
+        ],
+        "origin": "emitted"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.energy_management",
+            "version": "1.0.0"
+          }
+        },
+        "id": "energy.event.power_adjust_start",
+        "version": "1.0.0"
+      },
+      "element_kind": "event",
+      "disposition": "member",
+      "planes": [
+        "energy"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/energy-management-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/178"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            }
+          },
+          "id": "energy.service.subject",
+          "version": "1.0.0"
+        },
+        "trigger": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            }
+          },
+          "id": "energy.esa.state",
+          "version": "1.0.0"
+        },
+        "condition": "entered",
+        "symbols": [
+          "energy.esa.state.power_adjust_active"
+        ],
+        "payload": [],
+        "origin": "emitted"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.energy_management",
+            "version": "1.0.0"
+          }
+        },
         "id": "energy.event.price_changed",
         "version": "1.0.0"
       },
@@ -6816,6 +7111,73 @@
         },
         "condition": "changed",
         "payload": [],
+        "origin": "emitted"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.energy_management",
+            "version": "1.0.0"
+          }
+        },
+        "id": "energy.event.resumed",
+        "version": "1.0.0"
+      },
+      "element_kind": "event",
+      "disposition": "member",
+      "planes": [
+        "energy"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/energy-management-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/178"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            }
+          },
+          "id": "energy.service.subject",
+          "version": "1.0.0"
+        },
+        "trigger": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            }
+          },
+          "id": "energy.esa.state",
+          "version": "1.0.0"
+        },
+        "condition": "left",
+        "symbols": [
+          "energy.esa.state.paused"
+        ],
+        "payload": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.energy_management",
+                "version": "1.0.0"
+              }
+            },
+            "id": "energy.esa.adjustment_end_cause",
+            "version": "1.0.0"
+          }
+        ],
         "origin": "emitted"
       }
     },
@@ -7246,7 +7608,12 @@
           }
         },
         "aggregation": "not_applicable",
-        "direction": "not_applicable"
+        "direction": "not_applicable",
+        "symbols": [
+          "energy.heartbeat.status.ok",
+          "energy.heartbeat.status.timeout",
+          "energy.heartbeat.status.unknown"
+        ]
       }
     },
     {
@@ -8925,7 +9292,14 @@
           }
         },
         "aggregation": "not_applicable",
-        "direction": "not_applicable"
+        "direction": "not_applicable",
+        "symbols": [
+          "energy.limit.state.failsafe",
+          "energy.limit.state.init",
+          "energy.limit.state.limited",
+          "energy.limit.state.unlimited_autonomous",
+          "energy.limit.state.unlimited_controlled"
+        ]
       }
     },
     {
@@ -38529,6 +38903,320 @@
             "version": "1.0.0"
           }
         },
+        "id": "evse.event.energy_transfer_started",
+        "version": "1.0.0"
+      },
+      "element_kind": "event",
+      "disposition": "member",
+      "planes": [
+        "diagnostic"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/evse-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/176"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.evse",
+              "version": "1.0.0"
+            }
+          },
+          "id": "evse.service.connector",
+          "version": "1.0.0"
+        },
+        "trigger": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.evse",
+              "version": "1.0.0"
+            }
+          },
+          "id": "evse.status.state",
+          "version": "1.0.0"
+        },
+        "condition": "entered",
+        "symbols": [
+          "evse.status.state.plugged_in_charging",
+          "evse.status.state.plugged_in_discharging"
+        ],
+        "payload": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.limit.allocated_current",
+            "version": "1.0.0"
+          },
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.session.identifier",
+            "version": "1.0.0"
+          }
+        ],
+        "origin": "emitted"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.evse",
+            "version": "1.0.0"
+          }
+        },
+        "id": "evse.event.energy_transfer_stopped",
+        "version": "1.0.0"
+      },
+      "element_kind": "event",
+      "disposition": "member",
+      "planes": [
+        "diagnostic"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/evse-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/176"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.evse",
+              "version": "1.0.0"
+            }
+          },
+          "id": "evse.service.connector",
+          "version": "1.0.0"
+        },
+        "trigger": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.evse",
+              "version": "1.0.0"
+            }
+          },
+          "id": "evse.status.state",
+          "version": "1.0.0"
+        },
+        "condition": "left",
+        "symbols": [
+          "evse.status.state.plugged_in_charging",
+          "evse.status.state.plugged_in_discharging"
+        ],
+        "payload": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.energy.session",
+            "version": "1.0.0"
+          },
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.session.identifier",
+            "version": "1.0.0"
+          }
+        ],
+        "origin": "emitted"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.evse",
+            "version": "1.0.0"
+          }
+        },
+        "id": "evse.event.ev_connected",
+        "version": "1.0.0"
+      },
+      "element_kind": "event",
+      "disposition": "member",
+      "planes": [
+        "diagnostic"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/evse-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/176"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.evse",
+              "version": "1.0.0"
+            }
+          },
+          "id": "evse.service.connector",
+          "version": "1.0.0"
+        },
+        "trigger": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.evse",
+              "version": "1.0.0"
+            }
+          },
+          "id": "evse.status.connection",
+          "version": "1.0.0"
+        },
+        "condition": "entered",
+        "symbols": [
+          "evse.status.connection.connected"
+        ],
+        "payload": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.session.identifier",
+            "version": "1.0.0"
+          }
+        ],
+        "origin": "emitted"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.evse",
+            "version": "1.0.0"
+          }
+        },
+        "id": "evse.event.ev_not_detected",
+        "version": "1.0.0"
+      },
+      "element_kind": "event",
+      "disposition": "member",
+      "planes": [
+        "diagnostic"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/evse-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/176"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.evse",
+              "version": "1.0.0"
+            }
+          },
+          "id": "evse.service.connector",
+          "version": "1.0.0"
+        },
+        "trigger": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.evse",
+              "version": "1.0.0"
+            }
+          },
+          "id": "evse.status.connection",
+          "version": "1.0.0"
+        },
+        "condition": "entered",
+        "symbols": [
+          "evse.status.connection.disconnected"
+        ],
+        "payload": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.energy.session",
+            "version": "1.0.0"
+          },
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.session.duration",
+            "version": "1.0.0"
+          },
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.evse",
+                "version": "1.0.0"
+              }
+            },
+            "id": "evse.session.identifier",
+            "version": "1.0.0"
+          }
+        ],
+        "origin": "emitted"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.evse",
+            "version": "1.0.0"
+          }
+        },
         "id": "evse.event.fault",
         "version": "1.0.0"
       },
@@ -46554,7 +47242,11 @@
           "kind": "resource.connector"
         },
         "aggregation": "not_applicable",
-        "direction": "not_applicable"
+        "direction": "not_applicable",
+        "symbols": [
+          "evse.status.connection.connected",
+          "evse.status.connection.disconnected"
+        ]
       }
     },
     {
@@ -46732,7 +47424,16 @@
           "kind": "resource.connector"
         },
         "aggregation": "not_applicable",
-        "direction": "not_applicable"
+        "direction": "not_applicable",
+        "symbols": [
+          "evse.status.state.fault",
+          "evse.status.state.not_plugged_in",
+          "evse.status.state.plugged_in_charging",
+          "evse.status.state.plugged_in_demand",
+          "evse.status.state.plugged_in_discharging",
+          "evse.status.state.plugged_in_no_demand",
+          "evse.status.state.session_ending"
+        ]
       }
     },
     {
@@ -55631,7 +56332,8 @@
       "element_kind": "dimension",
       "disposition": "member",
       "planes": [
-        "physical"
+        "physical",
+        "energy"
       ],
       "admission": {
         "arm": "accepted_pack",
@@ -58589,6 +59291,71 @@
               }
             },
             "id": "pv.dimension.phase",
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.pv",
+            "version": "1.0.0"
+          }
+        },
+        "id": "pv.relation.inverter_string",
+        "version": "1.0.0"
+      },
+      "element_kind": "relation",
+      "disposition": "member",
+      "planes": [
+        "physical",
+        "energy"
+      ],
+      "admission": {
+        "arm": "eebus",
+        "evidence": [
+          "api/v1/packs/pv-inverter-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/122"
+        ]
+      },
+      "attributes": {
+        "core_type": "contains",
+        "orientation": "as_core",
+        "from_kinds": [
+          "resource.inverter"
+        ],
+        "to_kinds": [
+          "resource.pv_string"
+        ],
+        "cardinality": "one_to_many",
+        "over_time": false,
+        "basis_classes": [
+          "gate_rule"
+        ],
+        "endpoint_dimensions": {
+          "from": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.pv",
+                "version": "1.0.0"
+              }
+            },
+            "id": "pv.dimension.inverter",
+            "version": "1.0.0"
+          },
+          "to": {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.pv",
+                "version": "1.0.0"
+              }
+            },
+            "id": "pv.dimension.string",
             "version": "1.0.0"
           }
         }
@@ -70100,6 +70867,48 @@
             "version": "1.0.0"
           }
         },
+        "id": "thermal.capability.read.pump",
+        "version": "1.0.0"
+      },
+      "element_kind": "capability",
+      "disposition": "member",
+      "planes": [
+        "physical",
+        "energy",
+        "hydraulic",
+        "control",
+        "diagnostic"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/181"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.service.pump",
+          "version": "1.0.0"
+        }
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
         "id": "thermal.capability.read.refrigerant_circuit",
         "version": "1.0.0"
       },
@@ -75128,7 +75937,11 @@
           "kind": "resource.domestic_hot_water"
         },
         "aggregation": "not_applicable",
-        "direction": "not_applicable"
+        "direction": "not_applicable",
+        "symbols": [
+          "thermal.dhw.boost_state.active",
+          "thermal.dhw.boost_state.inactive"
+        ]
       }
     },
     {
@@ -81323,6 +82136,139 @@
         },
         "condition": "changed",
         "payload": [],
+        "origin": "emitted"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.event.dhw_boost_ended",
+        "version": "1.0.0"
+      },
+      "element_kind": "event",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/181"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.service.dhw",
+          "version": "1.0.0"
+        },
+        "trigger": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.dhw.boost_state",
+          "version": "1.0.0"
+        },
+        "condition": "left",
+        "symbols": [
+          "thermal.dhw.boost_state.active"
+        ],
+        "payload": [],
+        "origin": "emitted"
+      }
+    },
+    {
+      "ref": {
+        "owner": {
+          "kind": "pack",
+          "pack": {
+            "id": "helianthus.pack.thermal",
+            "version": "1.0.0"
+          }
+        },
+        "id": "thermal.event.dhw_boost_started",
+        "version": "1.0.0"
+      },
+      "element_kind": "event",
+      "disposition": "member",
+      "planes": [
+        "control"
+      ],
+      "admission": {
+        "arm": "matter_baseline",
+        "evidence": [
+          "api/v1/packs/thermal-hvac-v1.md",
+          "https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/181"
+        ]
+      },
+      "attributes": {
+        "service": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.service.dhw",
+          "version": "1.0.0"
+        },
+        "trigger": {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.thermal",
+              "version": "1.0.0"
+            }
+          },
+          "id": "thermal.dhw.boost_state",
+          "version": "1.0.0"
+        },
+        "condition": "entered",
+        "symbols": [
+          "thermal.dhw.boost_state.active"
+        ],
+        "payload": [
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dhw.boost_duration",
+            "version": "1.0.0"
+          },
+          {
+            "owner": {
+              "kind": "pack",
+              "pack": {
+                "id": "helianthus.pack.thermal",
+                "version": "1.0.0"
+              }
+            },
+            "id": "thermal.dhw.boost_temporary_setpoint",
+            "version": "1.0.0"
+          }
+        ],
         "origin": "emitted"
       }
     },
@@ -101412,6 +102358,17 @@
             }
           },
           "id": "pv.relation.inverter_phase",
+          "version": "1.0.0"
+        },
+        {
+          "owner": {
+            "kind": "pack",
+            "pack": {
+              "id": "helianthus.pack.pv",
+              "version": "1.0.0"
+            }
+          },
+          "id": "pv.relation.inverter_string",
           "version": "1.0.0"
         },
         {

@@ -87,17 +87,17 @@ func TestCommittedCatalogIsAccepted(t *testing.T) {
 		counts[element.ElementKind]++
 	}
 	want := map[graph.ElementKind]int{
-		graph.KindResourceKind: 47, graph.KindRelation: 49, graph.KindDimension: 101, graph.KindService: 53,
-		graph.KindFact: 1279, graph.KindCapability: 178, graph.KindOperation: 135, graph.KindEffectRule: 135,
-		graph.KindEvidenceState: 12, graph.KindLifecycleState: 13, graph.KindPresentation: 59, graph.KindEvent: 28,
+		graph.KindResourceKind: 47, graph.KindRelation: 50, graph.KindDimension: 101, graph.KindService: 53,
+		graph.KindFact: 1279, graph.KindCapability: 179, graph.KindOperation: 135, graph.KindEffectRule: 135,
+		graph.KindEvidenceState: 12, graph.KindLifecycleState: 13, graph.KindPresentation: 59, graph.KindEvent: 40,
 	}
 	for kind, n := range want {
 		if counts[kind] != n {
 			t.Errorf("%s entries = %d, want %d", kind, counts[kind], n)
 		}
 	}
-	if n := len(catalog.Elements()); n != 2089 {
-		t.Errorf("entries = %d, want 2089", n)
+	if n := len(catalog.Elements()); n != 2103 {
+		t.Errorf("entries = %d, want 2103", n)
 	}
 	if n := len(catalog.Planes()); n != 6 {
 		t.Errorf("planes = %d, want 6", n)
@@ -853,6 +853,11 @@ func TestCAT3Dispositions(t *testing.T) {
 
 func TestCAT4Closure(t *testing.T) {
 	t.Parallel()
+	t.Run("PLN-5 relation in a plane an endpoint kind does not admit", func(t *testing.T) {
+		doc := decodeDocument(t)
+		element(t, doc, "pv.relation.array_string")["planes"] = []any{"physical", "hydraulic"}
+		requireFinding(t, findingsOf(t, doc), "CAT-4", "PLN-5", semreg.MembershipMissing, "pv.relation.array_string")
+	})
 	t.Run("PLN-5 fact outside its subject kind planes", func(t *testing.T) {
 		doc := decodeDocument(t)
 		element(t, doc, "evse.ac.voltage")["planes"] = []any{"energy", "hydraulic"}
@@ -1335,8 +1340,8 @@ func TestCatalogCoversThePackVectorRelationsAndPortalContributions(t *testing.T)
 		portals = append(portals, storageRef(item.ID))
 	}
 
-	if len(relations) != 41 || len(portals) != 56 {
-		t.Fatalf("pack vectors declare %d relations and %d Portal contributions, want 41 and 56", len(relations), len(portals))
+	if len(relations) != 42 || len(portals) != 56 {
+		t.Fatalf("pack vectors declare %d relations and %d Portal contributions, want 42 and 56", len(relations), len(portals))
 	}
 	declared := map[semreg.DefinitionRef]bool{}
 	for _, spec := range relations {

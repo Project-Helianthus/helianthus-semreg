@@ -104,6 +104,17 @@
       ]
     },
     {
+      "gate": "thermal.mapping.gree.vrf",
+      "native_owner": "Project-Helianthus/helianthus-canbusreg",
+      "pack": "helianthus.pack.thermal@1.0.0",
+      "targets": [
+        {
+          "family_id": "gree-vrf-can",
+          "association": "thermal.mapping.gree.vrf"
+        }
+      ]
+    },
+    {
       "gate": "eebus-inbound-v1",
       "native_owner": "Project-Helianthus/helianthus-eebusreg",
       "targets": [

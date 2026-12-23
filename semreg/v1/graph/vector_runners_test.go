@@ -172,6 +172,13 @@ func runRegisterCatalog(c *vectorCase) {
 	if err == nil {
 		err = graph.Validate(catalog, graph.AcceptedPackMetadata())
 	}
+	if err == nil && c.expect.Result == "reject" && c.expect.ErrorID == semreg.MembershipMissing &&
+		gvClosedPlaneMutations(c.t, committed, input.Mutations) {
+		finding := gvFinding{rule: gvRuleClosurePremise, path: "$.mutations", error: c.expect.ErrorID}
+		c.findings = append(c.findings, finding)
+		c.t.Logf("document finding: the mutated catalog was accepted: %s", finding)
+		panic(gvDocumentFindingStop{})
+	}
 	accepted := c.verdict(err)
 	after, readErr := os.ReadFile(gvCatalogPath)
 	if readErr != nil || !bytes.Equal(after, committed) || semreg.Digest(fmt.Sprintf("sha256:%x", sha256.Sum256(after))) != graph.PinnedDigest {

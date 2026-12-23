@@ -71,6 +71,7 @@ func checkMappingInventory(gates []acceptedGate) error {
 		{"growatt-bms-can-storage", canOwner, mappingTarget{"growatt-bms-can-pcs", canSelector + "pcs.gauge"}}:                                    packStorage,
 		{"growatt-bms-can-storage", canOwner, mappingTarget{"growatt-bms-can-pcs", canSelector + "pcs.parallel"}}:                                 packStorage,
 		{"growatt-bms-can-storage", canOwner, mappingTarget{"growatt-bms-can-link", canSelector + "link"}}:                                        packStorage,
+		{"thermal.mapping.gree.vrf", canOwner, mappingTarget{"gree-vrf-can", "thermal.mapping.gree.vrf"}}:                                         packThermal,
 		{electrical, eebusOwner, mappingTarget{"eebus-inbound", "driver/inbound"}}:                                                                "", // Resolved from exact fact IDs.
 		{"thermal.mapping.eebus", eebusOwner, mappingTarget{"eebus-inbound", "thermal.mapping.eebus"}}:                                            packThermal,
 	}
@@ -213,7 +214,7 @@ func TestRegisteredFamiliesCoverAcceptedMappingGates(t *testing.T) {
 	if err := checkDeclaredMappingPacks(loadMappingDeclarations(t), inventory.Gates, packs); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("checked 9 Modbus associations, 6 CAN selectors, electrical fact owners %v and the separate qualified eeBUS thermal mapping", packs)
+	t.Logf("checked 9 Modbus associations, 6 Growatt CAN selectors, the Gree VRF CAN thermal correspondence, electrical fact owners %v and the separate qualified eeBUS thermal mapping", packs)
 }
 
 func TestMappingInventoryDetectsMissingAndMisassociatedMappings(t *testing.T) {

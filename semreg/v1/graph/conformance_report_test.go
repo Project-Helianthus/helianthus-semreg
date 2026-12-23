@@ -24,6 +24,7 @@ var gvConformanceFindings = []struct {
 	{gvRuleResourceOrder, "snapshot resources are out of `resource_id` order"},
 	{gvRuleSymbolObject, "a symbol value has a non-object payload"},
 	{gvRuleRelationOrigin, "a kernel snapshot relation omits its required origin"},
+	{gvRuleClosurePremise, "a catalog mutation expects a plane-closure refusal and breaks no closure rule"},
 }
 
 // gvCheckConformanceReport fails when the graph conformance paragraph of

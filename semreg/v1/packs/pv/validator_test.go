@@ -92,20 +92,24 @@ func TestPVMachineVectors(t *testing.T) {
 
 // pvFixtureSHA256 is the SHA-256 of fixtures/v1/pv-inverter-pack-vectors.json.
 var pvFixtureSHA256 = [sha256.Size]byte{
-	0x44, 0x96, 0x92, 0x9a, 0xdd, 0x2a, 0x02, 0x88,
-	0xce, 0xfb, 0x37, 0x71, 0x58, 0x80, 0x3e, 0x00,
-	0x04, 0x61, 0x9b, 0xed, 0xe1, 0x8f, 0x43, 0xc4,
-	0x8b, 0xc0, 0xd7, 0x6f, 0xe4, 0xc8, 0xec, 0x5f,
+	0xa1, 0xa5, 0x5a, 0xca, 0xfd, 0xad, 0x6f, 0x2f,
+	0x65, 0x49, 0x0c, 0xc3, 0x10, 0xd3, 0x84, 0xa3,
+	0xd8, 0x2d, 0xbc, 0x70, 0x2f, 0xda, 0xd9, 0x2c,
+	0x52, 0xb2, 0xca, 0xee, 0x75, 0xba, 0xfb, 0x43,
 }
 
 // pvRelations lists the accepted PV relations in declared order; every one
 // declares cardinality one_to_many.
-var pvRelations = []struct{ id, from, to string }{
-	{"pv.relation.system_inverter", "pv.dimension.system", "pv.dimension.inverter"},
-	{"pv.relation.inverter_array", "pv.dimension.inverter", "pv.dimension.array"},
-	{"pv.relation.array_string", "pv.dimension.array", "pv.dimension.string"},
-	{"pv.relation.inverter_input", "pv.dimension.inverter", "pv.dimension.input"},
-	{"pv.relation.inverter_phase", "pv.dimension.inverter", "pv.dimension.phase"},
+var pvRelations = []struct {
+	id, from, to string
+	order        float64
+}{
+	{"pv.relation.system_inverter", "pv.dimension.system", "pv.dimension.inverter", 10},
+	{"pv.relation.inverter_array", "pv.dimension.inverter", "pv.dimension.array", 20},
+	{"pv.relation.array_string", "pv.dimension.array", "pv.dimension.string", 30},
+	{"pv.relation.inverter_input", "pv.dimension.inverter", "pv.dimension.input", 40},
+	{"pv.relation.inverter_string", "pv.dimension.inverter", "pv.dimension.string", 45},
+	{"pv.relation.inverter_phase", "pv.dimension.inverter", "pv.dimension.phase", 50},
 }
 
 // pvRelationsExact reports whether the catalog relations equal pvRelations,
@@ -119,7 +123,7 @@ func pvRelationsExact(t *testing.T, relations []any) bool {
 		relation := pvObj(t, relations[index])
 		ref := pvObj(t, relation["ref"])
 		refPack := pvObj(t, ref["pack"])
-		if relation["id"] != want.id || ref["id"] != want.id || ref["version"] != string(pack.Version) || refPack["id"] != string(pack.ID) || refPack["version"] != string(pack.Version) || relation["from"] != want.from || relation["to"] != want.to || relation["cardinality"] != "one_to_many" || relation["order"] != float64(10*(index+1)) {
+		if relation["id"] != want.id || ref["id"] != want.id || ref["version"] != string(pack.Version) || refPack["id"] != string(pack.ID) || refPack["version"] != string(pack.Version) || relation["from"] != want.from || relation["to"] != want.to || relation["cardinality"] != "one_to_many" || relation["order"] != want.order {
 			return false
 		}
 	}
