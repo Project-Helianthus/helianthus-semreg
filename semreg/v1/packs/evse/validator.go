@@ -146,11 +146,6 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 	if len(fs) == 0 && c.Definition.ID == operations[limitReleaseOperation].capability {
 		return nil
 	}
-	if validatesAllocatedCurrentAtOwner(c) {
-		op := operations[limitReleaseOperation]
-		return argumentsOK(v, limitReleaseOperation, op.argument, fs)
-	}
-	s := capabilities[c.Definition.ID]
 	for id, coordination := range coordinationOperations {
 		op := operations[id]
 		if op.capability == c.Definition.ID {
@@ -166,18 +161,13 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 			return nil
 		}
 	}
-	if operationID, phase := phaseOperation(c.Definition.ID); phase {
-		op := operations[operationID]
-		if err := argumentsOK(v, operationID, op.argument, fs); err != nil {
-			return err
-		}
-		state, _ := argumentField(op.argument, fs)
-		if !*state.Value.Boolean {
-			return nil
-		}
-		current, _ := argumentField(operationParameters[operationID][0], fs)
-		fs = []semreg.TypedField{current}
+	// A constraint on a value that the operation sets records an observation.
+	// The request is checked against the operation's declaration, and the
+	// setting route supplies the limits of the requested value.
+	if operationID, argument, ok := observingOperation(c.Definition.ID); ok {
+		return argumentsOK(v, operationID, argument, fs)
 	}
+	s := capabilities[c.Definition.ID]
 	if len(fs) != len(s.constraints) {
 		return fail(semreg.InvalidValue, "evse capability constraints")
 	}
@@ -195,8 +185,25 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 	return nil
 }
 
+// observingOperation returns the operation of a capability whose constraints
+// are all values that the operation sets.
+func observingOperation(capability semreg.DefinitionID) (semreg.DefinitionID, semreg.DefinitionID, bool) {
+	for operationID, spec := range operations {
+		if spec.capability != capability {
+			continue
+		}
+		for _, constraint := range capabilities[capability].constraints {
+			if constraint != spec.argument && !containsID(operationParameters[operationID], constraint) {
+				return "", "", false
+			}
+		}
+		return operationID, spec.argument, true
+	}
+	return "", "", false
+}
+
 // A connector can delegate its device-dependent current range to its exact
-// setting owner. Existing fixed constraints still match the request exactly.
+// setting owner and publish no observed current.
 func validatesAllocatedCurrentAtOwner(c semreg.CapabilityInstance) bool {
 	return c.Definition.ID == operations[limitReleaseOperation].capability && len(c.Constraints) == 0
 }

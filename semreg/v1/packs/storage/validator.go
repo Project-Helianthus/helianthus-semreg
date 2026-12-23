@@ -117,8 +117,14 @@ func (v validator) ValidateField(r semreg.DefinitionRef, f semreg.TypedField) er
 
 // Empty constraints on a qualified setting leave the writable range to its native owner.
 func ownerValidatesStorageLimit(c semreg.CapabilityInstance) bool {
-	return c.Constraints != nil && len(c.Constraints) == 0 &&
-		(c.Definition.ID == "storage.capability.set_charge_limit" || c.Definition.ID == "storage.capability.set_discharge_limit")
+	return c.Constraints != nil && len(c.Constraints) == 0 && storageLimit(c.Definition.ID)
+}
+
+// storageLimit reports the interface limits whose published value is a fixed
+// value by the pack contract: an owner that leaves the range to its setting
+// route publishes no value.
+func storageLimit(capability semreg.DefinitionID) bool {
+	return capability == "storage.capability.set_charge_limit" || capability == "storage.capability.set_discharge_limit"
 }
 
 func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.TypedField) error {
@@ -128,60 +134,49 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 	if fs == nil {
 		return fail(semreg.MissingMember, "constraints")
 	}
-	s := capabilities[c.Definition.ID]
-	ownerValidates := ownerValidatesStorageLimit(c)
-	if len(fs) == len(s.constraints) {
-		for i, f := range fs {
-			if f.ID != s.constraints[i] {
-				return fail(semreg.InvalidValue, "storage capability constraint")
-			}
-			if err := v.ValidateField(definition(f.ID), f); err != nil {
-				return err
-			}
-			if !ownerValidates && !equal(f.Value, c.Constraints[i].Value) {
-				return fail(semreg.InvalidValue, "storage capability constraint value")
-			}
-		}
-		return nil
+	// A constraint on a value that the operation sets records an observation.
+	// The request is checked against the operation's declaration, and the
+	// setting route supplies the limits of the requested value. A fixed
+	// interface limit stays a condition.
+	fixed := storageLimit(c.Definition.ID) && !ownerValidatesStorageLimit(c)
+	if operationID, argument, ok := observingOperation(c.Definition.ID); ok && !fixed {
+		return argumentsOK(v, operationID, argument, fs)
 	}
-	if len(fs) < len(s.constraints) {
+	s := capabilities[c.Definition.ID]
+	if len(fs) != len(s.constraints) {
 		return fail(semreg.InvalidValue, "storage capability constraints")
 	}
-	seen := map[semreg.DefinitionID]semreg.TypedField{}
-	for _, f := range fs {
-		if _, dup := seen[f.ID]; dup {
+	for i, f := range fs {
+		if f.ID != s.constraints[i] {
 			return fail(semreg.InvalidValue, "storage capability constraint")
 		}
 		if err := v.ValidateField(definition(f.ID), f); err != nil {
 			return err
 		}
-		seen[f.ID] = f
-	}
-	for i, id := range s.constraints {
-		f, ok := seen[id]
-		if !ok || (!ownerValidates && !equal(f.Value, c.Constraints[i].Value)) {
+		if !equal(f.Value, c.Constraints[i].Value) {
 			return fail(semreg.InvalidValue, "storage capability constraint value")
-		}
-	}
-	for id := range seen {
-		if containsID(s.constraints, id) {
-			continue
-		}
-		if !parameterOf(c.Definition.ID, id) {
-			return fail(semreg.InvalidValue, "storage capability constraint")
 		}
 	}
 	return nil
 }
 
-func parameterOf(capability, field semreg.DefinitionID) bool {
-	for id, spec := range operations {
-		if spec.capability == capability && containsID(operationParameters[id], field) {
-			return true
+// observingOperation returns the operation of a capability whose constraints
+// are all values that the operation sets.
+func observingOperation(capability semreg.DefinitionID) (semreg.DefinitionID, semreg.DefinitionID, bool) {
+	for operationID, spec := range operations {
+		if spec.capability != capability {
+			continue
 		}
+		for _, constraint := range capabilities[capability].constraints {
+			if constraint != spec.argument && !containsID(operationParameters[operationID], constraint) {
+				return "", "", false
+			}
+		}
+		return operationID, spec.argument, true
 	}
-	return false
+	return "", "", false
 }
+
 func (v validator) EvaluatePredicate(c semreg.FactCandidate, p semreg.PredicateOp, e semreg.Value) (bool, error) {
 	if err := c.Validate(); err != nil {
 		return false, err

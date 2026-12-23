@@ -23,7 +23,10 @@ func TestQualifiedPVSettingCanUseItsNativeOwnersBounds(t *testing.T) {
 			if err := v.MatchConstraints(owner, arg); err != nil {
 				t.Fatal(err)
 			}
-			require(t, v.MatchConstraints(fixed, arg), semreg.InvalidValue)
+			// A published value is the observation, so it admits the new one.
+			if err := v.MatchConstraints(fixed, arg); err != nil {
+				t.Fatal(err)
+			}
 			q.Unit = "unit.ampere"
 			require(t, v.MatchConstraints(owner, arg), semreg.InvalidValue)
 		})
