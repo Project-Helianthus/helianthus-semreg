@@ -72,7 +72,11 @@ func (h *hostCuts) ResumeViews(ctx context.Context, cursor driver.Cursor, filter
 }
 
 func (s *Service) replayView(rec histRec, filter driver.Filter) (View, error) {
-	snaps := filterSnaps(rec.Snapshots, filter)
+	var committed []v1.Snapshot
+	for _, held := range rec.Snapshots {
+		committed = append(committed, held.snapshot())
+	}
+	snaps := filterSnaps(committed, filter)
 	var omissions []graph.NotIncludedAsset
 	for _, row := range rec.Omissions {
 		if inFilter(filter, row.AssetID) {

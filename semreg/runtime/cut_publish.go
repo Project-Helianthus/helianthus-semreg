@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -50,7 +51,8 @@ type Session struct {
 	seq                 uint64
 	lineages            []sources.Lineage
 	factLineages        map[factLineageKey]sources.Lineage
-	sources             []driver.Source
+	sources             []sessionSource
+	sourceAt            map[string]int // the place of a source's key in sources
 	// ended records that an accepted batch retired the session's epoch. The
 	// service lock guards it.
 	ended bool
@@ -138,15 +140,11 @@ func (s *Service) kernel(spec SessionSpec) (*v1.PublicationKernel, error) {
 // epochStateLocked is the state of the epoch in the asset's snapshot, and empty
 // when the snapshot holds no descriptor of it.
 func (s *Service) epochStateLocked(asset v1.AssetID, source v1.SourceID, epoch v1.SourceEpochID) v1.SourceState {
-	kernel := s.kernels[asset]
-	if kernel == nil {
+	held := s.heldLocked(asset)
+	if held == nil {
 		return ""
 	}
-	current, _, ok := kernel.Current()
-	if !ok {
-		return ""
-	}
-	for _, descriptor := range current.Sources {
+	for _, descriptor := range held.rest.Sources {
 		if descriptor.SourceID == source && descriptor.SourceEpochID == epoch {
 			return descriptor.State
 		}
@@ -259,20 +257,15 @@ func (s *Session) FactLineage(candidate v1.CandidateID, revision v1.Uint64) (sou
 // revision and the batch digest. The caller mutates the batch first.
 func (s *Session) Prepare(mutate func(*v1.PublicationBatch)) (v1.PublicationBatch, error) {
 	spec := s.spec
-	s.svc.mu.Lock()
-	kernel := s.svc.kernels[spec.Asset]
-	s.svc.mu.Unlock()
 	expected := v1.Uint64("0")
 	// A rejected batch does not advance the kernel cursor, so the next batch
 	// repeats that sequence. The first sequence of a generation stays 1 until
 	// one commit is accepted.
 	seq := uint64(1)
-	if kernel != nil {
-		if current, _, ok := kernel.Current(); ok {
-			expected = current.Revisions.Semantic
-			if n := cursorSequence(current, spec); n > 0 {
-				seq = n + 1
-			}
+	if current, ok := s.svc.committed(spec.Asset); ok {
+		expected = current.Revisions.Semantic
+		if n := cursorSequence(current, spec); n > 0 {
+			seq = n + 1
 		}
 	}
 	s.mu.Lock()
@@ -364,15 +357,14 @@ func (t *transaction) OperatorLinks(upserts []v1.NativeBinding) []v1.IdentityLin
 	if closed || session.fencedNow() {
 		return nil
 	}
-	session.svc.mu.Lock()
-	kernel := session.svc.kernels[spec.Asset]
-	session.svc.mu.Unlock()
-	var snap v1.Snapshot
-	present := false
-	if kernel != nil {
-		snap, _, present = kernel.Current()
+	snap, present := session.svc.committed(spec.Asset)
+	pending := identity.PendingOperatorLinks(declared, snap, present, spec.Asset, spec.Source, spec.Epoch, spec.Generation, upserts)
+	// A withdrawn link is the one of the held snapshot. The driver gets its own.
+	links, err := cloneValue(pending)
+	if err != nil {
+		return nil
 	}
-	return identity.PendingOperatorLinks(declared, snap, present, spec.Asset, spec.Source, spec.Epoch, spec.Generation, upserts)
+	return links
 }
 
 func (t *transaction) AdmitManufacturerSerial(claim driver.ManufacturerSerialClaim) error {
@@ -612,7 +604,8 @@ func (s *Service) sealDeclaredRetirements(session *Session, staged *stagedCommit
 	replay := declaredRetirementReplay{owner: session.id, prepared: batch.BatchDigest, requests: requests}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, _, present := s.kernels[batch.AssetID].Current()
+	held := s.heldLocked(batch.AssetID)
+	current, present := held.snapshot(), held != nil
 	cursor := publicationCursor(current, *batch)
 	replaying := cursor.LastSequence == batch.Sequence
 	if replaying && !s.declaredReplays[cursor.LastBatchDigest].matches(replay) {
@@ -642,11 +635,8 @@ func (s *Service) sealDeclaredRetirements(session *Session, staged *stagedCommit
 
 func hasDeclaredCandidate(snapshot v1.Snapshot, request declaredRetirement) bool {
 	for _, envelope := range snapshot.Facts {
-		if !sameFactKey(envelope.Key, request.key) {
-			continue
-		}
 		for _, candidate := range envelope.Candidates {
-			if candidate.CandidateID == request.id && candidate.Origin.Kind == v1.OriginDeclared {
+			if candidate.CandidateID == request.id && candidate.Origin.Kind == v1.OriginDeclared && sameFactKey(envelope.Key, request.key) {
 				return true
 			}
 		}
@@ -754,14 +744,7 @@ func (c stagedCommit) serialOwners(session *Session) error {
 
 func (c stagedCommit) operators(session *Session) error {
 	spec := session.spec
-	session.svc.mu.Lock()
-	kernel := session.svc.kernels[spec.Asset]
-	session.svc.mu.Unlock()
-	var snap v1.Snapshot
-	present := false
-	if kernel != nil {
-		snap, _, present = kernel.Current()
-	}
+	snap, present := session.svc.committed(spec.Asset)
 	pending := identity.PendingOperatorLinks(c.ops, snap, present, spec.Asset, spec.Source, spec.Epoch, spec.Generation, c.batch.BindingUpserts)
 	return identity.CheckOperatorLinks(c.batch.IdentityLinkUpserts, snap, present, pending)
 }
@@ -978,13 +961,16 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	if kernel == nil {
 		return errors.New("runtime: the asset has no publication kernel")
 	}
-	apply := func(target *v1.PublicationKernel) (v1.Snapshot, []byte, error) {
+	apply := func(accept func(v1.Snapshot) error) error {
+		var err error
 		if path == trustedJournal {
-			return target.ReplayAccepted(v1.AcceptedPublication{Batch: staged.batch, PublicationMonotonic: mono})
+			_, _, err = kernel.ReplayAcceptedIf(v1.AcceptedPublication{Batch: staged.batch, PublicationMonotonic: mono}, accept)
+		} else {
+			_, _, err = kernel.ApplyIf(staged.batch, mono, accept)
 		}
-		return target.Apply(staged.batch, mono)
+		return err
 	}
-	before, _, _ := kernel.Current()
+	before := s.heldLocked(staged.batch.AssetID).snapshot()
 	if path == livePublication && session.observation != nil {
 		if err := s.checkObservationOwner(staged.batch.AssetID, before, session.observation); err != nil {
 			return err
@@ -1001,36 +987,27 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 		if len(staged.declaredReplay.requests) != 0 && !s.declaredReplays[cursor.LastBatchDigest].matches(staged.declaredReplay) {
 			return &v1.Error{ID: v1.SequenceConflict, Detail: "declared retirement replay"}
 		}
-		_, _, err := apply(kernel)
-		return err
+		return apply(nil)
 	}
-	fork, err := kernel.Fork()
-	if err != nil {
-		return err
-	}
-	probed, _, err := apply(fork)
-	if err != nil {
-		return err
-	}
-	unchanged := before.SnapshotID != "" && before.SnapshotID == probed.SnapshotID
-	if !unchanged {
-		if err := s.admissionReady(session, staged, probed); err != nil {
-			return err
+	var admission *sampleAdmission
+	if err := apply(func(after v1.Snapshot) error {
+		if before.SnapshotID != "" && before.SnapshotID == after.SnapshotID {
+			return nil
 		}
-	}
-	after, _, err := apply(kernel)
-	if err != nil {
+		// after is the one copy of the snapshot the host takes. The sources and
+		// the replay history hold it together, and the source table names it.
+		admission = prepareAdmission(staged, holdSnapshot(after, s.held[staged.batch.AssetID]))
+		return s.admissionReady(session, staged, admission)
+	}); err != nil {
 		return err
 	}
 	s.endSessionsLocked(staged.batch)
-	current, _, ok := kernel.Current()
-	if !ok {
-		current = after
-	}
-	if before.SnapshotID != "" && current.SnapshotID == before.SnapshotID {
+	if admission == nil {
 		return nil
 	}
-	if err := s.admitLocked(session, staged, before, current); err != nil {
+	s.held[staged.batch.AssetID] = admission.member
+	current := admission.member.snapshot()
+	if err := s.admitLocked(session, staged, before, admission); err != nil {
 		return err
 	}
 	s.rememberDeclaredIssuers(session.id, staged.batch, before, current)
@@ -1092,12 +1069,11 @@ func cursorSequence(snap v1.Snapshot, spec SessionSpec) uint64 {
 }
 
 // admissionReady reports the error admitLocked would return, without changing
-// the kernel, the source table or the cursor.
-func (s *Service) admissionReady(session *Session, staged stagedCommit, after v1.Snapshot) error {
-	declared := map[string]driver.Source{}
-	for key, source := range s.declared {
-		declared[key] = source
-	}
+// the kernel, the source table or the cursor. The kernel calls it before it
+// commits, so it must not call the kernel.
+func (s *Service) admissionReady(session *Session, staged stagedCommit, admission *sampleAdmission) error {
+	declared := maps.Clone(s.declared)
+	var stagedSources []sessionSource
 	for _, source := range staged.sources {
 		if err := source.Validate(); err != nil {
 			return err
@@ -1106,40 +1082,33 @@ func (s *Service) admissionReady(session *Session, staged stagedCommit, after v1
 		if _, err := v1.CanonicalJSON(ref); err != nil {
 			return err
 		}
-		declared[sourceKeyOf(source)] = source
+		key := sourceKeyOf(source)
+		declared[key] = source
+		stagedSources = append(stagedSources, sessionSource{Source: source, key: key})
 	}
 	for _, ref := range staged.drop {
 		delete(declared, string(sources.KeyOf(ref)))
 	}
 	for _, sample := range staged.samples {
-		candidate := factCandidate(after, sample.Candidate.CandidateID, sample.Candidate.Revision)
+		candidate := admission.candidate(sample)
 		if sample.Candidate.Origin.Kind == v1.OriginDeclared && (candidate == nil || candidate.Origin.Kind != v1.OriginDeclared) {
 			return errors.New("the member does not carry the exact declared candidate and revision")
 		}
 		if candidate == nil {
 			continue
 		}
-		if err := admitReady(declared, driver.Sample{From: sample.From, Candidate: *candidate}, after); err != nil {
+		if err := admitReady(declared, driver.Sample{From: sample.From, Candidate: *candidate}, admission.member); err != nil {
 			return err
 		}
 	}
-	sessionSources := append(append([]driver.Source{}, session.sources...), staged.sources...)
-	if len(sessionSources) > 0 {
-		for _, source := range sessionSources {
-			for _, envelope := range after.Facts {
-				if !sameFactKey(envelope.Key, source.For.Key) {
-					continue
-				}
-				for _, candidate := range envelope.Candidates {
-					if !upserted(staged.batch, candidate.CandidateID) || !sampleStaged(staged.samples, source, candidate.CandidateID) {
-						continue
-					}
-					if err := admitReady(declared, driver.Sample{From: source, Candidate: candidate}, after); err != nil {
-						return err
-					}
-				}
-			}
-		}
+	ready := func(source driver.Source, candidate v1.FactCandidate) error {
+		return admitReady(declared, driver.Sample{From: source, Candidate: candidate}, admission.member)
+	}
+	if err := admission.each(session.sources, ready); err != nil {
+		return err
+	}
+	if err := admission.each(stagedSources, ready); err != nil {
+		return err
 	}
 	publisher := identity.Publisher{Driver: session.spec.Driver, Instance: session.spec.Instance}
 	if len(staged.serials) > 0 {
@@ -1182,24 +1151,25 @@ func (s *Service) admissionReady(session *Session, staged stagedCommit, after v1
 	return nil
 }
 
-func admitReady(declared map[string]driver.Source, sample driver.Sample, member v1.Snapshot) error {
+func admitReady(declared map[string]driver.Source, sample driver.Sample, member *heldSnapshot) error {
 	if err := sample.From.Validate(); err != nil {
 		return fmt.Errorf("from: %w", err)
 	}
 	if err := sample.Candidate.Validate(); err != nil {
 		return fmt.Errorf("candidate: %w", err)
 	}
-	if err := member.AssetID.Validate(); err != nil {
+	if err := member.rest.AssetID.Validate(); err != nil {
 		return fmt.Errorf("member: %w", err)
 	}
 	source, ok := declared[sourceKeyOf(sample.From)]
 	if !ok {
 		return sources.ErrUndeclared
 	}
-	if canonicalFactKey(sample.Candidate.Key) != canonicalFactKey(source.For.Key) {
+	key := canonicalFactKey(sample.Candidate.Key)
+	if key != canonicalFactKey(source.For.Key) {
 		return errors.New("the candidate is not a fact of the source's element")
 	}
-	if !memberCarries(member, sample.Candidate.Key, sample.Candidate.CandidateID, sample.Candidate.Revision) {
+	if !member.Carries(key, sample.Candidate.CandidateID, sample.Candidate.Revision) {
 		return errors.New("the member does not carry the exact candidate and revision")
 	}
 	return nil
@@ -1213,24 +1183,15 @@ func canonicalFactKey(key v1.FactKey) string {
 	return string(raw)
 }
 
-func memberCarries(member v1.Snapshot, key v1.FactKey, id v1.CandidateID, revision v1.Uint64) bool {
-	want := canonicalFactKey(key)
-	for _, envelope := range member.Facts {
-		if envelope.AssetID != member.AssetID || canonicalFactKey(envelope.Key) != want {
-			continue
-		}
-		for _, candidate := range envelope.Candidates {
-			if candidate.CandidateID == id && candidate.Revision == revision {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (s *Service) admitLocked(session *Session, staged stagedCommit, before, after v1.Snapshot) error {
+func (s *Service) admitLocked(session *Session, staged stagedCommit, before v1.Snapshot, admission *sampleAdmission) error {
+	after := admission.member.snapshot()
 	publisher := identity.Publisher{Driver: session.spec.Driver, Instance: session.spec.Instance}
 	for _, source := range staged.sources {
+		// The caller keeps the declaration it staged.
+		source, err := cloneValue(source)
+		if err != nil {
+			return err
+		}
 		if err := s.table.Declare(source); err != nil {
 			return err
 		}
@@ -1239,7 +1200,7 @@ func (s *Service) admitLocked(session *Session, staged stagedCommit, before, aft
 		}
 		key := sourceKeyOf(source)
 		s.declared[key] = source
-		session.sources = append(session.sources, source)
+		session.declareSource(key, source)
 		s.ownDeclaration(staged.batch, source)
 	}
 	for _, ref := range staged.drop {
@@ -1251,12 +1212,14 @@ func (s *Service) admitLocked(session *Session, staged stagedCommit, before, aft
 	for _, id := range staged.batch.FactWithdrawals {
 		explicit[id] = true
 	}
+	was := candidatesOf(before)
 	sameFacts := reflect.DeepEqual(before.Facts, after.Facts) && reflect.DeepEqual(before.Retained, after.Retained)
 	for key, owner := range s.owners {
 		if owner.Asset != staged.batch.AssetID {
 			continue
 		}
-		removed := candidateGone(before, after, owner.ID, owner.Revision)
+		named := factLineageKey{candidate: owner.ID, revision: owner.Revision}
+		removed := was[named] != nil && admission.candidates[named] == nil
 		switch {
 		case explicit[owner.ID] && removed:
 			if s.table.WithdrawFact(owner.Ref, owner.Asset, owner.ID, owner.Revision, sources.ExplicitWithdrawal) {
@@ -1271,31 +1234,28 @@ func (s *Service) admitLocked(session *Session, staged stagedCommit, before, aft
 		}
 	}
 	for _, sample := range staged.samples {
-		candidate := factCandidate(after, sample.Candidate.CandidateID, sample.Candidate.Revision)
+		candidate := admission.candidate(sample)
 		if candidate == nil {
 			continue
 		}
-		sample.Candidate = *candidate
-		if err := s.table.Admit(sample, after); err != nil {
+		// The caller keeps the sample it staged.
+		from, err := cloneValue(sample.From)
+		if err != nil {
 			return err
 		}
-		s.rememberOwner(sample.From, after, *candidate)
-	}
-	for _, source := range s.sourcesOf(session) {
-		for _, envelope := range after.Facts {
-			if !sameFactKey(envelope.Key, source.For.Key) {
-				continue
-			}
-			for _, candidate := range envelope.Candidates {
-				if !upserted(staged.batch, candidate.CandidateID) || !sampleStaged(staged.samples, source, candidate.CandidateID) {
-					continue
-				}
-				if err := s.table.Admit(driver.Sample{From: source, Candidate: candidate}, after); err != nil {
-					return err
-				}
-				s.rememberOwner(source, after, candidate)
-			}
+		if err := s.table.AdmitMember(driver.Sample{From: from, Candidate: *candidate}, admission.member); err != nil {
+			return err
 		}
+		s.rememberOwner(from, admission.member, *candidate)
+	}
+	if err := admission.each(session.sources, func(source driver.Source, candidate v1.FactCandidate) error {
+		if err := s.table.AdmitMember(driver.Sample{From: source, Candidate: candidate}, admission.member); err != nil {
+			return err
+		}
+		s.rememberOwner(source, admission.member, candidate)
+		return nil
+	}); err != nil {
+		return err
 	}
 	for _, claim := range staged.serials {
 		if err := s.ledger.AdmitManufacturerSerial(publisher, claim); err != nil {
@@ -1319,26 +1279,15 @@ func (s *Service) admitLocked(session *Session, staged stagedCommit, before, aft
 	return nil
 }
 
-func (s *Service) sourcesOf(session *Session) []driver.Source {
-	if len(session.sources) > 0 {
-		return session.sources
-	}
-	return nil
-}
-
-func (s *Service) rememberOwner(source driver.Source, member v1.Snapshot, candidate v1.FactCandidate) {
+func (s *Service) rememberOwner(source driver.Source, member *heldSnapshot, candidate v1.FactCandidate) {
 	key := sourceKeyOf(source)
 	ref := driver.SourceRef{For: source.For, Producer: source.Producer, PathKey: source.PathKey}
-	cloned, err := cloneValue(member)
-	if err != nil {
-		cloned = member
-	}
-	s.basis[key] = cloned
-	s.assetOf[key] = member.AssetID
+	s.basis[key] = member
+	s.assetOf[key] = member.rest.AssetID
 	s.stopped[key] = false
 	s.declared[key] = source
 	s.owners[key] = factOwner{
-		Ref: ref, Asset: member.AssetID, ID: candidate.CandidateID, Revision: candidate.Revision,
+		Ref: ref, Asset: member.rest.AssetID, ID: candidate.CandidateID, Revision: candidate.Revision,
 		Inferred: candidate.Quality.Assertion == v1.AssertionInferred,
 	}
 }

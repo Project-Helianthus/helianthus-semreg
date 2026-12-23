@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime"
 	"slices"
 	"sort"
@@ -110,7 +111,8 @@ type Service struct {
 	hidden      map[v1.AssetID]bool
 	publicationOwnership
 	owners         map[string]factOwner
-	basis          map[string]v1.Snapshot
+	basis          map[string]*heldSnapshot
+	held           map[v1.AssetID]*heldSnapshot // the committed one of each asset; basis and history share it
 	stopped        map[string]bool
 	assetOf        map[string]v1.AssetID
 	declared       map[string]driver.Source
@@ -193,7 +195,7 @@ type routeRec struct {
 type histRec struct {
 	Position    uint64
 	Changed     v1.AssetID
-	Snapshots   []v1.Snapshot
+	Snapshots   []*heldSnapshot
 	Routes      []routeRec
 	Omissions   []graph.NotIncludedAsset
 	Evaluation  v1.EvaluationContext
@@ -300,7 +302,8 @@ func NewCutService(opts Options) (*Service, error) {
 		hidden:               map[v1.AssetID]bool{},
 		publicationOwnership: publicationOwnership{ownerOf: map[v1.AssetID]life.InstanceID{}},
 		owners:               map[string]factOwner{},
-		basis:                map[string]v1.Snapshot{},
+		basis:                map[string]*heldSnapshot{},
+		held:                 map[v1.AssetID]*heldSnapshot{},
 		stopped:              map[string]bool{},
 		assetOf:              map[string]v1.AssetID{},
 		declared:             map[string]driver.Source{},
@@ -429,10 +432,7 @@ func (s *Service) CaptureView(ctx context.Context, filter driver.Filter) (View, 
 	sourcesNow := s.ledger.Sources()
 	nodes := append([]placedNode(nil), s.nodes...)
 	routes := append([]routeRec(nil), s.routes...)
-	basis := map[string]v1.Snapshot{}
-	for k, v := range s.basis {
-		basis[k] = v
-	}
+	basis := maps.Clone(s.basis)
 	stopped := map[string]bool{}
 	for k, v := range s.stopped {
 		stopped[k] = v
@@ -497,6 +497,21 @@ func (s *Service) consistent() (snaps []v1.Snapshot, position uint64, known map[
 		known[id] = reason
 	}
 	return snaps, s.position, known
+}
+
+// heldAssets is the committed snapshot of every visible asset, by asset.
+func (s *Service) heldAssets() []*heldSnapshot {
+	var held []*heldSnapshot
+	for asset := range s.kernels {
+		if s.hidden[asset] {
+			continue
+		}
+		if current := s.heldLocked(asset); current != nil {
+			held = append(held, current)
+		}
+	}
+	sort.Slice(held, func(i, j int) bool { return held[i].rest.AssetID < held[j].rest.AssetID })
+	return held
 }
 
 func (s *Service) remember(view *View) (View, error) {
@@ -1174,19 +1189,26 @@ func visibleSnaps(snaps []v1.Snapshot, cut *graph.Cut) []v1.Snapshot {
 	return out
 }
 
-func memberEvals(eval v1.EvaluationContext, snaps []v1.Snapshot, declared map[string]driver.Source, basis map[string]v1.Snapshot, stopped map[string]bool, assetOf map[string]v1.AssetID) (map[sources.SourceKey]sources.MemberEvaluation, error) {
+func memberEvals(eval v1.EvaluationContext, snaps []v1.Snapshot, declared map[string]driver.Source, basis map[string]*heldSnapshot, stopped map[string]bool, assetOf map[string]v1.AssetID) (map[sources.SourceKey]sources.MemberEvaluation, error) {
 	byAsset := map[v1.AssetID]v1.Snapshot{}
 	for _, snap := range snaps {
 		byAsset[snap.AssetID] = snap
 	}
 	out := map[sources.SourceKey]sources.MemberEvaluation{}
 	views := make(map[v1.SnapshotID]v1.EvaluationView)
+	copies := newSnapshotDetacher()
 	for key, src := range declared {
 		ref := driver.SourceRef{For: src.For, Producer: src.Producer, PathKey: src.PathKey}
 		var member v1.Snapshot
 		var ok bool
 		if stopped[key] {
-			member, ok = basis[key]
+			var held *heldSnapshot
+			if held, ok = basis[key]; ok {
+				var err error
+				if member, err = copies.detach(held); err != nil {
+					return nil, err
+				}
+			}
 		} else if asset, have := assetOf[key]; have {
 			member, ok = byAsset[asset]
 		}
@@ -1599,8 +1621,8 @@ func historyMatches(rec histRec, filter driver.Filter) bool {
 	if rec.Changed != "" {
 		return containsAsset(filter.Assets, rec.Changed)
 	}
-	for _, snap := range rec.Snapshots {
-		if containsAsset(filter.Assets, snap.AssetID) {
+	for _, held := range rec.Snapshots {
+		if containsAsset(filter.Assets, held.rest.AssetID) {
 			return true
 		}
 	}
@@ -1637,11 +1659,15 @@ func (s *Service) removeWaiter(ch chan struct{}) {
 
 func (s *Service) advance(changed v1.AssetID, evaluate v1.MonotonicPoint) {
 	s.position++
-	snaps, _, known := s.consistent()
+	held := s.heldAssets()
+	assets := make([]v1.Snapshot, len(held))
+	for i := range held {
+		assets[i].AssetID = held[i].rest.AssetID
+	}
 	wall := s.wall()
 	s.history = append(s.history, histRec{
-		Position: s.position, Changed: changed, Snapshots: cloneSnaps(snaps),
-		Routes: append([]routeRec(nil), s.routes...), Omissions: omissionsFor(known, snaps, driver.Filter{}),
+		Position: s.position, Changed: changed, Snapshots: held,
+		Routes: append([]routeRec(nil), s.routes...), Omissions: omissionsFor(s.known, assets, driver.Filter{}),
 		Evaluation:  v1.EvaluationContext{EvaluatedAt: wall, EvaluateMonotonic: evaluate},
 		CommittedAt: s.clock.Now(),
 	})

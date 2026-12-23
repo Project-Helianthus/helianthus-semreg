@@ -73,7 +73,7 @@ func (t *Table) Restore(entries []Entry) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, kept := range entries {
-		e := &entry{source: clone(kept.Source), stopped: kept.Stopped, asset: kept.Asset, removal: kept.Removal}
+		e := &entry{source: clone(kept.Source), element: elementKey(kept.Source.For), stopped: kept.Stopped, asset: kept.Asset, removal: kept.Removal}
 		if kept.Sample != nil {
 			e.sample = &held{candidate: clone(*kept.Sample)}
 		}

@@ -400,19 +400,28 @@ func (k *PublicationKernel) replayResult(key cursorKey) (Snapshot, []byte, error
 // Apply validates and applies one complete patch. publicationMonotonic is an
 // explicit caller-supplied point; the kernel never reads an implicit clock.
 func (k *PublicationKernel) Apply(batch PublicationBatch, publicationMonotonic MonotonicPoint) (Snapshot, []byte, error) {
-	return k.applyEntry(batch, publicationMonotonic, true)
+	return k.applyEntry(batch, publicationMonotonic, true, nil)
 }
 
-func (k *PublicationKernel) applyEntry(batch PublicationBatch, publicationMonotonic MonotonicPoint, admission bool) (Snapshot, []byte, error) {
+// ApplyIf is Apply that commits only when accept returns nil for the snapshot
+// the batch makes. It returns the error of accept as it is and is then
+// unchanged. The snapshot is the detached copy that ApplyIf returns, and accept
+// may keep it. A batch that repeats the accepted sequence changes nothing, so
+// accept is not called for it. accept must not call the kernel.
+func (k *PublicationKernel) ApplyIf(batch PublicationBatch, publicationMonotonic MonotonicPoint, accept func(Snapshot) error) (Snapshot, []byte, error) {
+	return k.applyEntry(batch, publicationMonotonic, true, accept)
+}
+
+func (k *PublicationKernel) applyEntry(batch PublicationBatch, publicationMonotonic MonotonicPoint, admission bool, accept func(Snapshot) error) (Snapshot, []byte, error) {
 	if k == nil {
 		return Snapshot{}, nil, errID(InvalidValue, "publication kernel")
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.applyLocked(batch, publicationMonotonic, admission)
+	return k.applyLocked(batch, publicationMonotonic, admission, accept)
 }
 
-func (k *PublicationKernel) applyLocked(batch PublicationBatch, publicationMonotonic MonotonicPoint, admission bool) (Snapshot, []byte, error) {
+func (k *PublicationKernel) applyLocked(batch PublicationBatch, publicationMonotonic MonotonicPoint, admission bool, accept func(Snapshot) error) (Snapshot, []byte, error) {
 	structureError := bestError(batch.validateStructure(false), batch.BatchDigest.Validate(), publicationMonotonic.Validate(), publicationHeaderOwnershipError(k.asset, batch), k.graphRecordGateError(batch))
 	// Local member validation ranks malformed/missing fields, invalid values,
 	// bounds and collection order before reference/lifecycle semantics. Higher-
@@ -538,13 +547,26 @@ func (k *PublicationKernel) applyLocked(batch PublicationBatch, publicationMonot
 	if failure != nil {
 		return Snapshot{}, nil, failure
 	}
-	canonical, err := CanonicalJSON(working)
+	// The checks of CanonicalJSON are those that have just passed.
+	raw, err := json.Marshal(working)
+	if err != nil {
+		return Snapshot{}, nil, errID(InvalidJSON, "marshal")
+	}
+	canonical, err := canonicalize(raw)
 	if err != nil {
 		return Snapshot{}, nil, err
 	}
+	committed := cloneSnapshot(working)
+	if accept != nil {
+		if err := accept(committed); err != nil {
+			return Snapshot{}, nil, err
+		}
+	}
 	k.current = &working
-	k.canonical = append([]byte(nil), canonical...)
-	k.replays[key] = publicationResult{snapshot: cloneSnapshot(working), canonical: append([]byte(nil), canonical...)}
+	k.canonical = canonical
+	// Nothing writes to a committed snapshot or its bytes: every way out of the
+	// kernel copies them. The current state and the replay result are one value.
+	k.replays[key] = publicationResult{snapshot: working, canonical: canonical}
 	// A cursor that left the snapshot recognizes no replay.
 	held := cursorMap(&working)
 	for replayKey := range k.replays {
@@ -552,7 +574,7 @@ func (k *PublicationKernel) applyLocked(batch PublicationBatch, publicationMonot
 			delete(k.replays, replayKey)
 		}
 	}
-	return cloneSnapshot(working), append([]byte(nil), canonical...), nil
+	return committed, append([]byte(nil), canonical...), nil
 }
 
 func namesEpoch(sources []SourceDescriptor, source SourceID, epoch SourceEpochID) bool {

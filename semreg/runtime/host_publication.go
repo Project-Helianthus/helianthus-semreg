@@ -640,7 +640,14 @@ func (t *hostTransaction) stageSamples() error {
 		return nil
 	}
 	t.mu.Lock()
-	facts := append([]v1.FactCandidate(nil), t.facts...)
+	facts := make(map[string]v1.FactCandidate, len(t.facts))
+	for _, fact := range t.facts {
+		if key, err := v1.CanonicalJSON(fact.Key); err == nil {
+			if _, taken := facts[string(key)]; !taken {
+				facts[string(key)] = fact
+			}
+		}
+	}
 	driverSampled := append([]driver.Sample(nil), t.driverSampled...)
 	t.mu.Unlock()
 	for _, sample := range driverSampled {
@@ -648,12 +655,9 @@ func (t *hostTransaction) stageSamples() error {
 			// A declared sample names its own lineage-bearing candidate, even
 			// when another candidate shares its fact key.
 			sample.Candidate.CandidateID = v1.CandidateID(scopedID(t.session.spec, string(sample.Candidate.CandidateID)))
-		} else {
-			for _, fact := range facts {
-				if sameFactKey(sample.Candidate.Key, fact.Key) {
-					sample.Candidate = fact
-					break
-				}
+		} else if key, err := v1.CanonicalJSON(sample.Candidate.Key); err == nil {
+			if fact, ok := facts[string(key)]; ok {
+				sample.Candidate = fact
 			}
 		}
 		if err := t.PublicationTransaction.StageSample(sample); err != nil {
@@ -938,13 +942,7 @@ func stampDerivation(spec SessionSpec, d *v1.Derivation, localCandidates map[v1.
 // priorEpochs lists the current epochs of this session's source that an earlier
 // lifecycle generation published: a new epoch retires them in its first batch.
 func (s *Session) priorEpochs() []v1.SourceEpochID {
-	s.svc.mu.Lock()
-	kernel := s.svc.kernels[s.spec.Asset]
-	s.svc.mu.Unlock()
-	if kernel == nil {
-		return nil
-	}
-	current, _, ok := kernel.Current()
+	current, ok := s.svc.committed(s.spec.Asset)
 	if !ok {
 		return nil
 	}
