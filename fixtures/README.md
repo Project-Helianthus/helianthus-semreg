@@ -41,12 +41,14 @@ and `api/v1/packs/storage-bms-contract-tables.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units, for `helianthus.pack.storage@1.1.0`; their SHA-256 values are
 respectively
-`bd587ff8a0900945f3034ee5377cb7b014cdbd4ba9259c4e81e3d82d15427b76` and
+`02aba587c6c171db52bce38d4829e237bcf7d40a8a2df30b90d4189370627cac` and
 `46cb51c53e6058cb3b5ae7c4c7bd89c90fd1fd516a64a2ea8e06bb09d6bd3905`.
 [The storage owner bounds](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/320)
 add six routing vectors. The runtime executes them with owner-advertised limits
-for both charge and discharge, and confirms that a fixed constraint keeps
-its exact-value semantics.
+for both charge and discharge, and admits a new value over a published limit.
+A published limit is an observation, as
+[helianthus-docs-semantic #520](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/520)
+states.
 The battery time remaining and time to full
 (`storage.state.time_remaining` and `storage.state.time_to_full`) are in
 `unit.second` on `storage.dimension.pack`, with empty bounds
@@ -102,9 +104,12 @@ accepted thermal placement and [room supported modes](https://github.com/Project
 and [addressed room heating setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/351), [addressed room cooling setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/355), [addressed DHW temperature setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/357), [supported HVAC mode capability choices](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/361), and [independent DHW circuit one-time loading commands](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/364). The thermal fixture is pinned to the state merged by
 [helianthus-docs-semantic #476](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/476),
 which reconciles the Gree thermal candidate qualification with the five managed
-observations. The Gree candidate stays a candidate with unknown loss.
+observations. The Gree candidate stays a candidate with unknown loss. The
+direct room setpoint vectors are those of
+[helianthus-docs-semantic #520](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/520):
+a temperature off the step is sent as requested.
 Its SHA-256 is
-`8f9a5860872e5b27bcac1c736b19a4cdf44420322de8842a70c4836014984c60`;
+`cfff1b12d1800a2d5adb3e0ab3f5e60a26b43eb17908321cab1b382ee83c9a32`;
 `TestThermalMachineFixtureVectors` compares the digest of the copy with the
 digest of the approved preimage it holds. The fixture declares 293 fields, twenty-one
 resource dimensions, twenty-one services, ninety-two capabilities and fifteen relation

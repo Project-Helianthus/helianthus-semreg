@@ -7,7 +7,6 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
-	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/energymanagement"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
 )
 
@@ -21,35 +20,33 @@ const (
 	kindNoContact
 )
 
-func zoneSetpointLimits(snap semreg.Snapshot, sel Selection, route driver.SettingRoute) *routeRefusal {
+// zoneSetpointLimits passes a zone temperature to the driver when the route has
+// no complete range. A published minimum or maximum still refuses a value
+// beyond it.
+func zoneSetpointLimits(sel Selection, route driver.SettingRoute) *routeRefusal {
+	const kelvin = "unit.kelvin"
 	limits := route.Limits
-	if limits != nil && limits.Min != nil && limits.Max != nil {
-		return directRoomLimits(sel, route)
+	if limits == nil {
+		return nil
 	}
-	// Older routes can admit the published scalar without a complete range.
-	// A step requires an aligned minimum and complete qualified limits.
-	if limits != nil && (limits.Step != nil || route.Validate() != nil) {
+	if limits.Min != nil && limits.Max != nil {
+		if refusal := directRoomLimits(sel, route); refusal != nil || limits.Step == nil {
+			return refusal
+		}
+		return offStep(sel, limits)
+	}
+	// A bound in another unit cannot be compared with the request.
+	if route.Validate() != nil || limits.Min != nil && limits.Min.Unit != kelvin ||
+		limits.Max != nil && limits.Max.Unit != kelvin {
 		return failed(ReasonRouteMismatch)
 	}
-	for _, capability := range snap.Capabilities {
-		if capability.InstanceID != route.Route.CapabilityInstance {
-			continue
-		}
-		for _, field := range capability.Constraints {
-			observed, target := field.Value.Quantity, sel.Value.Quantity
-			if field.ID == route.For.Key.FactID && observed != nil && target != nil &&
-				observed.Unit == target.Unit && compareDecimal(observed.Number, target.Number) == 0 {
-				return outsideLimit(sel, limits)
-			}
-		}
-	}
-	return failed(ReasonRouteMismatch)
+	return outsideLimit(sel, limits)
 }
 
 func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Selection, resource semreg.ResourceID) []driver.SettingRoute {
 	setting := sel.Operation.Argument
 	phase := isEVSEPhaseCurrentOperation(sel.Operation.Ref)
-	seriesSlot := energymanagement.IsSeriesSlotOperation(sel.Operation.Ref)
+	routeKeyed := isRouteKeyedOperation(sel.Operation.Ref)
 	if phase {
 		setting = sel.Operation.Parameters[0]
 	}
@@ -84,7 +81,7 @@ func matchingRoutes(cut driver.SemanticCut, req driver.OperationRequest, sel Sel
 			route.Validate() != nil) {
 			continue
 		}
-		if seriesSlot && (route.For.Subject.ID != resource || route.For.Key.PackID != setting.Pack.ID ||
+		if routeKeyed && (route.For.Subject.ID != resource || route.For.Key.PackID != setting.Pack.ID ||
 			route.For.Key.PackVersion != setting.Pack.Version || route.Validate() != nil) {
 			continue
 		}
@@ -117,7 +114,7 @@ func scopedDispatchCurrent(chosen driver.SettingRoute, before semreg.Snapshot, c
 	vehicle := selection.Operation.EffectFact != (semreg.DefinitionRef{})
 	setpoint := isAddressedSetpointOperation(selection.Operation.Ref)
 	mode := isHVACModeOperation(selection.Operation.Ref)
-	if !phase && !vehicle && !setpoint && !mode && !isDHWOverrunOperation(selection.Operation.Ref) && !energymanagement.IsSeriesSlotOperation(selection.Operation.Ref) {
+	if !phase && !vehicle && !setpoint && !mode && !isDHWOverrunOperation(selection.Operation.Ref) && !isRouteKeyedOperation(selection.Operation.Ref) {
 		return true
 	}
 	if !scopedRouteStillCurrent(chosen, cut, request, selection, resource) {

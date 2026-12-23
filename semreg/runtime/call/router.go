@@ -11,7 +11,6 @@ import (
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
-	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/energymanagement"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
 )
 
@@ -155,9 +154,9 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	if refusal != nil {
 		return refusal.result(), nil
 	}
-	seriesSlot := energymanagement.IsSeriesSlotOperation(request.Operation)
+	routeKeyed := isRouteKeyedOperation(request.Operation)
 	chosen, routeRefusal := chooseRoute(matchingRoutes(cut, request, selection, resource), snap)
-	if seriesSlot {
+	if routeKeyed {
 		if routeRefusal != nil {
 			return routeRefusal.result(), nil
 		}
@@ -192,7 +191,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 	}
 	if altered(request, intent) || (vehicle && !reflect.DeepEqual(intent.ExpectedEffect, vehicleEffect)) ||
 		(addressedSetpoint && !reflect.DeepEqual(intent.ExpectedEffect, scopedEffect)) ||
-		((seriesSlot || scalarSetpoint || isDHWOverrunOperation(request.Operation)) && !reflect.DeepEqual(intent.ExpectedEffect, expectedEffect(selection.Operation, selection, string(resource)))) {
+		((routeKeyed || scalarSetpoint || isDHWOverrunOperation(request.Operation)) && !reflect.DeepEqual(intent.ExpectedEffect, expectedEffect(selection.Operation, selection, string(resource)))) {
 		return failed(ReasonOwnerAltered).result(), nil
 	}
 	qualification := ""
@@ -244,7 +243,7 @@ func (r *Router) invoke(ctx context.Context, request driver.OperationRequest, ca
 		limitSelection.Value = indexArgs(request.Arguments)[selection.Operation.Parameters[0].ID].Value
 	}
 	if isZoneSetpointOperation(request.Operation) {
-		refusal = zoneSetpointLimits(snap, limitSelection, chosen)
+		refusal = zoneSetpointLimits(limitSelection, chosen)
 	} else if scalarSetpoint {
 		refusal = directRoomLimits(limitSelection, chosen)
 	} else {
@@ -565,7 +564,7 @@ func resourceOf(snap semreg.Snapshot, request driver.OperationRequest, selection
 					vehicleTopology(snap, request.Operation, *service.Resource) == (vehiclePath{})) {
 				return "", failed(ReasonRouteMismatch)
 			}
-			if (energymanagement.IsSeriesSlotOperation(selection.Operation.Ref) || isScalarSetpointOperation(selection.Operation.Ref) || isAddressedSetpointOperation(selection.Operation.Ref) || isHVACModeOperation(selection.Operation.Ref) || isDHWOverrunOperation(selection.Operation.Ref)) &&
+			if (isRouteKeyedOperation(selection.Operation.Ref) || isScalarSetpointOperation(selection.Operation.Ref) || isAddressedSetpointOperation(selection.Operation.Ref) || isHVACModeOperation(selection.Operation.Ref) || isDHWOverrunOperation(selection.Operation.Ref)) &&
 				(snap.AssetID != request.AssetID || service.Definition != selection.Operation.Service) {
 				return "", failed(ReasonRouteMismatch)
 			}

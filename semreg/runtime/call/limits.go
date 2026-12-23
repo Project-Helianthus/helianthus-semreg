@@ -22,8 +22,14 @@ func directRoomLimits(sel Selection, route driver.SettingRoute) *routeRefusal {
 	if limits.Step.Unit != kelvin || compareDecimal(limits.Step.Number, semreg.Decimal{Coefficient: "0"}) <= 0 {
 		return failed(ReasonRouteMismatch)
 	}
-	// The driver publishes the aligned minimum. Use exact decimal arithmetic
-	// to test the grid without rounding the requested temperature.
+	// A room temperature off the step leaves unchanged: the room rounds it.
+	return nil
+}
+
+// offStep refuses a zone temperature that is not on the step of a complete
+// range. The driver publishes the aligned minimum. Exact decimal arithmetic
+// tests the grid without rounding the requested temperature.
+func offStep(sel Selection, limits *driver.ValueLimits) *routeRefusal {
 	value := decimalRat(sel.Value.Quantity.Number)
 	offset := value.Sub(value, decimalRat(limits.Min.Number))
 	if !offset.Quo(offset, decimalRat(limits.Step.Number)).IsInt() {

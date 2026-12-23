@@ -4,6 +4,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/operation"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/energymanagement"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/equipment"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/infrastructure"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/pv"
@@ -23,11 +24,13 @@ func builtinValidators() []semreg.PackValidator {
 		evse.New(),
 		infrastructure.New(),
 		energymanagement.New(),
+		equipment.New(),
 	}
 }
 
-// NewBuiltinKernel composes the thermal, PV, storage, EVSE, infrastructure
-// and Energy Management packs and retains RetainedOperations admissions.
+// NewBuiltinKernel composes the thermal, PV, storage, EVSE, infrastructure,
+// Energy Management and equipment packs and retains RetainedOperations
+// admissions.
 func NewBuiltinKernel() (*operation.Kernel, error) {
 	return operation.NewKernelWithOptions(operation.KernelOptions{MaxRetainedOperations: RetainedOperations}, builtinValidators()...)
 }

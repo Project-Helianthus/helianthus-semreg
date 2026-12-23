@@ -120,9 +120,8 @@ func ownerValidatesStorageLimit(c semreg.CapabilityInstance) bool {
 	return c.Constraints != nil && len(c.Constraints) == 0 && storageLimit(c.Definition.ID)
 }
 
-// storageLimit reports the interface limits whose published value is a fixed
-// value by the pack contract: an owner that leaves the range to its setting
-// route publishes no value.
+// storageLimit reports the interface limits, whose capability may publish an
+// empty constraint list in place of the observed value.
 func storageLimit(capability semreg.DefinitionID) bool {
 	return capability == "storage.capability.set_charge_limit" || capability == "storage.capability.set_discharge_limit"
 }
@@ -136,10 +135,8 @@ func (v validator) MatchConstraints(c semreg.CapabilityInstance, fs []semreg.Typ
 	}
 	// A constraint on a value that the operation sets records an observation.
 	// The request is checked against the operation's declaration, and the
-	// setting route supplies the limits of the requested value. A fixed
-	// interface limit stays a condition.
-	fixed := storageLimit(c.Definition.ID) && !ownerValidatesStorageLimit(c)
-	if operationID, argument, ok := observingOperation(c.Definition.ID); ok && !fixed {
+	// setting route supplies the limits of the requested value.
+	if operationID, argument, ok := observingOperation(c.Definition.ID); ok {
 		return argumentsOK(v, operationID, argument, fs)
 	}
 	s := capabilities[c.Definition.ID]
