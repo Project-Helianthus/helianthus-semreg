@@ -127,8 +127,8 @@ rule. A refusal no rule explains fails, and so does a record that breaks a
 rule but is accepted. The test log lists every finding by rule and vector.
 
 Conformance requires every vector to pass. The shared harness executes 99
-vectors and pins 6 subject checks. 30 pass: `G-NEG-ACT-2`, `G-NEG-CAT-1`,
-`G-NEG-CAT-2`, `G-NEG-REL-10`, `G-NEG-REL-11`, `G-NEG-REL-6`, `G-NEG-REL-7`,
+vectors and pins 6 subject checks. 29 pass: `G-NEG-ACT-2`, `G-NEG-CAT-1`,
+`G-NEG-REL-10`, `G-NEG-REL-11`, `G-NEG-REL-6`, `G-NEG-REL-7`,
 `G-NEG-REL-8`, `G-NEG-REL-9`, `G-NEG-RET-7`, `G-NEG-SUM-4`, `G-NEG-TGT-1`,
 `G-POS-ACT-1`, `G-POS-CAT-1`, `G-POS-CAT-2`, `G-POS-LNS-1`, `G-POS-LNS-2`,
 `G-POS-REL-10`, `G-POS-REL-7`, `G-POS-REL-8`, `G-POS-REL-9`, `G-POS-RET-1`,
@@ -137,11 +137,12 @@ vectors and pins 6 subject checks. 30 pass: `G-NEG-ACT-2`, `G-NEG-CAT-1`,
 document records the element-catalog digest of the seed it was written
 against. `catalog_digest_exposed` and `digest_equals_pinned_digest` compare
 the loaded
-catalog digest with `graph.PinnedDigest`. The other 69 vectors end as document
+catalog digest with `graph.PinnedDigest`. The other 70 vectors end as document
 findings: operator origins carry native source fields (52), decimals are not
 canonical (6), snapshot identifiers digest an empty retained-observation list
-the kernel omits (3), and a read snapshot's identifier is of the abbreviated
-object rather than the kernel snapshot (8). Each finding records the first
+the kernel omits (3), a read snapshot's identifier is of the abbreviated
+object rather than the kernel snapshot (8), and a catalog mutation expects a
+plane-closure refusal and breaks no closure rule (1). Each finding records the first
 explained refusal. Corrections can expose further disagreements in the same
 vector.
 

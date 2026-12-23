@@ -21,7 +21,7 @@ func TestDefinitionIndexRegistryAndImmutability(t *testing.T) {
 	if err := first.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if first.Pack != pack || len(first.Fields) != 295 || len(first.Services) != 21 || len(first.Capabilities) != 94 || len(first.Operations) != 81 || len(first.EffectRules) != 81 {
+	if first.Pack != pack || len(first.Fields) != 295 || len(first.Services) != 21 || len(first.Capabilities) != 95 || len(first.Operations) != 81 || len(first.EffectRules) != 81 {
 		t.Fatalf("index: %+v", first)
 	}
 	first.Fields[0].ID = "thermal.mutated.field"
@@ -370,7 +370,7 @@ func TestOverrunStatusesOnTheSystemDimension(t *testing.T) {
 		prefix := string(id) + "."
 		requireThermalField(t, fieldSpec{id: id, kind: semreg.ValueSymbol, dimension: systemDimension, symbols: []string{prefix + "active", prefix + "finished", prefix + "inactive", prefix + "running"}})
 	}
-	if len(overrunTypes) != 10 || len(capabilities) != 94 || len(operations) != 81 {
+	if len(overrunTypes) != 10 || len(capabilities) != 95 || len(operations) != 81 {
 		t.Fatalf("overrun types %d, capabilities %d, operations %d", len(overrunTypes), len(capabilities), len(operations))
 	}
 }
@@ -603,8 +603,11 @@ func TestPumpSpeedAndValvePosition(t *testing.T) {
 			t.Fatalf("%s = %+v", id, capability)
 		}
 	}
+	if read, ok := capabilities["thermal.capability.read.pump"]; !ok || read.service != "thermal.service.pump" || read.constraints != nil {
+		t.Fatalf("thermal.capability.read.pump = %+v, %v", read, ok)
+	}
 	for id, capability := range capabilities {
-		if capability.service == "thermal.service.pump" {
+		if capability.service == "thermal.service.pump" && id != "thermal.capability.read.pump" {
 			if _, ok := wantPump[id]; !ok {
 				t.Fatalf("%s reads the pump service", id)
 			}

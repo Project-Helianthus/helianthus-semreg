@@ -11,7 +11,7 @@ are byte copies from the
 byte-for-byte copy of `api/v1/packs/pv-inverter-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`, as edited in place for the SI
 units; its SHA-256 is
-`4496929add2a0288cefb377158803e0004619bede18f43c48bc0d76fe4c8ec5f`.
+`a1a55acafdad6f2f65490cc310d384a3d82dbc702fdad92c52b2caee75bafb43`.
 The generated energy is in `unit.joule` with a maximum of 3.6 × 10^18 and the
 inverter temperature in `unit.kelvin` from 223.15 to 473.15. Per-phase
 apparent power and reactive power, and per-string `pv.dc.energy` in
@@ -102,12 +102,15 @@ accepted thermal placement and [room supported modes](https://github.com/Project
 and [addressed room heating setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/351), [addressed room cooling setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/355), [addressed DHW temperature setpoints](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/357), [supported HVAC mode capability choices](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/361), and [independent DHW circuit one-time loading commands](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/364). The thermal fixture is pinned to the state merged by
 [helianthus-docs-semantic #476](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/476),
 which reconciles the Gree thermal candidate qualification with the five managed
-observations. The Gree candidate stays a candidate with unknown loss.
+observations. The Gree candidate stays a candidate with unknown loss. The copy
+also holds the two hot-water boost events, `thermal.capability.read.pump` and
+the event vectors of the
+[catalog events and string relation](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/517).
 Its SHA-256 is
-`8f9a5860872e5b27bcac1c736b19a4cdf44420322de8842a70c4836014984c60`;
+`b6af394b550bf3ef97b67313cca2d6a6fc4a03545b2682dfa63f5a1bd554cac3`;
 `TestThermalMachineFixtureVectors` compares the digest of the copy with the
-digest of the approved preimage it holds. The fixture declares 293 fields, twenty-one
-resource dimensions, twenty-one services, ninety-two capabilities and fifteen relation
+digest of the approved preimage it holds. The fixture declares 295 fields, twenty-one
+resource dimensions, twenty-one services, ninety-five capabilities and fifteen relation
 definitions. The ten overrun statuses `thermal.overrun.<type>` are symbols on
 `thermal.dimension.system` with the statuses `active`, `finished`, `inactive`
 and `running`. The occupied and unoccupied heating and cooling setpoints are
@@ -115,9 +118,9 @@ in `unit.kelvin` on `thermal.dimension.zone` with the setpoint bounds, and
 `thermal.mode.system` has nine symbols. Pump speed is in
 `unit.reciprocal_second` from 0 to 1000 on `thermal.dimension.pump`, which
 `thermal.service.pump` keys and `thermal.portal.read.pump` reads; valve
-position is a 0 to 1 `unit.ratio` on `thermal.dimension.terminal_unit`. No
-capability reads the pump service, and the set-temperature and set-mode
-operations keep their single arguments.
+position is a 0 to 1 `unit.ratio` on `thermal.dimension.terminal_unit`.
+`thermal.capability.read.pump` reads the pump service, and the set-temperature
+and set-mode operations keep their single arguments.
 Addressed DHW temperature adds the exact `thermal.dimension.dhw_setpoint`
 qualifier to the current DHW circuit.
 The thermal pack tests execute all nineteen static catalog vectors and compare
@@ -162,7 +165,7 @@ byte-for-byte copy of `api/v1/packs/equipment-acceptance-vectors.json` from
 [`v1/energy-management-pack-vectors.json`](v1/energy-management-pack-vectors.json) is a
 byte-for-byte copy of `api/v1/packs/energy-management-acceptance-vectors.json` from
 `Project-Helianthus/helianthus-docs-semantic`. Its SHA-256 is
-`4b41255d48b09e675905b260b66c22c29a100c493718aa1d22aa208a590a52e4`.
+`4d63ea3a1798fbd06668aa38612d47f0de77cab0415619553d00f55850a7f91f`.
 The two grid carbon intensities are in `unit.kilogram_per_joule`, and the
 appliance, power series and direct control power fields are signed
 ([units of the Matter quantities](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/511)).
@@ -442,11 +445,16 @@ In the copy of the
 change the two storage battery times are added, and the electrical power that
 an energy manager states, its power series and direct control, and that of a
 heat generator are signed with `infrastructure.relation.feeder_circuit`.
+In the copy of the
+[catalog events and string relation](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/517)
+change twelve events, `pv.relation.inverter_string` and
+`thermal.capability.read.pump` are added, and photovoltaic strings are in the
+energy plane.
 The constant `graph.PinnedDigest` holds the fixture digest and
 `graph.Load` requires those exact bytes. Every in-place edit of the source catalog moves the copy, this
 digest, the constant, the root package's pinned catalog digest and the catalog
 bytes embedded in `semreg/v1/graph` together. The catalog lists six planes,
-seven core relation types, 2089 entries and ten lenses, and marks
+seven core relation types, 2103 entries and ten lenses, and marks
 `resource.site` as the installation root. It lists the identification schemes
 `scheme.ieee.eui48` and `scheme.ieee.eui64`, both with issuer `none`. It has
 no entry of disposition `unknown`; a test that needs an unknown entry sets one
@@ -459,7 +467,7 @@ authority.
 
 [`v1/graph-acceptance-vectors.json`](v1/graph-acceptance-vectors.json) is the
 `helianthus.semantic.graph.acceptance/v1` document copied byte for byte from the
-merged [units of the Matter quantities](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/511).
+merged [catalog events and string relation](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/517).
 `TestGraphAcceptanceVectorsPin` in `semreg/v1/graph` checks the fixture
 digest. The document records the catalog digest of the pinned catalog copy.
 The active graph vectors use the synchronized digest in the header and lens

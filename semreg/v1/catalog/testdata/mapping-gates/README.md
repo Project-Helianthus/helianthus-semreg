@@ -12,14 +12,14 @@ read through the catalog decoder and carries no native gate association.
 
 ## Descriptor export
 
-[factory-descriptors.json](factory-descriptors.json) projects all 12
+[factory-descriptors.json](factory-descriptors.json) projects all 16
 families returned by the registered constructors and validated with
 `Descriptor().Validate()`. Each exported row carries `NativeOwner`,
 `FamilyID` and the complete ordered result of `Packs()`.
 
 | Owner | Public merge revision locator | Constructor |
 | --- | --- | --- |
-| CAN | [CAN registry PR #306](https://github.com/Project-Helianthus/helianthus-canbusreg/pull/306) | `driver.NewFactory()` |
+| CAN | [CAN registry PR #322](https://github.com/Project-Helianthus/helianthus-canbusreg/pull/322) | `driver.NewFactory()` |
 | Modbus | [Modbus registry PR #711](https://github.com/Project-Helianthus/helianthus-modbusreg/pull/711) | `new(driver.Factory)` |
 | eeBUS | [eeBUS registry PR #469](https://github.com/Project-Helianthus/helianthus-eebusreg/pull/469) | `driver.NewFactory()` |
 
@@ -67,6 +67,14 @@ establish the scope of the mapping. Hardware qualification is separate.
 [CAN family associations](https://github.com/Project-Helianthus/helianthus-canbusreg/pull/305)
 [CAN cycle-count mapping](https://github.com/Project-Helianthus/helianthus-canbusreg/pull/306)
 
+The `thermal.mapping.gree.vrf` record associates the `gree-vrf-can` family
+with Thermal 1.0.0. The record is a partial read-only correspondence; the
+check reads pack membership only and states no qualification or composition.
+[Gree mapping](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/mappings/gree-vrf-can-thermal-v1.md)
+
+The `growatt-bms-can-common`, `growatt-bms-can-monitor` and
+`growatt-bms-can-v108` families have no association in this inventory.
+
 For `eebus-inbound`, take the distinct nonempty `fact` IDs from
 `rows` and `qualified_aggregate_energy.rows` of the accepted inbound
 mapping. Five native-only rows supply no catalog facts. The 60 distinct
@@ -83,11 +91,9 @@ Thermal 1.0.0 for that same family.
 
 | Mapping | Disposition |
 | --- | --- |
-| `thermal.mapping.gree.vrf` | Partial read-only correspondence. Canonical indoor and outdoor subject resolution and family acceptance remain pending, so it supplies no required pack association. [Gree mapping](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/mappings/gree-vrf-can-thermal-v1.md) |
 | `thermal.mapping.ebus.companion` and the boiler flow-temperature limits proposal | The generic companion remains a candidate pending exact heating-profile and subject binding. The proposed boiler mapping leaves target-qualified bindings unresolved. Neither supplies a required pack association. [Thermal mapping boundary](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/packs/thermal-hvac-v1.md#native-mapping-boundary) [Boiler proposal](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/mappings/ebus-boiler-flow-temperature-limits.md) |
 
 Family acceptance and deployment evidence remain tracked by
-[SemReg #89](https://github.com/Project-Helianthus/helianthus-semreg/issues/89),
 [Docs Semantic #66](https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/66),
 [Docs Semantic #67](https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/67),
 [Docs Semantic #68](https://github.com/Project-Helianthus/helianthus-docs-semantic/issues/68),

@@ -6808,8 +6808,190 @@
           "payload": [],
           "origin": "emitted",
           "order": 20
+        },
+        {
+          "id": "energy.event.power_adjust_start",
+          "ref": {
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            },
+            "id": "energy.event.power_adjust_start",
+            "version": "1.0.0"
+          },
+          "service": "energy.service.subject",
+          "trigger": "energy.esa.state",
+          "condition": "entered",
+          "symbols": [
+            "energy.esa.state.power_adjust_active"
+          ],
+          "payload": [],
+          "origin": "emitted",
+          "order": 30
+        },
+        {
+          "id": "energy.event.power_adjust_end",
+          "ref": {
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            },
+            "id": "energy.event.power_adjust_end",
+            "version": "1.0.0"
+          },
+          "service": "energy.service.subject",
+          "trigger": "energy.esa.state",
+          "condition": "left",
+          "symbols": [
+            "energy.esa.state.power_adjust_active"
+          ],
+          "payload": [
+            "energy.esa.adjustment_end_cause"
+          ],
+          "origin": "emitted",
+          "order": 40
+        },
+        {
+          "id": "energy.event.paused",
+          "ref": {
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            },
+            "id": "energy.event.paused",
+            "version": "1.0.0"
+          },
+          "service": "energy.service.subject",
+          "trigger": "energy.esa.state",
+          "condition": "entered",
+          "symbols": [
+            "energy.esa.state.paused"
+          ],
+          "payload": [],
+          "origin": "emitted",
+          "order": 50
+        },
+        {
+          "id": "energy.event.resumed",
+          "ref": {
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            },
+            "id": "energy.event.resumed",
+            "version": "1.0.0"
+          },
+          "service": "energy.service.subject",
+          "trigger": "energy.esa.state",
+          "condition": "left",
+          "symbols": [
+            "energy.esa.state.paused"
+          ],
+          "payload": [
+            "energy.esa.adjustment_end_cause"
+          ],
+          "origin": "emitted",
+          "order": 60
+        },
+        {
+          "id": "energy.event.heartbeat_lost",
+          "ref": {
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            },
+            "id": "energy.event.heartbeat_lost",
+            "version": "1.0.0"
+          },
+          "service": "energy.service.subject",
+          "trigger": "energy.heartbeat.status",
+          "condition": "entered",
+          "symbols": [
+            "energy.heartbeat.status.timeout"
+          ],
+          "payload": [],
+          "origin": "derived",
+          "order": 70
+        },
+        {
+          "id": "energy.event.failsafe_entered",
+          "ref": {
+            "pack": {
+              "id": "helianthus.pack.energy_management",
+              "version": "1.0.0"
+            },
+            "id": "energy.event.failsafe_entered",
+            "version": "1.0.0"
+          },
+          "service": "energy.service.subject",
+          "trigger": "energy.limit.state",
+          "condition": "entered",
+          "symbols": [
+            "energy.limit.state.failsafe"
+          ],
+          "payload": [],
+          "origin": "derived",
+          "order": 80
         }
       ]
     }
-  }
+  },
+  "event_vectors": [
+    {
+      "id": "EM-EVENT-01",
+      "event": "energy.event.power_adjust_start",
+      "previous": "energy.esa.state.online",
+      "current": "energy.esa.state.power_adjust_active",
+      "raised": true
+    },
+    {
+      "id": "EM-EVENT-02",
+      "event": "energy.event.power_adjust_end",
+      "previous": "energy.esa.state.power_adjust_active",
+      "current": "energy.esa.state.online",
+      "raised": true
+    },
+    {
+      "id": "EM-EVENT-03",
+      "event": "energy.event.paused",
+      "previous": "energy.esa.state.power_adjust_active",
+      "current": "energy.esa.state.paused",
+      "raised": true
+    },
+    {
+      "id": "EM-EVENT-04",
+      "event": "energy.event.resumed",
+      "previous": "energy.esa.state.paused",
+      "current": "energy.esa.state.online",
+      "raised": true
+    },
+    {
+      "id": "EM-EVENT-05",
+      "event": "energy.event.heartbeat_lost",
+      "previous": "energy.heartbeat.status.ok",
+      "current": "energy.heartbeat.status.timeout",
+      "raised": true
+    },
+    {
+      "id": "EM-EVENT-06",
+      "event": "energy.event.heartbeat_lost",
+      "previous": "energy.heartbeat.status.timeout",
+      "current": "energy.heartbeat.status.timeout",
+      "raised": false
+    },
+    {
+      "id": "EM-EVENT-07",
+      "event": "energy.event.failsafe_entered",
+      "previous": "energy.limit.state.limited",
+      "current": "energy.limit.state.failsafe",
+      "raised": true
+    },
+    {
+      "id": "EM-EVENT-08",
+      "event": "energy.event.failsafe_entered",
+      "previous": "energy.limit.state.failsafe",
+      "current": "energy.limit.state.limited",
+      "raised": false
+    }
+  ]
 }
