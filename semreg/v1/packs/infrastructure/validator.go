@@ -219,7 +219,7 @@ func validateValue(spec fieldSpec, value semreg.Value) error {
 			return failure(semreg.InvalidValue, "infrastructure status symbol")
 		}
 	case semreg.ValueSymbols:
-		if len(value.Symbols) == 0 {
+		if value.Symbols == nil {
 			return failure(semreg.InvalidValue, "infrastructure symbols")
 		}
 		for i := range value.Symbols {

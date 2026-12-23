@@ -454,7 +454,7 @@ func validateValue(spec fieldSpec, value semreg.Value) error {
 			return failure(semreg.InvalidValue, "thermal symbol")
 		}
 	case semreg.ValueSymbols:
-		if len(value.Symbols) == 0 {
+		if value.Symbols == nil {
 			return failure(semreg.InvalidValue, "thermal symbols")
 		}
 		for i := range value.Symbols {

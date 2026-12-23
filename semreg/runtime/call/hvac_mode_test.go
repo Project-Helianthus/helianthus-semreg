@@ -27,12 +27,16 @@ func TestHVACModeUsesCurrentChoicesOfTheExactCircuit(t *testing.T) {
 		{"outside declared choices", "off", false, false, operation.OutcomeRejected},
 		{"relation withdrawn before dispatch", "auto", true, false, operation.OutcomeRejected},
 		{"capability on a different service", "auto", false, true, operation.OutcomeRejected},
+		{"empty list of modes offers none", "auto", false, false, operation.OutcomeRejected},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			choices := semreg.Value{Kind: semreg.ValueSymbols, Symbols: []semreg.Symbol{
 				{Namespace: supported, Token: "auto", Known: true},
 				{Namespace: supported, Token: "on", Known: true},
 			}}
+			if tc.name == "empty list of modes offers none" {
+				choices.Symbols = []semreg.Symbol{}
+			}
 			rig := newRig(t, publishSpec{
 				name: "dhw", asset: "asset:dhw", resource: resource, resourceKind: "resource.domestic_hot_water",
 				validator: thermal.New(), operation: "thermal.operation.set_dhw_mode",

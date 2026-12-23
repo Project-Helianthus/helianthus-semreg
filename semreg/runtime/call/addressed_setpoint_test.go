@@ -85,6 +85,7 @@ func TestAddressedSetpointChecksExactRecordAndCurrentQualification(t *testing.T)
 	tests := []struct {
 		name      string
 		relation  bool
+		noModes   bool
 		mutate    func(*driver.OperationRequest)
 		recheck   func(*driver.SettingRoute)
 		wantCalls int
@@ -92,6 +93,7 @@ func TestAddressedSetpointChecksExactRecordAndCurrentQualification(t *testing.T)
 	}{
 		{name: "addressed record with same numeric ID elsewhere", relation: true, wantCalls: 1, want: operation.OutcomeAcknowledgedUnverified},
 		{name: "incomplete relationship", want: operation.OutcomeRejected},
+		{name: "empty list of modes", relation: true, noModes: true, want: operation.OutcomeRejected},
 		{name: "missing selector", relation: true, want: operation.OutcomeRejected, mutate: func(req *driver.OperationRequest) {
 			req.Arguments = req.Arguments[1:]
 		}},
@@ -117,6 +119,10 @@ func TestAddressedSetpointChecksExactRecordAndCurrentQualification(t *testing.T)
 		for _, test := range tests {
 			t.Run(direction+"/"+test.name, func(t *testing.T) {
 				spec, limits, args := addressedFixtureSpec(direction, test.relation)
+				if test.noModes {
+					// The first observation is the list of modes.
+					spec.initialFacts[0].value.Symbols = []semreg.Symbol{}
+				}
 				rig := newRig(t, spec)
 				plant := rig.plant
 				route := plant.settingRoute(&limits)

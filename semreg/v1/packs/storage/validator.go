@@ -395,7 +395,7 @@ func valueOK(s fieldSpec, v semreg.Value) error {
 		return nil
 	}
 	if s.kind == semreg.ValueSymbols {
-		if len(v.Symbols) == 0 {
+		if v.Symbols == nil {
 			return fail(semreg.InvalidValue, "storage symbols")
 		}
 		for i := range v.Symbols {

@@ -175,6 +175,14 @@ foundation-relevant vector entries from the merged semantic v1 contract at
 Tests execute 27 foundation vectors, including the implemented BASE publication
 and snapshot behavior. K-POS-005 is executed directly from this copied vector.
 
+[`v1/symbol-set-vectors.json`](v1/symbol-set-vectors.json) copies K-POS-028 and
+K-NEG-075 from `api/v1/acceptance-vectors.json` of
+`Project-Helianthus/helianthus-docs-semantic`: an empty symbol set keeps its
+`symbols` member, and a `symbols` value without the member is `invalid_value`.
+The SHA-256 of the whole source file is
+`fdbbfbc2d505e4b6fd6ce90f51be5bec88991781b69a594a97ff9c73e13315ba`;
+the fixture manifest carries the same value.
+
 [`v1/evaluation-selection-vectors.json`](v1/evaluation-selection-vectors.json)
 copies K-POS-019, K-POS-025, and K-NEG-056 through K-NEG-065 from the docs issue
 #6 correction accepted at
