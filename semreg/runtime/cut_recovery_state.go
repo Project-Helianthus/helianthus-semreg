@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/identity"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/life"
@@ -32,36 +34,68 @@ type recoveryState struct {
 	Assets   []*assetRecovery `json:"assets,omitempty"`
 }
 
-// assetRecovery is the state of one asset. Publishers are the instances that
-// published on it, in the order they first did, and Observers those that
-// observed it. A lane is the same state without the entries of some publishers:
-// the asset is restored from it when exactly those have moved to other assets.
-// There is a lane for every choice of publishers, so their number doubles with
-// each publisher of the asset.
+// assetRecovery is the state of one asset, kept once however many instances
+// publish on it. Publishers are those instances, in the order they first did,
+// and Observers those that observed it. Published names what each publisher
+// brought, which leaves with it when the configuration moves it to another
+// asset, and Observed the publisher each observation source observed.
 type assetRecovery struct {
-	Asset      v1.AssetID        `json:"asset"`
-	Graph      bool              `json:"graph,omitempty"`
-	Publishers []life.InstanceID `json:"publishers,omitempty"`
-	Observers  []life.InstanceID `json:"observers,omitempty"`
-	State      json.RawMessage   `json:"state,omitempty"`
-	Lanes      []recoveryLane    `json:"lanes,omitempty"`
+	Asset      v1.AssetID                          `json:"asset"`
+	Graph      bool                                `json:"graph,omitempty"`
+	Publishers []life.InstanceID                   `json:"publishers,omitempty"`
+	Observers  []life.InstanceID                   `json:"observers,omitempty"`
+	State      json.RawMessage                     `json:"state,omitempty"`
+	Published  map[life.InstanceID]*publishedState `json:"published,omitempty"`
+	Observed   map[v1.SourceID]life.InstanceID     `json:"observed,omitempty"`
+	// Withdrawn is set once a publisher has left the asset. The entries kept
+	// after it were stamped against revisions a replay does not reach again.
+	Withdrawn bool `json:"withdrawn,omitempty"`
 }
 
-type recoveryLane struct {
-	// Without is sorted.
-	Without []life.InstanceID `json:"without"`
-	State   json.RawMessage   `json:"state,omitempty"`
+// publishedState is what one publisher's accepted entries brought to an asset.
+type publishedState struct {
+	Driver    driver.DriverKind       `json:"driver"`
+	Instance  driver.InstanceKey      `json:"instance"`
+	Sources   []v1.SourceID           `json:"sources,omitempty"`
+	Producers []driver.NodeRef        `json:"producers,omitempty"`
+	Resources []v1.ResourceID         `json:"resources,omitempty"`
+	Relations []v1.RelationKey        `json:"relations,omitempty"`
+	Absences  []v1.RelationAbsenceKey `json:"absences,omitempty"`
+	// Position is that of the publisher's latest entry.
+	Position uint64 `json:"position"`
 }
 
-// join adds a publisher to the asset. Each state the asset holds goes on to
-// take the newcomer's entries, and a copy of it goes without them.
-func (a *assetRecovery) join(id life.InstanceID) {
-	for _, lane := range append([]recoveryLane{{State: a.State}}, a.Lanes...) {
-		without := append(slices.Clone(lane.Without), id)
-		slices.Sort(without)
-		a.Lanes = append(a.Lanes, recoveryLane{Without: without, State: bytes.Clone(lane.State)})
+func addOnce[T comparable](list []T, value T) []T {
+	if slices.Contains(list, value) {
+		return list
 	}
-	a.Publishers = append(a.Publishers, id)
+	return append(list, value)
+}
+
+// add keeps what one folded entry of its publisher brought.
+func (a *assetRecovery) add(record journalRecord) {
+	if a.Published == nil {
+		a.Published = map[life.InstanceID]*publishedState{}
+	}
+	p := a.Published[record.Instance]
+	if p == nil {
+		p = &publishedState{}
+		a.Published[record.Instance] = p
+	}
+	p.Driver, p.Instance, p.Position = record.Driver, record.Owner, max(p.Position, record.Position)
+	p.Sources = addOnce(p.Sources, record.Batch.SourceID)
+	for _, source := range record.Sources {
+		p.Producers = addOnce(p.Producers, source.Producer)
+	}
+	for _, resource := range record.Batch.ResourceUpserts {
+		p.Resources = addOnce(p.Resources, resource.ResourceID)
+	}
+	for _, relation := range record.Batch.RelationUpserts {
+		p.Relations = addOnce(p.Relations, v1.RelationKey{Definition: relation.Definition, From: relation.From, To: relation.To})
+	}
+	for _, absence := range record.Batch.AbsenceUpserts {
+		p.Absences = addOnce(p.Absences, v1.RelationAbsenceKey{Definition: absence.Definition, Resource: absence.Resource, Side: absence.Side})
+	}
 }
 
 func (s *recoveryState) asset(record journalRecord) *assetRecovery {
@@ -396,12 +430,6 @@ type replica struct {
 	applied map[v1.SourceID]uint64
 }
 
-type replicaKey struct {
-	asset v1.AssetID
-	// without names the lane, and is empty for the asset's own state.
-	without string
-}
-
 // cachedReplica is a replica and the stored bytes it holds. Other stored bytes,
 // after a write that did not take effect, are read again.
 type cachedReplica struct {
@@ -479,8 +507,8 @@ func linkClaimKey(link storedLink) string {
 }
 
 // apply replays one entry. A refused entry fails its instance, whose later
-// entries are left out, as in a replay. ignore is set for an observation on a
-// lane: what it observed may have left with the instance.
+// entries are left out, as in a replay. ignore is set for an observation on an
+// asset a publisher has left: what it observed may have left with it.
 func (p *replica) apply(ctx context.Context, spec SessionSpec, record journalRecord, gapped, ignore bool) {
 	if p.failed[record.Instance] {
 		return
@@ -708,64 +736,267 @@ func (r *Recovery) foldValidators(id life.InstanceID) []v1.PackValidator {
 }
 
 // fold applies one accepted entry that leaves the tail to the stored state. The
-// caller holds seqMu.
+// caller holds seqMu. On an error nothing of the entry is in the state.
 func (r *Recovery) fold(ctx context.Context, state *recoveryState, record journalRecord) error {
-	state.Position = max(state.Position, record.Position)
 	asset := state.asset(record)
-	if record.Delegated {
-		if !slices.Contains(asset.Observers, record.Instance) {
-			asset.Observers = append(asset.Observers, record.Instance)
-		}
-	} else if !slices.Contains(asset.Publishers, record.Instance) {
-		asset.join(record.Instance)
-	}
 	spec := SessionSpec{
 		Driver: record.Driver, Instance: record.Owner, Asset: record.Asset, Source: record.Source,
 		Epoch: record.Epoch, Generation: record.Generation, Graph: record.Graph,
 		Validators: r.foldValidators(record.Instance),
 	}
-	// More than one publisher moves the revision a batch was stamped against,
-	// as in a replay of such an asset.
-	var err error
-	if asset.State, err = r.foldInto(ctx, replicaKey{asset: asset.Asset}, asset.State, spec, record, len(asset.Publishers) > 1, false); err != nil {
+	publishers := asset.Publishers
+	if !record.Delegated {
+		publishers = addOnce(publishers, record.Instance)
+	}
+	// More than one publisher, now or before, moves the revision a batch was
+	// stamped against, as in a replay of such an asset.
+	next, p, err := r.foldInto(ctx, asset.Asset, asset.State, spec, record,
+		asset.Withdrawn || len(publishers) > 1, record.Delegated && asset.Withdrawn)
+	if err != nil {
 		return err
 	}
-	for i := range asset.Lanes {
-		lane := &asset.Lanes[i]
-		if !record.Delegated && slices.Contains(lane.Without, record.Instance) {
-			continue
+	state.Position = max(state.Position, record.Position)
+	asset.State, asset.Publishers = next, publishers
+	if !record.Delegated {
+		asset.add(record)
+		return nil
+	}
+	asset.Observers = addOnce(asset.Observers, record.Instance)
+	if owner := p.svc.ownerOf[asset.Asset]; owner != "" {
+		if asset.Observed == nil {
+			asset.Observed = map[v1.SourceID]life.InstanceID{}
 		}
-		key := replicaKey{asset: asset.Asset, without: fmt.Sprintf("%q", lane.Without)}
-		if lane.State, err = r.foldInto(ctx, key, lane.State, spec, record, true, record.Delegated); err != nil {
-			return err
-		}
+		asset.Observed[record.Batch.SourceID] = owner
 	}
 	return nil
 }
 
-func (r *Recovery) foldInto(ctx context.Context, key replicaKey, raw json.RawMessage, spec SessionSpec, record journalRecord, gapped, ignore bool) (json.RawMessage, error) {
-	cached, ok := r.replicas[key]
-	delete(r.replicas, key)
+func (r *Recovery) foldInto(ctx context.Context, asset v1.AssetID, raw json.RawMessage, spec SessionSpec, record journalRecord, gapped, ignore bool) (json.RawMessage, *replica, error) {
+	cached, ok := r.replicas[asset]
+	delete(r.replicas, asset)
 	if !ok || !bytes.Equal(cached.raw, raw) {
 		p, err := r.svc.readReplica(spec, raw)
 		if err != nil {
-			// A state that cannot be read restores nothing. It is kept as it
-			// is, and the other assets go on.
-			return raw, nil
+			return nil, nil, err
 		}
 		cached = cachedReplica{replica: p}
 	}
 	cached.replica.apply(ctx, spec, record, gapped, ignore)
-	next, err := cached.replica.write(key.asset)
+	next, err := cached.replica.write(asset)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cached.raw = next
 	if r.replicas == nil {
-		r.replicas = map[replicaKey]cachedReplica{}
+		r.replicas = map[v1.AssetID]cachedReplica{}
 	}
-	r.replicas[key] = cached
-	return next, nil
+	r.replicas[asset] = cached
+	return next, cached.replica, nil
+}
+
+// withdraw takes publishers that have left the asset out of its stored state:
+// each is withdrawn there as a stop withdraws an instance from a shared asset,
+// and nothing of it stays. What the other publishers published stays. On an
+// error the state is unchanged.
+func (r *Recovery) withdraw(asset *assetRecovery, leaving []life.InstanceID) error {
+	var stayed []life.InstanceID
+	left := map[life.InstanceID]bool{}
+	for _, owner := range asset.Publishers {
+		if slices.Contains(leaving, owner) {
+			left[owner] = true
+		} else {
+			stayed = append(stayed, owner)
+		}
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	var next json.RawMessage
+	observed := maps.Clone(asset.Observed)
+	for source, owner := range observed {
+		if left[owner] {
+			delete(observed, source)
+		}
+	}
+	if len(stayed) > 0 && len(asset.State) > 0 {
+		spec := SessionSpec{Asset: asset.Asset, Graph: asset.Graph,
+			Validators: r.validatorsOf(slices.Concat(stayed, asset.Observers, leaving)...)}
+		p, err := r.svc.readReplica(spec, asset.State)
+		if err != nil {
+			return err
+		}
+		gone, err := p.withdraw(asset, left, stayed)
+		if err != nil {
+			return err
+		}
+		if next, err = p.write(asset.Asset); err != nil {
+			return err
+		}
+		// Identity has no removal of a declaration, so the written form loses
+		// those that left.
+		var stored replayedState
+		if err := json.Unmarshal(next, &stored); err != nil {
+			return err
+		}
+		stored.Ledger = slices.DeleteFunc(stored.Ledger, func(source driver.Source) bool { return gone[sourceKeyOf(source)] })
+		if next, err = json.Marshal(stored); err != nil {
+			return err
+		}
+	}
+	asset.State, asset.Publishers, asset.Observed, asset.Withdrawn = next, stayed, observed, true
+	for owner := range left {
+		delete(asset.Published, owner)
+	}
+	return nil
+}
+
+// without are the values of the leaving publishers that no publisher that stays
+// holds too.
+func without[T comparable](asset *assetRecovery, left map[life.InstanceID]bool, values func(*publishedState) []T) []T {
+	kept := map[T]bool{}
+	for owner, published := range asset.Published {
+		if !left[owner] {
+			for _, value := range values(published) {
+				kept[value] = true
+			}
+		}
+	}
+	var out []T
+	for _, owner := range asset.Publishers {
+		if published := asset.Published[owner]; left[owner] && published != nil {
+			for _, value := range values(published) {
+				if !kept[value] {
+					out = addOnce(out, value)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// withdraw takes the publishers that left out of the replica and returns the
+// keys of the source declarations that went with them.
+func (p *replica) withdraw(asset *assetRecovery, left map[life.InstanceID]bool, stayed []life.InstanceID) (map[string]bool, error) {
+	s := p.svc
+	sourcesOf := func(published *publishedState) []v1.SourceID { return published.Sources }
+	resources := without(asset, left, func(published *publishedState) []v1.ResourceID { return published.Resources })
+	relations := without(asset, left, func(published *publishedState) []v1.RelationKey { return published.Relations })
+	absences := without(asset, left, func(published *publishedState) []v1.RelationAbsenceKey { return published.Absences })
+	producers := map[driver.NodeRef]bool{}
+	for _, producer := range without(asset, left, func(published *publishedState) []driver.NodeRef { return published.Producers }) {
+		producers[producer] = true
+	}
+
+	// Each leaving source with the candidates it takes by name. An observation
+	// of a leaving publisher goes too.
+	named := map[v1.SourceID]func(v1.Snapshot) []v1.CandidateID{}
+	for _, source := range without(asset, left, sourcesOf) {
+		var publisher life.InstanceID
+		for owner := range left {
+			if published := asset.Published[owner]; published != nil && slices.Contains(published.Sources, source) {
+				publisher = owner
+			}
+		}
+		another := s.declaredByAnother(asset.Asset, publisher)
+		named[source] = func(snapshot v1.Snapshot) []v1.CandidateID { return withdrawnFacts(snapshot, source, another) }
+	}
+	for source, owner := range asset.Observed {
+		if left[owner] {
+			named[source] = func(v1.Snapshot) []v1.CandidateID { return nil }
+		}
+	}
+
+	gone := map[string]bool{}
+	kernel := s.kernels[asset.Asset]
+	var prior v1.Snapshot
+	if kernel != nil {
+		prior, _, _ = kernel.Current()
+	}
+	for _, source := range sortedKeys(named) {
+		withdrawal := func(snapshot v1.Snapshot) v1.SourceWithdrawal {
+			return v1.SourceWithdrawal{Source: source, Facts: named[source](snapshot), Resources: resources, Relations: relations, Absences: absences}
+		}
+		for generation, declared := range s.generationSources {
+			if strings.HasPrefix(generation, string(source)+"\x00") {
+				for key := range declared {
+					gone[key] = true
+				}
+				delete(s.generationSources, generation)
+			}
+		}
+		delete(p.applied, source)
+		if kernel == nil {
+			continue
+		}
+		if err := kernel.WithdrawSource(withdrawal); err != nil {
+			return nil, err
+		}
+		// The member snapshot a sample was taken from holds the source too.
+		for key, basis := range s.basis {
+			next, err := kernel.SnapshotWithout(basis, withdrawal(basis))
+			if err != nil {
+				return nil, err
+			}
+			s.basis[key] = next
+		}
+	}
+
+	for _, entry := range s.table.Entries() {
+		if producers[entry.Source.Producer] {
+			gone[sourceKeyOf(entry.Source)] = true
+		}
+	}
+	for _, declared := range s.generationSources {
+		for key := range declared {
+			delete(gone, key)
+		}
+	}
+	for _, entry := range s.table.Entries() {
+		if key := sourceKeyOf(entry.Source); gone[key] {
+			s.table.Withdraw(driver.SourceRef{For: entry.Source.For, Producer: entry.Source.Producer, PathKey: entry.Source.PathKey})
+		}
+	}
+	for key := range gone {
+		delete(s.declared, key)
+		delete(s.basis, key)
+		delete(s.owners, key)
+		delete(s.assetOf, key)
+		delete(s.stopped, key)
+	}
+	// A declaration that stays can have held a value that left.
+	if kernel != nil {
+		current, _, _ := kernel.Current()
+		for key, owner := range s.owners {
+			if candidateGone(prior, current, owner.ID, owner.Revision) {
+				s.table.WithdrawFact(owner.Ref, owner.Asset, owner.ID, owner.Revision, sources.ExplicitWithdrawal)
+				delete(s.basis, key)
+				delete(s.owners, key)
+			}
+		}
+	}
+
+	if left[s.ownerOf[asset.Asset]] {
+		delete(s.ownerOf, asset.Asset)
+		var latest uint64
+		for _, owner := range stayed {
+			if published := asset.Published[owner]; published != nil && published.Position >= latest {
+				latest, s.ownerOf[asset.Asset] = published.Position, owner
+			}
+		}
+	}
+	maps.DeleteFunc(s.declaredIssuers[asset.Asset], func(_ v1.CandidateID, issuer life.InstanceID) bool { return left[issuer] })
+	maps.DeleteFunc(s.declaredReplays, func(_ v1.Digest, replay declaredRetirementReplay) bool { return left[replay.owner] })
+	maps.DeleteFunc(s.observedScopes, func(scope observationScope, _ SessionSpec) bool { return named[scope.source] != nil })
+	publishers := map[identity.Publisher]bool{}
+	for owner := range left {
+		delete(p.failed, owner)
+		if published := asset.Published[owner]; published != nil {
+			publishers[identity.Publisher{Driver: published.Driver, Instance: published.Instance}] = true
+		}
+	}
+	maps.DeleteFunc(p.links, func(_ string, link storedLink) bool { return publishers[link.Publisher] })
+	maps.DeleteFunc(p.serials, func(_ driver.NodeRef, serial storedSerial) bool { return publishers[serial.Publisher] })
+	return gone, nil
 }
 
 // tailEntry is one entry of the envelope with its owner's position in it.
@@ -847,20 +1078,73 @@ func withoutUnaccepted(payload []byte) ([]byte, error) {
 	return json.Marshal(env)
 }
 
-// shorten folds the oldest entries, in the order a restore replays them, until
-// the tail is left. The caller holds seqMu.
+// movedOff reports that the plan has the publisher on another asset, while the
+// asset it published on is still one of the plan. An asset every planned
+// publisher has left is superseded: it is not restored and its state is left as
+// it is.
+func (r *Recovery) movedOff(owner life.InstanceID, asset v1.AssetID) bool {
+	current, planned := r.assets[owner]
+	if !planned || current == asset {
+		return false
+	}
+	for _, used := range r.assets {
+		if used == asset {
+			return true
+		}
+	}
+	return false
+}
+
+// shorten withdraws the publishers that have moved from the stored state of the
+// assets they left, and folds the oldest entries, in the order a restore replays
+// them, until the tail is left. An entry that cannot be folded stays, with the
+// later ones of its asset. The caller holds seqMu.
 func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) {
 	env := decodeEnv(payload)
 	entries, decoded := readTail(env)
-	if len(entries) <= recoveryTail {
+	changed := false
+	stuck := map[v1.AssetID]bool{}
+	if env.State != nil {
+		for _, asset := range env.State.Assets {
+			var moved []life.InstanceID
+			for _, owner := range asset.Publishers {
+				if r.movedOff(owner, asset.Asset) {
+					moved = append(moved, owner)
+				}
+			}
+			if len(moved) == 0 {
+				continue
+			}
+			if err := r.withdraw(asset, moved); err != nil {
+				stuck[asset.Asset] = true
+				continue
+			}
+			changed = true
+		}
+	}
+	var live []*tailEntry
+	for _, entry := range entries {
+		record := entry.record
+		if record.Delegated || stuck[record.Asset] || !r.movedOff(env.Owners[entry.owner].Instance, record.Asset) {
+			live = append(live, entry)
+			continue
+		}
+		// No restore under this plan replays it, and it is not to come back.
+		if env.State == nil {
+			env.State = &recoveryState{}
+		}
+		env.State.asset(record).Withdrawn = true
+		env.State.Position = max(env.State.Position, record.Position)
+		entry.gone, changed = true, true
+	}
+	if !changed && len(live) <= recoveryTail {
 		return payload, nil
 	}
-	ordered := slices.Clone(entries)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		if ordered[i].record.Position != ordered[j].record.Position {
-			return ordered[i].record.Position < ordered[j].record.Position
+	sort.SliceStable(live, func(i, j int) bool {
+		if live[i].record.Position != live[j].record.Position {
+			return live[i].record.Position < live[j].record.Position
 		}
-		return ordered[i].record.Seq < ordered[j].record.Seq
+		return live[i].record.Seq < live[j].record.Seq
 	})
 	if env.State == nil {
 		env.State = &recoveryState{}
@@ -868,9 +1152,16 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 	// The publication was accepted; a caller that gives up does not change what
 	// its entries build.
 	ctx = context.WithoutCancel(ctx)
-	for _, entry := range ordered[:len(ordered)-recoveryTail] {
+	for _, entry := range live[:max(len(live)-recoveryTail, 0)] {
+		asset := entry.record.Asset
+		if stuck[asset] {
+			continue
+		}
 		if err := r.fold(ctx, env.State, entry.record); err != nil {
-			return nil, err
+			// The stored state of this asset cannot be read or written. Its
+			// accepted entries stay, and the other assets go on.
+			stuck[asset] = true
+			continue
 		}
 		entry.gone = true
 	}
@@ -914,17 +1205,10 @@ func (r *Recovery) restoreState(state *recoveryState, superseded map[v1.AssetID]
 				held = append(held, owner)
 			}
 		}
+		// This changes the decoded copy only. The next shortening of the file
+		// stores the state without those that moved.
+		err := r.withdraw(asset, moved)
 		raw := asset.State
-		var err error
-		if len(moved) > 0 {
-			slices.Sort(moved)
-			at := slices.IndexFunc(asset.Lanes, func(lane recoveryLane) bool { return slices.Equal(lane.Without, moved) })
-			if at < 0 {
-				err = fmt.Errorf("runtime: the stored state of %s has no lane without %q", asset.Asset, moved)
-			} else {
-				raw = asset.Lanes[at].State
-			}
-		}
 		if err == nil && (len(raw) == 0 || r.svc.restored(asset.Asset)) {
 			continue
 		}

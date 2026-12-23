@@ -355,7 +355,7 @@ func (rt *Runtime) commitWithdrawal(ctx context.Context, spec SessionSpec, retir
 			}
 		}
 		publisher := life.Ref{Driver: spec.Driver, Instance: spec.Instance}.ID()
-		facts = candidateIDsAscending(sourceFacts(current, spec.Source, svc.declaredByAnother(spec.Asset, publisher)))
+		facts = withdrawnFacts(current, spec.Source, svc.declaredByAnother(spec.Asset, publisher))
 		sort.Slice(services, func(i, j int) bool { return services[i] < services[j] })
 		sort.Slice(capabilities, func(i, j int) bool { return capabilities[i] < capabilities[j] })
 		if len(facts) == 0 && len(services) == 0 && len(capabilities) == 0 {
@@ -393,6 +393,13 @@ func (rt *Runtime) commitWithdrawal(ctx context.Context, spec SessionSpec, retir
 		return commitOvertaken(ctx, tx.(*transaction))
 	}
 	return tx.Commit(ctx)
+}
+
+// withdrawnFacts are the candidates a withdrawal of the source takes from the
+// snapshot, while the host runs and when a restore withdraws an instance that
+// left the asset.
+func withdrawnFacts(snapshot v1.Snapshot, source v1.SourceID, declaredByAnother func(v1.CandidateID) bool) []v1.CandidateID {
+	return candidateIDsAscending(sourceFacts(snapshot, source, declaredByAnother))
 }
 
 // bindingSources names the source of every binding of the snapshot.

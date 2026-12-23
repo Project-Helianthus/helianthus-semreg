@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -125,6 +126,26 @@ func (l *entryLog) everyEntry(t *testing.T, kept []byte) ([]byte, []life.Instanc
 		t.Fatal(err)
 	}
 	return payload, ids
+}
+
+// without is a log that leaves out the entries an instance made on an asset.
+func (l *entryLog) without(t *testing.T, owner life.InstanceID, asset v1.AssetID) *entryLog {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := newEntryLog()
+	for id, raws := range l.owners {
+		for _, raw := range raws {
+			var record journalRecord
+			if err := json.Unmarshal(raw, &record); err != nil {
+				t.Fatal(err)
+			}
+			if id != owner || record.Asset != asset {
+				out.owners[id] = append(out.owners[id], raw)
+			}
+		}
+	}
+	return out
 }
 
 // unshortened replaces the recovery payload of the copied state directory with
@@ -418,6 +439,136 @@ func sameForm(t *testing.T, kept, replayed map[string]string) {
 	}
 }
 
+// dropRevisions removes what follows from how many changes an asset has seen:
+// each snapshot's revision vector and the identifier computed over it, the
+// revision of each fact envelope, which publishers share, and the digest of a
+// cursor's batch, which covers the revision the batch was stamped against.
+// repeated checks that the digest is that of an accepted batch.
+func dropRevisions(value any) {
+	switch value := value.(type) {
+	case map[string]any:
+		delete(value, "revisions")
+		delete(value, "snapshot_id")
+		delete(value, "last_batch_digest")
+		if _, envelope := value["candidates"]; envelope {
+			delete(value, "revision")
+		}
+		for _, member := range value {
+			dropRevisions(member)
+		}
+	case []any:
+		for _, member := range value {
+			dropRevisions(member)
+		}
+	}
+}
+
+// sameBesideRevisions compares what a restart with moved instances built. A
+// withdrawal counts as a change, so the kept state can be at a higher revision
+// than a replay of every entry, which never counted the moved instance;
+// everything else is equal.
+func sameBesideRevisions(t *testing.T, kept, replayed map[string]string) {
+	t.Helper()
+	unrevised := func(form map[string]string) map[string]string {
+		out := map[string]string{}
+		for name, text := range form {
+			var value any
+			if err := json.Unmarshal([]byte(text), &value); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			dropRevisions(value)
+			raw, err := json.Marshal(value)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			out[name] = string(raw)
+		}
+		return out
+	}
+	sameForm(t, unrevised(kept), unrevised(replayed))
+}
+
+// neverLower checks that no revision of the kept state, of the asset or of a
+// fact envelope, is below the one a replay of every entry reaches.
+func neverLower(t *testing.T, kept, replayed *Service) {
+	t.Helper()
+	revisions := func(svc *Service) map[v1.AssetID]v1.RevisionVector {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		out := map[v1.AssetID]v1.RevisionVector{}
+		for asset, kernel := range svc.kernels {
+			if current, _, ok := kernel.Current(); ok {
+				out[asset] = current.Revisions
+			}
+		}
+		return out
+	}
+	number := func(value v1.Uint64) uint64 {
+		n, _ := strconv.ParseUint(string(value), 10, 64)
+		return n
+	}
+	envelopes := func(svc *Service) map[string]uint64 {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		out := map[string]uint64{}
+		for asset, kernel := range svc.kernels {
+			current, _, ok := kernel.Current()
+			if !ok {
+				continue
+			}
+			for _, envelope := range current.Facts {
+				out[string(asset)+" "+canonicalFactKey(envelope.Key)] = number(envelope.Revision)
+			}
+		}
+		return out
+	}
+	held := envelopes(kept)
+	for key, want := range envelopes(replayed) {
+		if held[key] < want {
+			t.Errorf("fact envelope %s is at revision %d, below %d", key, held[key], want)
+		}
+	}
+	got := revisions(kept)
+	for asset, want := range revisions(replayed) {
+		have := got[asset]
+		for _, pair := range [][2]v1.Uint64{{have.Semantic, want.Semantic}, {have.Identity, want.Identity}, {have.Facts, want.Facts},
+			{have.Services, want.Services}, {have.Capabilities, want.Capabilities}, {have.Structure, want.Structure}} {
+			if number(pair[0]) < number(pair[1]) {
+				t.Errorf("%s: revisions %+v are below %+v", asset, have, want)
+			}
+		}
+	}
+}
+
+func holdsState(env diskEnv) bool {
+	return env.State != nil && slices.ContainsFunc(env.State.Assets, func(asset *assetRecovery) bool {
+		return len(asset.State) != 0 || len(asset.Publishers) != 0
+	})
+}
+
+// markWithdrawn marks in the copied state directory that a publisher has left
+// the asset.
+func markWithdrawn(t *testing.T, dir string, asset v1.AssetID) {
+	t.Helper()
+	store, err := life.OpenFileStore(filepath.Join(dir, "lifecycle"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		store.Close()
+		store.Release()
+	}()
+	material := store.Recovery()
+	env := decodeEnv(material.Payload)
+	env.State = &recoveryState{Assets: []*assetRecovery{{Asset: asset, Withdrawn: true}}}
+	if material.Payload, err = json.Marshal(env); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CommitRecovery(context.Background(), material); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Each case runs one host, restarts it and publishes more, then restarts twice
 // from the same directory: once as it is, and once with a recovery file that
 // holds every accepted entry and no state.
@@ -443,16 +594,23 @@ func TestRestartFromKeptStateEqualsAReplayOfEveryEntry(t *testing.T) {
 		closed bool
 		// bare is set when a replay of every entry builds no source either.
 		bare bool
+		// moved is set when an asset keeps publishers after one has left it, so
+		// that only the revisions can differ.
+		moved bool
+		// movedBack is set when binder.two left the shared asset and returned:
+		// it starts there as a new publisher, so the replay it is compared with
+		// leaves out what it published there before.
+		movedBack bool
 		// started also starts both restarted hosts and compares what they
 		// publish and answer.
 		started bool
 	}{
 		{name: "shared and own assets", runs: []map[string]v1.AssetID{shared, shared}, last: shared, started: true},
 		{name: "a withdrawn instance", runs: []map[string]v1.AssetID{shared}, last: shared, withdraw: true},
-		{name: "the first instance moves at the restart", runs: []map[string]v1.AssetID{shared}, last: oneMoved},
-		{name: "a moved instance after more publications", runs: []map[string]v1.AssetID{shared, twoMoved}, last: twoMoved},
-		{name: "a moved instance moves back", runs: []map[string]v1.AssetID{shared, twoMoved}, last: shared, started: true},
-		{name: "two of three instances move", runs: []map[string]v1.AssetID{all}, last: twoOfThreeMoved},
+		{name: "the first instance moves at the restart", runs: []map[string]v1.AssetID{shared}, last: oneMoved, moved: true},
+		{name: "a moved instance after more publications", runs: []map[string]v1.AssetID{shared, twoMoved}, last: twoMoved, moved: true},
+		{name: "a moved instance moves back", runs: []map[string]v1.AssetID{shared, twoMoved}, last: shared, moved: true, movedBack: true, started: true},
+		{name: "two of three instances move", runs: []map[string]v1.AssetID{all}, last: twoOfThreeMoved, moved: true},
 		{name: "every publisher of an asset moves", runs: []map[string]v1.AssetID{shared}, last: map[string]v1.AssetID{
 			"binder.one": moved, "binder.two": moved, "binder.three": sharedTestAsset}, bare: true},
 		{name: "after a clean close", runs: []map[string]v1.AssetID{shared}, last: shared, closed: true},
@@ -499,31 +657,45 @@ func TestRestartFromKeptStateEqualsAReplayOfEveryEntry(t *testing.T) {
 				}
 			}
 			records := log.records(t)
+			compared := log
+			if tc.movedBack {
+				compared = log.without(t, life.Ref{Driver: binderKind, Instance: "binder.two"}.ID(), sharedTestAsset)
+			}
 			replayDir := t.TempDir()
 			copyState(t, left, replayDir)
-			log.unshortened(t, replayDir)
+			compared.unshortened(t, replayDir)
+			if tc.movedBack {
+				// Entries are left out here too, so the revisions the others
+				// were stamped against are not reached again.
+				markWithdrawn(t, replayDir, sharedTestAsset)
+			}
 			keptImage, replayImage := t.TempDir(), t.TempDir()
 			copyState(t, left, keptImage)
 			copyState(t, replayDir, replayImage)
 
 			kept := openKept(t, left, clock, nil, factory, tc.last)
 			replayed := openKept(t, replayDir, clock, nil, factory, tc.last)
-			for _, host := range []keptHost{kept, replayed} {
+			for name, host := range map[string]keptHost{"kept": kept, "replayed": replayed} {
 				if err := host.rt.recovery.Restore(ctx, host.rt.recovery.store.Recovery()); err != nil {
-					t.Fatal(err)
+					t.Fatalf("%s: %v", name, err)
 				}
 			}
 			env := decodeEnv(kept.rt.recovery.store.Recovery().Payload)
 			if env.State == nil || len(journalOf(t, kept.rt.recovery.store.Recovery().Payload)) != recoveryTail || len(records) < 2*recoveryTail {
 				t.Fatalf("the case does not compare a kept state with %d entries", len(records))
 			}
-			if full := decodeEnv(replayed.rt.recovery.store.Recovery().Payload); full.State != nil ||
-				len(journalOf(t, replayed.rt.recovery.store.Recovery().Payload)) != len(records) {
+			if full := decodeEnv(replayed.rt.recovery.store.Recovery().Payload); holdsState(full) ||
+				len(journalOf(t, replayed.rt.recovery.store.Recovery().Payload)) != len(compared.records(t)) {
 				t.Fatal("the replayed file does not hold every entry and no state")
 			}
+			same := sameForm
+			if tc.moved {
+				same = sameBesideRevisions
+				neverLower(t, kept.rt.svc, replayed.rt.svc)
+			}
 			want := restoredForm(t, replayed.rt)
-			sameForm(t, restoredForm(t, kept.rt), want)
-			sameForm(t, repeated(t, kept.rt, records), repeated(t, replayed.rt, records))
+			same(t, restoredForm(t, kept.rt), want)
+			same(t, repeated(t, kept.rt, records), repeated(t, replayed.rt, records))
 			for part, empty := range map[string]string{"view members": "null", "view routes": "null", "view sources": "null", "links": "null", "source table": "[]", "declared": "{}"} {
 				if want[part] == empty && !tc.bare && !(tc.closed && part == "view routes") {
 					t.Errorf("the case compares no %s", part)
@@ -847,9 +1019,9 @@ func jointSnapshot(svc *Service) (v1.Snapshot, bool) {
 	return v1.Snapshot{}, false
 }
 
-// An asset four instances publish on is kept without every choice of them: with
-// any of them moved off, the ones that stayed restore what a replay of every
-// entry gives them, and go on to publish.
+// An asset four instances publish on is kept once. With any of them moved off,
+// the ones that stayed restore what a replay of every entry gives them, and go on
+// to publish.
 func TestRestartWithPublishersMovedOffAnAssetOfFour(t *testing.T) {
 	t.Parallel()
 	clock := newTestClock()
@@ -878,18 +1050,27 @@ func TestRestartWithPublishersMovedOffAnAssetOfFour(t *testing.T) {
 	every, _ := log.everyEntry(t, kept)
 
 	// same compares what a restore of the kept state and one of every entry
-	// build, with each choice of the instances moved off.
+	// build, with each choice of the instances moved off. Moving some of the
+	// four withdraws them, which counts as a change: the revisions of the kept
+	// state can then be higher than after a full replay, which never counted
+	// them, and the rest is compared without them. With none or all moved there
+	// is no withdrawal to count and everything is equal.
 	same := func(kept, every []byte, epoch, generation string, moved []string) {
 		t.Helper()
 		state, _, _ := restoreMoved(t, clock, life.NewMemoryStore(), kept, epoch, generation, names, moved...)
 		replay, _, _ := restoreMoved(t, clock, life.NewMemoryStore(), every, epoch, generation, names, moved...)
-		got, ok := jointSnapshot(state)
-		want, wanted := jointSnapshot(replay)
-		if ok != wanted || got.SnapshotID != want.SnapshotID {
-			t.Fatalf("with %v moved the kept state restores %+v, every entry %+v", moved, got.Revisions, want.Revisions)
+		_, ok := jointSnapshot(state)
+		_, wanted := jointSnapshot(replay)
+		if ok != wanted {
+			t.Fatalf("with %v moved the kept state restores the asset = %v, every entry = %v", moved, ok, wanted)
 		}
-		sameForm(t, restoredForm(t, &Runtime{svc: state}), restoredForm(t, &Runtime{svc: replay}))
-		sameForm(t, repeated(t, &Runtime{svc: state}, log.records(t)), repeated(t, &Runtime{svc: replay}, log.records(t)))
+		compare := sameForm
+		if len(moved) > 0 {
+			compare = sameBesideRevisions
+			neverLower(t, state, replay)
+		}
+		compare(t, restoredForm(t, &Runtime{svc: state}), restoredForm(t, &Runtime{svc: replay}))
+		compare(t, repeated(t, &Runtime{svc: state}, log.records(t)), repeated(t, &Runtime{svc: replay}, log.records(t)))
 	}
 	for choice := range 1 << len(names) {
 		var moved []string
@@ -932,15 +1113,284 @@ func TestRestartWithPublishersMovedOffAnAssetOfFour(t *testing.T) {
 		t.Fatalf("the instances that stayed did not publish the asset again: %+v", published.Revisions)
 	}
 
-	// The same plan restores what was published, and every other one what a
-	// replay of every entry builds.
+	// The same plan restores what was published, as a replay of every entry
+	// does.
 	after := next.Recovery().Payload
 	restored, _, _ := restoreMoved(t, clock, life.NewMemoryStore(), after, "epoch:", "1", names, "east", "west")
 	if snapshot, ok := jointSnapshot(restored); !ok || snapshot.SnapshotID != published.SnapshotID {
 		t.Fatalf("after the asset was published again: %+v, want %+v", snapshot.Revisions, published.Revisions)
 	}
 	every, _ = log.everyEntry(t, after)
-	for _, moved := range [][]string{{"east", "west"}, {"east"}, nil} {
-		same(after, every, "epoch:", "1", moved)
+	same(after, every, "epoch:", "1", []string{"east", "west"})
+
+	// The withdrawal is stored now. An instance that moves back starts on the
+	// asset as a new publisher.
+	backStore := life.NewMemoryStore()
+	registerIDs(t, backStore, false, ids...)
+	if err := backStore.CommitRecovery(context.Background(), &life.RecoveryMaterial{DriverIDs: ids, Payload: after}); err != nil {
+		t.Fatal(err)
+	}
+	back, _, sessionsBack := restoreMoved(t, clock, backStore, after, "epoch:", "1", names)
+	returned, ok := jointSnapshot(back)
+	if !ok || returned.SnapshotID != published.SnapshotID {
+		t.Fatalf("with the instances back the asset is %+v, want %+v", returned.Revisions, published.Revisions)
+	}
+	for _, source := range returned.Sources {
+		if source.SourceID == "source:east" || source.SourceID == "source:west" {
+			t.Fatalf("a withdrawn instance is back with what it had: %+v", source)
+		}
+	}
+	publishTurns(t, sessionsBack["east"], nodes["east"], "east", 1, 1)
+	returned, _ = jointSnapshot(back)
+	if got := publicationCursor(returned, v1.PublicationBatch{SourceID: "source:east", SourceEpochID: "epoch:east", DriverGeneration: "1"}); got.LastSequence != "1" ||
+		coefficientOf(returned, "candidate:east") != valueOf(1) {
+		t.Fatalf("the returned instance did not publish as a new one: %+v", got)
+	}
+}
+
+// Eight instances on one asset are kept in one state, which is about what eight
+// assets of one instance each take.
+func TestEightPublishersOfOneAssetAreKeptOnce(t *testing.T) {
+	t.Parallel()
+	clock := newTestClock()
+	names := []string{"one", "two", "three", "four", "five", "six", "seven", "eight"}
+	// run publishes in turns until every instance has entries in the state.
+	run := func(names []string) []byte {
+		inner := life.NewMemoryStore()
+		svc := openService(t, clock)
+		var ids []life.InstanceID
+		for _, name := range names {
+			ids = append(ids, instanceOf("unit."+name))
+		}
+		slices.Sort(ids)
+		registerIDs(t, inner, false, ids...)
+		svc.BindRecovery(inner)
+		nodes, sessions := map[string]driver.NodeRef{}, map[string]*Session{}
+		for _, name := range names {
+			nodes[name] = memberNode(t, svc, "unit."+name, "slot."+name)
+			sessions[name] = openPlain(t, svc, "unit."+name, "asset:joint", "source:"+name, "epoch:"+name, "1")
+		}
+		for turn := 1; turn <= recoveryTail+1; turn++ {
+			for _, name := range names {
+				publishTurns(t, sessions[name], nodes[name], name, turn, turn)
+			}
+		}
+		return inner.Recovery().Payload
+	}
+	joint := run(names)
+	var alone int
+	for _, name := range names {
+		alone += len(run([]string{name}))
+	}
+	env := decodeEnv(joint)
+	// Each stored state lists its snapshots once.
+	if states := bytes.Count(joint, []byte(`"snapshots":`)); states != 1 || len(env.State.Assets) != 1 || len(env.State.Assets[0].Publishers) != len(names) {
+		t.Fatalf("%d stored states of %d assets", states, len(env.State.Assets))
+	}
+	t.Logf("eight publishers on one asset: %d bytes; eight assets of one publisher: %d bytes", len(joint), alone)
+	if len(joint) > 2*alone {
+		t.Fatalf("eight publishers of one asset take %d bytes, more than twice %d", len(joint), alone)
+	}
+}
+
+// An instance that has moved stays away over further restarts, ended by a close
+// or not, and starts as a new publisher when it moves back.
+func TestAMovedInstanceStaysAwayAndReturnsAsANewOne(t *testing.T) {
+	t.Parallel()
+	const other v1.AssetID = "asset:other"
+	shared := map[string]v1.AssetID{"binder.one": sharedTestAsset, "binder.two": sharedTestAsset}
+	moved := map[string]v1.AssetID{"binder.one": sharedTestAsset, "binder.two": other}
+	two := life.Ref{Driver: binderKind, Instance: "binder.two"}
+	const zone = "resource:zone:binder:binder.two"
+	for _, ending := range []string{"clean close", "crash"} {
+		t.Run(ending, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			dir, clock := t.TempDir(), newTestClock()
+			factory := binderFactory{ownZone: true, derived: true, supplier: "configuration"}
+			end := func(host keptHost) {
+				t.Helper()
+				if ending == "crash" {
+					image := t.TempDir()
+					copyState(t, dir, image)
+					dir = image
+				}
+				if err := host.rt.Close(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			publishAll := func(host keptHost) {
+				t.Helper()
+				for _, name := range []string{"binder.one", "binder.two"} {
+					w := host.writer(t, name)
+					w.publish(t, w.withRoutesAndClaims(t))
+					for round := 1; round < recoveryTail; round++ {
+						w.publish(t, nil)
+					}
+				}
+			}
+			// gone checks that nothing of binder.two is left on the shared asset.
+			gone := func(step string, rt *Runtime) {
+				t.Helper()
+				source := rt.specFor(two, life.LifecycleCorrelation{InstanceID: two.ID(), Epoch: "epoch.pending", Generation: 1}).Source
+				snapshot := assetSnap(t, rt.svc, sharedTestAsset)
+				raw, err := json.Marshal(snapshot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, trace := range []string{zone, string(source)} {
+					if strings.Contains(string(raw), trace) {
+						t.Fatalf("%s: the shared asset still holds %s: %s", step, trace, raw)
+					}
+				}
+				rt.svc.mu.Lock()
+				defer rt.svc.mu.Unlock()
+				for _, route := range rt.svc.routes {
+					if route.Asset == sharedTestAsset && route.Source == source {
+						t.Fatalf("%s: a route of the moved instance is left: %+v", step, route)
+					}
+				}
+				for key, asset := range rt.svc.assetOf {
+					if asset == sharedTestAsset && strings.Contains(key, zone) {
+						t.Fatalf("%s: a declaration of the moved instance is left: %s", step, key)
+					}
+				}
+				for candidate, issuer := range rt.svc.declaredIssuers[sharedTestAsset] {
+					if issuer == two.ID() {
+						t.Fatalf("%s: the moved instance is still the issuer of %s", step, candidate)
+					}
+				}
+				if recovery := rt.recovery; recovery.applied[publisherSource{asset: sharedTestAsset, source: source}] != 0 {
+					t.Fatalf("%s: a position of the moved instance is left", step)
+				}
+			}
+
+			host := openKept(t, dir, clock, nil, factory, shared)
+			host.start(t)
+			publishAll(host)
+			end(host)
+
+			// Two restarts with the new plan and no publication between them.
+			var restored []string
+			for _, step := range []string{"first restart", "second restart"} {
+				host = openKept(t, dir, clock, nil, factory, moved)
+				if err := host.rt.recovery.Restore(ctx, host.rt.recovery.store.Recovery()); err != nil {
+					t.Fatalf("%s: %v", step, err)
+				}
+				gone(step, host.rt)
+				restored = append(restored, string(assetSnap(t, host.rt.svc, sharedTestAsset).SnapshotID))
+				end(host)
+			}
+			if restored[0] != restored[1] {
+				t.Fatalf("the second restart restored %s, the first %s", restored[1], restored[0])
+			}
+
+			// Started, it publishes, which stores the state without the instance.
+			host = openKept(t, dir, clock, nil, factory, moved)
+			host.start(t)
+			w := host.writer(t, "binder.one")
+			for round := 0; round <= recoveryTail; round++ {
+				w.publish(t, nil)
+			}
+			gone("after the start", host.rt)
+			for _, asset := range decodeEnv(host.rt.recovery.store.Recovery().Payload).State.Assets {
+				if asset.Asset == sharedTestAsset && (slices.Contains(asset.Publishers, two.ID()) || strings.Contains(string(asset.State), zone)) {
+					t.Fatalf("the stored state still holds the moved instance: %s", asset.State)
+				}
+			}
+			end(host)
+
+			host = openKept(t, dir, clock, nil, factory, shared)
+			host.start(t)
+			if status, err := host.rt.Snapshot(two); err != nil || status.ObservedState != life.ObservedRunning {
+				t.Fatalf("the returned instance = %+v, %v", status, err)
+			}
+			source := host.writer(t, "binder.two").session.spec.Source
+			var held, cursors []string
+			snapshot := assetSnap(t, host.rt.svc, sharedTestAsset)
+			for _, resource := range snapshot.Resources {
+				if resource.ResourceID == zone && resource.State == v1.ResourceCurrent {
+					held = append(held, string(resource.Revision))
+				}
+			}
+			for _, cursor := range snapshot.Cursors {
+				if cursor.SourceID == source {
+					cursors = append(cursors, string(cursor.LastSequence))
+				}
+			}
+			if !slices.Equal(held, []string{"1"}) || !slices.Equal(cursors, []string{"1"}) {
+				t.Fatalf("the returned instance is not a new publisher: zone revisions %v, sequences %v", held, cursors)
+			}
+		})
+	}
+}
+
+// The accepted entries of an asset whose stored state cannot be read stay in the
+// file, and the other assets go on.
+func TestEntriesOfAnUnreadableStateStayInTheFile(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	clock := newTestClock()
+	svc := openService(t, clock)
+	inner := life.NewMemoryStore()
+	registerIDs(t, inner, false, instanceOf("unit.alpha"), instanceOf("unit.beta"))
+	svc.BindRecovery(inner)
+	nodes, sessions := map[string]driver.NodeRef{}, map[string]*Session{}
+	for _, name := range []string{"alpha", "beta"} {
+		nodes[name] = memberNode(t, svc, "unit."+name, "slot."+name)
+		sessions[name] = openPlain(t, svc, "unit."+name, "asset:"+name, "source:"+name, "epoch:"+name, "1")
+	}
+	// Alpha publishes last, so its latest entries are those the file keeps.
+	publishTurns(t, sessions["beta"], nodes["beta"], "beta", 1, 2)
+	publishTurns(t, sessions["alpha"], nodes["alpha"], "alpha", 1, 2*recoveryTail)
+	want := assetSnap(t, svc, "asset:alpha")
+	entriesOfAlpha := func(payload []byte) (count int) {
+		for _, entry := range journalOf(t, payload) {
+			if entry.Asset == "asset:alpha" {
+				count++
+			}
+		}
+		return count
+	}
+
+	env := decodeEnv(inner.Recovery().Payload)
+	whole := env.State.Assets[0].State
+	env.State.Assets[0].State = json.RawMessage(`{"snapshots":[],"current":0}`)
+	damaged, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := life.NewMemoryStore()
+	registerIDs(t, next, false, instanceOf("unit.alpha"), instanceOf("unit.beta"))
+	restored := openService(t, clock)
+	beta := openPlain(t, restored, "unit.beta", "asset:beta", "source:beta", "epoch:beta", "1")
+	memberNode(t, restored, "unit.beta", "slot.beta")
+	openPlain(t, restored, "unit.alpha", "asset:alpha", "source:alpha", "epoch:alpha", "1")
+	var refused *life.RestoreError
+	if err := restored.BindRecovery(next).Restore(ctx, &life.RecoveryMaterial{Payload: damaged}); !errors.As(err, &refused) {
+		t.Fatalf("restore = %v", err)
+	}
+	publishTurns(t, beta, nodes["beta"], "beta", 3, 3+2*recoveryTail)
+
+	after := next.Recovery().Payload
+	if got := entriesOfAlpha(after); got != recoveryTail {
+		t.Fatalf("%d entries of the unreadable asset are left, want %d", got, recoveryTail)
+	}
+	if got := len(journalOf(t, after)) - entriesOfAlpha(after); got != recoveryTail {
+		t.Fatalf("%d entries of the other asset are left, want %d", got, recoveryTail)
+	}
+	// Readable again, the asset restores with its latest publications.
+	env = decodeEnv(after)
+	env.State.Assets[0].State = whole
+	repaired, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _, err := restoreAlone(t, clock, &life.RecoveryMaterial{Payload: repaired}, "alpha", "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := assetSnap(t, again, "asset:alpha"); got.SnapshotID != want.SnapshotID {
+		t.Fatalf("alpha restored revisions %+v, want %+v", got.Revisions, want.Revisions)
 	}
 }

@@ -253,9 +253,7 @@ func copyState(t *testing.T, from string) string {
 type recoveryFile struct {
 	State *struct {
 		Assets []struct {
-			Lanes []struct {
-				State json.RawMessage `json:"state"`
-			} `json:"lanes"`
+			State json.RawMessage `json:"state"`
 		} `json:"assets"`
 	} `json:"state"`
 	Owners []struct {
@@ -323,9 +321,8 @@ func TestRecoveryStateDirectoryKeepsItsSize(t *testing.T) {
 	if entries != keptEntries || file.State == nil || len(file.State.Assets) != 1 {
 		t.Fatalf("the file holds %d entries and state %+v", entries, file.State)
 	}
-	// The one publisher's asset holds one state; the lane without it is empty.
-	if lanes := file.State.Assets[0].Lanes; len(lanes) != 1 || lanes[0].State != nil {
-		t.Fatalf("lanes of an asset with one publisher: %d", len(lanes))
+	if len(file.State.Assets[0].State) == 0 {
+		t.Fatal("the asset has no stored state")
 	}
 
 	image := copyState(t, dir)

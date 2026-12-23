@@ -46,6 +46,8 @@ type applyState struct {
 	upsertedRelations    map[string]struct{}
 	upsertedAbsences     map[string]struct{}
 	factEnvelopes        []FactEnvelope
+	// endedOf, when set, limits the removal of ended records to one source.
+	endedOf SourceID
 }
 
 func (k *PublicationKernel) applyTo(snapshot *Snapshot, batch PublicationBatch, publicationMonotonic MonotonicPoint) (componentChanges, error) {
@@ -597,16 +599,21 @@ func (s *applyState) commit() componentChanges {
 	s.normalizeRevisions()
 	s.writeSnapshot()
 
+	changed := s.changes()
+	s.check(s.snapshot.publicationContentErrors())
+	return changed
+}
+
+// changes reports which revision components the written post-state changed.
+func (s *applyState) changes() componentChanges {
 	before, snapshot := s.before, s.snapshot
-	changed := componentChanges{
+	return componentChanges{
 		identity:     !reflect.DeepEqual(before.Sources, snapshot.Sources) || !reflect.DeepEqual(before.Bindings, snapshot.Bindings) || !reflect.DeepEqual(before.IdentityLinks, snapshot.IdentityLinks) || !reflect.DeepEqual(before.Fences, snapshot.Fences),
 		facts:        !reflect.DeepEqual(before.Facts, snapshot.Facts) || !reflect.DeepEqual(before.Retained, snapshot.Retained),
 		services:     !reflect.DeepEqual(before.Services, snapshot.Services),
 		capabilities: !reflect.DeepEqual(before.Capabilities, snapshot.Capabilities),
 		structure:    !reflect.DeepEqual(before.Resources, snapshot.Resources) || !reflect.DeepEqual(before.Relations, snapshot.Relations) || !reflect.DeepEqual(before.RelationAbsences, snapshot.RelationAbsences),
 	}
-	s.check(snapshot.publicationContentErrors())
-	return changed
 }
 
 // heldRecords names the source epochs and bindings that a current record or a
@@ -711,6 +718,9 @@ func (s *applyState) removeEndedRecords() {
 	}
 	gone := make(map[sourceKey]bool)
 	for key, source := range s.sources {
+		if s.endedOf != "" && key.source != s.endedOf {
+			continue
+		}
 		if source.State == SourceRetired && s.originalSources[key].State == SourceRetired && !held.epochs[key] && !held.anyOwner[key.epoch] {
 			gone[key] = true
 			delete(s.sources, key)
@@ -718,6 +728,9 @@ func (s *applyState) removeEndedRecords() {
 	}
 	left := make(map[NativeBindingID]bool)
 	for id, binding := range s.bindings {
+		if s.endedOf != "" && binding.SourceID != s.endedOf {
+			continue
+		}
 		key := sourceKey{binding.SourceID, binding.SourceEpochID}
 		original, existed := s.originalBindings[id]
 		ended := existed && (original.State != BindingCurrent || s.originalLinks[id].State == LinkWithdrawn)

@@ -46,7 +46,7 @@ type Recovery struct {
 	applied map[publisherSource]uint64
 	// replicas holds the runtimes the stored state is built in. seqMu covers
 	// it.
-	replicas map[replicaKey]cachedReplica
+	replicas map[v1.AssetID]cachedReplica
 }
 
 type publisherSource struct {
@@ -251,6 +251,13 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 		}
 	}
 	movedOff, gapped := r.assetHistory(items)
+	if env.State != nil {
+		for _, asset := range env.State.Assets {
+			if asset.Withdrawn {
+				movedOff[asset.Asset], gapped[asset.Asset] = true, true
+			}
+		}
+	}
 	superseded := r.supersededAssets(items)
 	items, passed := r.dropSuperseded(items)
 	items = slices.DeleteFunc(items, func(item replayItem) bool { return item.stored })
