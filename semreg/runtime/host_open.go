@@ -33,6 +33,8 @@ type HostOptions struct {
 	Statements []OperatorIdentityStatement
 	// ObservationGrants are the embedding application's trusted delegations.
 	ObservationGrants []ObservationGrant
+	// HostPublicationGrants are the embedding application's source and home declarations.
+	HostPublicationGrants []HostPublicationGrant `json:"-"`
 	// RetainedObservationCapacity is the per-asset publication reservation.
 	// Zero uses the kernel default of 40.
 	RetainedObservationCapacity int
@@ -74,6 +76,11 @@ type Runtime struct {
 	plan              life.PlanSet
 	byID              map[life.InstanceID]life.PlannedInstance
 	observationGrants map[observationGrantKey]observationGrantPlan
+	ownedGrants       map[v1.SourceID][]v1.AssetID
+	ownedMu           sync.Mutex
+	ownedOpen         map[v1.SourceID]*OwnedPublication
+	ownedOrdinal      uint64
+	ownedReady        bool
 	svc               *Service
 	recovery          *Recovery
 	control           *life.FileStore
@@ -191,6 +198,9 @@ func OpenHost(ctx context.Context, inst life.Installation, options HostOptions, 
 		rt.byID[planned.Ref.ID()] = planned
 	}
 	if err := rt.setObservationGrants(options.ObservationGrants); err != nil {
+		return nil, err
+	}
+	if err := rt.setHostPublicationGrants(options.HostPublicationGrants); err != nil {
 		return nil, err
 	}
 	rt.recovery = svc.BindRecovery(control)
@@ -346,7 +356,17 @@ func (rt *Runtime) CheckpointErr() error {
 
 // Start restores the committed publication, publishes the installation and
 // starts the instances from their durable desired state.
-func (rt *Runtime) Start(ctx context.Context) error { return rt.sup.Start(ctx) }
+func (rt *Runtime) Start(ctx context.Context) error {
+	err := rt.sup.Start(ctx)
+	rt.ownedMu.Lock()
+	rt.checkMu.Lock()
+	if !rt.closing && rt.sup.AdmissionOpen() {
+		rt.ownedReady = true
+	}
+	rt.checkMu.Unlock()
+	rt.ownedMu.Unlock()
+	return err
+}
 
 // WaitInitial returns when each started instance has committed its initial
 // publication or reported its outcome.
@@ -360,9 +380,12 @@ func (rt *Runtime) WaitInitial(ctx context.Context) error {
 // Close stops the instances, closes the lifecycle store and keeps the identity
 // checkpoint.
 func (rt *Runtime) Close(ctx context.Context) error {
+	rt.ownedMu.Lock()
+	rt.ownedReady = false
 	rt.checkMu.Lock()
 	rt.closing = true
 	rt.checkMu.Unlock()
+	rt.ownedMu.Unlock()
 	before := rt.saveCheckpoint()
 	err := rt.sup.Close(ctx)
 	rt.tree.Registry.Close()

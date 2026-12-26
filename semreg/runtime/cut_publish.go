@@ -957,6 +957,15 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 			return &v1.Error{ID: v1.StaleDriverGeneration, Detail: "fenced generation"}
 		}
 	}
+	owned := ownedPublisher(session.id)
+	if owned && path == livePublication {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := s.kernel(session.spec); err != nil {
+			return err
+		}
+	}
 	kernel := s.kernels[staged.batch.AssetID]
 	if kernel == nil {
 		return errors.New("runtime: the asset has no publication kernel")
@@ -989,6 +998,11 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 		}
 		return apply(nil)
 	}
+	if path == livePublication {
+		if err := s.checkOwnedPublication(staged.batch, before, owned); err != nil {
+			return err
+		}
+	}
 	var admission *sampleAdmission
 	if err := apply(func(after v1.Snapshot) error {
 		if before.SnapshotID != "" && before.SnapshotID == after.SnapshotID {
@@ -1011,6 +1025,7 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 		return err
 	}
 	s.rememberDeclaredIssuers(session.id, staged.batch, before, current)
+	s.rememberOwnedPublication(staged.batch, current, owned)
 	delete(s.declaredReplays, cursor.LastBatchDigest)
 	if len(staged.declaredReplay.requests) != 0 {
 		if s.declaredReplays == nil {
@@ -1029,7 +1044,7 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 			s.observedScopes = map[observationScope]SessionSpec{}
 		}
 		s.observedScopes[observationScopeOf(session.spec)] = session.spec
-	} else {
+	} else if !owned {
 		s.ownerOf[staged.batch.AssetID] = session.id
 	}
 	return nil

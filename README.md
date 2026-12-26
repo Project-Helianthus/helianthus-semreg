@@ -18,6 +18,42 @@ persistent phase. The existing driver `Start`, `FenceWithdrawal`, and `Stop`
 methods retain their roles. Stop and restart settle any remaining cleanup
 through the existing lifecycle path.
 
+## Host-owned publication
+
+An embedding application can give a persisted source a set of asset homes
+through `host.Config.HostPublicationGrants` or `runtime.HostOptions.HostPublicationGrants`.
+Supply the grants in typed host configuration. Choose a stable source outside
+the runtime's installation, driver and observation source namespaces. The
+installation topology asset belongs to the runtime. After the site starts,
+call `Site.OpenOwnedPublication(ctx, source)` to acquire the source.
+
+Publish one `v1.PublicationBatch` per home. Set its exact `AssetID` and
+`SourceID` and supply the source descriptor on the first batch of an epoch.
+Set the source ID on source descriptors and bindings. Give records their
+public IDs, references, revisions, evidence and time axes, and order the
+collections as the kernel contract requires. SemReg seals the header, assigns
+the epoch and generation on records, and supplies absent receipt and
+evaluation monotonic points. Omit lifecycle stamps, fences and source
+retirements from the input. Source paths that cite a committed derivation
+input still name that input's exact path.
+
+Keep each public record in its own home. A collision, a foreign source or
+home, or a failed catalog check leaves the accepted cut intact. A successful
+batch enters the normal host cut and durable recovery journal. Reopening the
+source replaces its publishing handle and resumes the accepted epochs, so
+replacing the handle preserves existing public IDs. Driver sessions and
+observation grants continue to use their scoped publication paths.
+
+Call `Withdraw` to revoke the handle and retire its source in the granted
+homes. Withdrawal commits per home. If it is interrupted, retry it on the
+same handle before reopening the source. When changing a grant, withdraw
+through the existing grant before removing homes whose records should leave
+the cut. The kernel applies its usual dependency and retained-evidence rules,
+including binding and service tombstones. Keep references from other
+publishers consistent with those rules when withdrawing shared graph
+subjects. The next publication after retirement opens a new epoch with the
+kernel's existing identity rules for retired bindings and services.
+
 ## Native event streams
 
 A driver registers a named event stream on one of its native nodes through the
