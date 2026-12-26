@@ -671,6 +671,11 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 	if err := r.settlePending(ctx); err != nil {
 		return err
 	}
+	if ownedPublisher(session.id) {
+		if err := r.svc.restampOwnedBatch(&staged.batch); err != nil {
+			return err
+		}
+	}
 	r.mu.Lock()
 	if r.amb != nil {
 		r.mu.Unlock()

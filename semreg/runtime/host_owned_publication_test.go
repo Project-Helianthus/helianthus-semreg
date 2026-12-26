@@ -325,6 +325,67 @@ func TestOwnedPublicationOvertakesSingleDriverWithdrawal(t *testing.T) {
 	}
 }
 
+func TestOwnedPublicationOvertakenByDriver(t *testing.T) {
+	for _, operation := range []string{"publish", "withdraw"} {
+		t.Run(operation, func(t *testing.T) {
+			ctx := context.Background()
+			rt, ref, owned := openBinderWithOwnedPublication(t)
+			hostBatch := ownedVehicle(ownedHomeA, ownedSource, "vehicle.host-owned")
+			wantHostState := v1.ResourceCurrent
+			if operation == "withdraw" {
+				if err := owned.Publish(ctx, hostBatch); err != nil {
+					t.Fatal(err)
+				}
+				wantHostState = v1.ResourceWithdrawn
+			}
+
+			// Pause the host operation after sealing, before it enters recovery.
+			session, current := owned.session(ownedHomeA)
+			var sealed v1.PublicationBatch
+			var err error
+			if operation == "withdraw" {
+				rt.svc.mu.Lock()
+				batch := ownedWithdrawal(current, session.spec, rt.svc.ownedRecords[ownedHomeA])
+				rt.svc.mu.Unlock()
+				sealed, err = owned.finalize(batch, session.spec, current)
+			} else {
+				sealed, err = owned.seal(hostBatch, session.spec, current)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			port := &hostPublisher{session: sessionOf(t, rt, ref), rt: rt}
+			tx, err := port.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Abort(ctx) }()
+			driverBatch := ownedVehicle(ownedHomeA, port.session.spec.Source, "vehicle.driver")
+			driverBatch.SourceUpserts = nil
+			if err := tx.Stage(driverBatch); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := owned.commit(ctx, session, sealed); err != nil {
+				t.Fatalf("host %s overtaken by driver commit: %v", operation, err)
+			}
+			current = assetSnap(t, rt.svc, ownedHomeA)
+			for id, state := range map[v1.ResourceID]v1.ResourceState{
+				"vehicle.driver": v1.ResourceCurrent, "vehicle.host-owned": wantHostState,
+			} {
+				if !slices.ContainsFunc(current.Resources, func(r v1.Resource) bool {
+					return r.ResourceID == id && r.State == state
+				}) {
+					t.Errorf("resource %s is missing from the home in state %s", id, state)
+				}
+			}
+		})
+	}
+}
+
 func TestOwnedPublicationLeavesDriverAuthority(t *testing.T) {
 	ctx := context.Background()
 	rt, _, last := openSharedBinders(t)

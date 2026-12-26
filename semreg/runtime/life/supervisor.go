@@ -178,6 +178,10 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	return err
 }
 
+// AdmissionOpen reports whether lifecycle startup opened admission, including
+// when Start reported an instance-scoped recovery failure.
+func (s *Supervisor) AdmissionOpen() bool { return s.service.running() }
+
 // noteExpected records the instances whose start Start launched: enabled and
 // desired start, and not withheld by a failed recovery.
 func (s *Supervisor) noteExpected(plan []ControlStartup) {

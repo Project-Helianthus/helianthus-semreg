@@ -3,9 +3,12 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/life"
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
@@ -224,4 +227,58 @@ func TestSiteOwnedPublicationGrantsAreTypedOnly(t *testing.T) {
 	if len(cfg.HostPublicationGrants) != 0 {
 		t.Fatal("wire configuration installed host publication authority")
 	}
+}
+
+func TestSiteOwnedPublicationAfterStartupRecoveryError(t *testing.T) {
+	const source v1.SourceID = "source:stored"
+	const asset v1.AssetID = "asset:heating"
+	grant := HostPublicationGrant{Source: source, Assets: []v1.AssetID{asset}}
+	affected := life.Ref{Driver: kindPlain, Instance: "plain.affected"}
+	cause := errors.New("synthetic application state unreadable")
+
+	t.Run("scoped", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cfg, f := startupRecoveryConfig(t, affected.Instance, "plain.peer")
+		cfg.HostPublicationGrants = []HostPublicationGrant{grant}
+		cfg.RestoreBeforeStart = func(context.Context) ([]life.Ref, error) {
+			return []life.Ref{affected}, cause
+		}
+		site := openStartupRecovery(t, ctx, cfg, f)
+		if err := site.Start(ctx); !errors.Is(err, cause) || !ownerScoped(err) {
+			t.Fatalf("Start = %v, want scoped recovery error", err)
+		}
+		if err := site.WaitInitial(ctx); err != nil {
+			t.Fatal(err)
+		}
+		peer, err := site.Snapshot(life.Ref{Driver: kindPlain, Instance: "plain.peer"})
+		if err != nil || peer.ObservedState != life.ObservedRunning {
+			t.Fatalf("peer status = %+v, %v", peer, err)
+		}
+		pub, err := site.OpenOwnedPublication(ctx, source)
+		if err != nil {
+			t.Fatalf("open owned publication after scoped error: %v", err)
+		}
+		if err := pub.Publish(ctx, hostedRecords(t, asset, source, "room")); err != nil {
+			t.Fatalf("publish after scoped error: %v", err)
+		}
+	})
+
+	t.Run("fatal", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		cfg, f := startupRecoveryConfig(t, affected.Instance)
+		cfg.HostPublicationGrants = []HostPublicationGrant{grant}
+		cfg.RestoreBeforeStart = func(context.Context) ([]life.Ref, error) {
+			cancel()
+			return []life.Ref{affected}, cause
+		}
+		site := openStartupRecovery(t, ctx, cfg, f)
+		if err := site.Start(ctx); !errors.Is(err, context.Canceled) || !errors.Is(err, cause) || ownerScoped(err) {
+			t.Fatalf("Start = %v, want fatal recovery error", err)
+		}
+		if _, err := site.OpenOwnedPublication(context.Background(), source); !errors.Is(err, life.ErrServiceState) {
+			t.Fatalf("open owned publication after fatal error = %v, want service state error", err)
+		}
+	})
 }

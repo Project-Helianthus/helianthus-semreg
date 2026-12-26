@@ -145,6 +145,24 @@ func (p *OwnedPublication) commit(ctx context.Context, session *Session, batch v
 	return p.rt.recovery.commit(ctx, session, staged)
 }
 
+// restampOwnedBatch refreshes the semantic revision assigned by SemReg if a
+// driver committed after sealing. Recovery holds the sequence lock until apply.
+func (s *Service) restampOwnedBatch(batch *v1.PublicationBatch) error {
+	s.mu.Lock()
+	revision := v1.Uint64("0")
+	if held := s.heldLocked(batch.AssetID); held != nil {
+		revision = held.rest.Revisions.Semantic
+	}
+	s.mu.Unlock()
+	if batch.ExpectedSemanticRevision == revision {
+		return nil
+	}
+	batch.ExpectedSemanticRevision = revision
+	digest, err := batch.ComputedDigest()
+	batch.BatchDigest = digest
+	return err
+}
+
 func (p *OwnedPublication) seal(input v1.PublicationBatch, spec SessionSpec, current v1.Snapshot) (v1.PublicationBatch, error) {
 	if input.SourceEpochID != "" || input.DriverGeneration != "" ||
 		len(input.SourceRetirements) != 0 || len(input.GenerationFences) != 0 {

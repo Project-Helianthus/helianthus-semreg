@@ -360,7 +360,7 @@ func (rt *Runtime) Start(ctx context.Context) error {
 	err := rt.sup.Start(ctx)
 	rt.ownedMu.Lock()
 	rt.checkMu.Lock()
-	if err == nil && !rt.closing {
+	if !rt.closing && rt.sup.AdmissionOpen() {
 		rt.ownedReady = true
 	}
 	rt.checkMu.Unlock()
