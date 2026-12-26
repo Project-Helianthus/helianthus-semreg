@@ -140,7 +140,11 @@ func (r *Registry) beginNative(ctx context.Context, prepared *preparedCall) (nat
 }
 
 func (t *Tree) callNative(ctx context.Context, prepared *preparedCall) (Outcome, error) {
-	callerErr := ctx.Err()
+	// Manual callbacks receive the caller's context and decide how to handle cancellation.
+	var callerErr error
+	if prepared.native.typed {
+		callerErr = ctx.Err()
+	}
 	t.mu.Lock()
 	if prepared.used {
 		t.mu.Unlock()
@@ -171,8 +175,10 @@ func (t *Tree) callNative(ctx context.Context, prepared *preparedCall) (Outcome,
 		defer invoke.finish()
 	}
 	input := cut.takeNativeInput(prepared)
-	if err := invoke.ctx.Err(); err != nil {
-		return Outcome{}, err
+	if prepared.native.typed {
+		if err := invoke.ctx.Err(); err != nil {
+			return Outcome{}, err
+		}
 	}
 	result, err := invoke.call(invoke.ctx, input)
 	outcome.Native = cloneBytes(result)

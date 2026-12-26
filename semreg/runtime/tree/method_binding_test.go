@@ -468,6 +468,62 @@ func TestTypedNativeMethodRefusesStalePreparedAndCapturedCalls(t *testing.T) {
 	replacement.counts.check(t, methodCounts{typedCalls: 1, typedSends: 1})
 }
 
+func TestManualNativeMethodPreservesCanceledOutcome(t *testing.T) {
+	for _, name := range []string{"ordinary", "paired"} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.reserve("kind_a", "ns_a", "inst.1")
+			registry := w.bind("ns_a", "inst.1", 1)
+			spec := methodSpec(name)
+			method := nativeRef(t, "ns_a", mustPath(t, registry.Root()), tree.KeywordMethods, name)
+			owner := &sharedMethod{}
+			canceled, cancel := context.WithCancel(ctx)
+			cancel()
+			caller := &beforeDispatch{Context: canceled, run: func() {
+				if owner.counts.manualCalls == 0 {
+					t.Error("call checked for cancellation before entering the manual callback")
+				}
+			}}
+			manual := func(callCtx context.Context, input []byte) ([]byte, error) {
+				owner.counts.manualCalls++
+				if callCtx != caller || string(input) != "read" {
+					t.Errorf("manual callback received context %T and input %q", callCtx, input)
+				}
+				return []byte("manual-canceled"), callCtx.Err()
+			}
+			var err error
+			if name == "ordinary" {
+				err = registry.Method(registry.Root(), spec, manual)
+			} else {
+				err = registry.MethodWithTypedBinding(registry.Root(), spec, manual, driver.TypedCallBinding{
+					Schema: typedSchema, Call: owner.typed,
+				})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			cut := w.capture()
+			prepared, err := w.tree.Prepare(ctx, cut.ID(), method, tree.Input{Encoded: []byte("read")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt, err := w.tree.Call(caller, prepared, tree.CallOptions{})
+			if err != nil || receipt.ID == "" || receipt.Method != method {
+				t.Fatalf("canceled manual call receipt = %+v, %v", receipt, err)
+			}
+			outcome, err := w.tree.Outcome(ctx, receipt.ID)
+			if err != nil || outcome.Receipt != receipt.ID {
+				t.Fatalf("stored manual outcome = %+v, %v", outcome, err)
+			}
+			checkNativeOutcome(t, outcome, "manual-canceled", context.Canceled.Error())
+			if _, err := w.tree.Call(ctx, prepared, tree.CallOptions{}); !errors.Is(err, tree.ErrUsed) {
+				t.Fatalf("repeated manual call = %v", err)
+			}
+			owner.counts.check(t, methodCounts{manualCalls: 1})
+		})
+	}
+}
+
 func TestTypedNativeMethodPropagatesCallerCancellation(t *testing.T) {
 	w := newWorld(t)
 	w.reserve("kind_a", "ns_a", "inst.1")
@@ -497,13 +553,6 @@ func TestTypedNativeMethodPropagatesCallerCancellation(t *testing.T) {
 	cancel()
 	if _, err := bound.Invoke(canceled, cut, []byte("typed:value")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("already canceled typed call = %v", err)
-	}
-	manual, err := w.tree.Prepare(ctx, cut.ID(), method, tree.Input{Encoded: []byte("read")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.tree.Call(canceled, manual, tree.CallOptions{}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("already canceled manual call = %v", err)
 	}
 	owner.counts.check(t, methodCounts{})
 
