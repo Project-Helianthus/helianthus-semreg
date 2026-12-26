@@ -150,6 +150,7 @@ type Service struct {
 	bridge       driver.BridgeID
 
 	declaredIssuers map[v1.AssetID]map[v1.CandidateID]life.InstanceID
+	ownedRecords    map[v1.AssetID]map[string]v1.SourceID
 	// Sealed cursor digests identify the accepted prepared retirement requests.
 	declaredReplays map[v1.Digest]declaredRetirementReplay
 

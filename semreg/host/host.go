@@ -53,6 +53,7 @@ type Config struct {
 	Instances                  []InstanceConfig                    `json:"instances,omitempty"`
 	OperatorIdentityStatements []runtime.OperatorIdentityStatement `json:"-"`
 	ObservationGrants          []runtime.ObservationGrant          `json:"-"`
+	HostPublicationGrants      []HostPublicationGrant              `json:"-"`
 
 	// RestoreBeforeStart restores the embedding application's committed state
 	// once during Start, after host recovery and before lifecycle reconciliation.
@@ -447,6 +448,7 @@ func open(ctx context.Context, env environment, cfg Config, selected []driver.Fa
 		StartupBudget:               cfg.StartupBudget,
 		Statements:                  cfg.OperatorIdentityStatements,
 		ObservationGrants:           cfg.ObservationGrants,
+		HostPublicationGrants:       cfg.HostPublicationGrants,
 		RetainedObservationCapacity: cfg.RetainedObservationCapacity,
 		RestoreBeforeStart:          cfg.RestoreBeforeStart,
 	}, wrapped...)

@@ -130,24 +130,25 @@ func (s *recoveryState) history() []replayItem {
 // replayedState is what replay has built for one asset. Records and Snapshots
 // hold each snapshot record once, however many snapshots carry it.
 type replayedState struct {
-	Records     []json.RawMessage                  `json:"records,omitempty"`
-	Snapshots   []packedSnapshot                   `json:"snapshots,omitempty"`
-	Current     *int                               `json:"current,omitempty"`
-	Results     []storedResult                     `json:"results,omitempty"`
-	Owner       life.InstanceID                    `json:"owner,omitempty"`
-	Sources     []storedSource                     `json:"sources,omitempty"`
-	Table       []sources.Entry                    `json:"table,omitempty"`
-	Generations []storedGeneration                 `json:"generations,omitempty"`
-	Fenced      []string                           `json:"fenced,omitempty"`
-	Routes      []storedRoute                      `json:"routes,omitempty"`
-	Issuers     map[v1.CandidateID]life.InstanceID `json:"issuers,omitempty"`
-	Retirements map[v1.Digest]*journalRetirement   `json:"retirements,omitempty"`
-	Observed    []storedScope                      `json:"observed,omitempty"`
-	Links       []storedLink                       `json:"links,omitempty"`
-	Serials     []storedSerial                     `json:"serials,omitempty"`
-	Ledger      []driver.Source                    `json:"ledger,omitempty"`
-	Applied     map[v1.SourceID]uint64             `json:"applied,omitempty"`
-	Failed      []life.InstanceID                  `json:"failed,omitempty"`
+	Records      []json.RawMessage                  `json:"records,omitempty"`
+	Snapshots    []packedSnapshot                   `json:"snapshots,omitempty"`
+	Current      *int                               `json:"current,omitempty"`
+	Results      []storedResult                     `json:"results,omitempty"`
+	Owner        life.InstanceID                    `json:"owner,omitempty"`
+	Sources      []storedSource                     `json:"sources,omitempty"`
+	Table        []sources.Entry                    `json:"table,omitempty"`
+	Generations  []storedGeneration                 `json:"generations,omitempty"`
+	Fenced       []string                           `json:"fenced,omitempty"`
+	Routes       []storedRoute                      `json:"routes,omitempty"`
+	Issuers      map[v1.CandidateID]life.InstanceID `json:"issuers,omitempty"`
+	OwnedRecords map[string]v1.SourceID             `json:"owned_records,omitempty"`
+	Retirements  map[v1.Digest]*journalRetirement   `json:"retirements,omitempty"`
+	Observed     []storedScope                      `json:"observed,omitempty"`
+	Links        []storedLink                       `json:"links,omitempty"`
+	Serials      []storedSerial                     `json:"serials,omitempty"`
+	Ledger       []driver.Source                    `json:"ledger,omitempty"`
+	Applied      map[v1.SourceID]uint64             `json:"applied,omitempty"`
+	Failed       []life.InstanceID                  `json:"failed,omitempty"`
 }
 
 // packedSnapshot is a snapshot whose list members name records by index.
@@ -458,6 +459,12 @@ func (s *Service) loadState(spec SessionSpec, state *replayedState, scoped func(
 		}
 		s.declaredIssuers[asset] = state.Issuers
 	}
+	if len(state.OwnedRecords) != 0 {
+		if s.ownedRecords == nil {
+			s.ownedRecords = make(map[v1.AssetID]map[string]v1.SourceID)
+		}
+		s.ownedRecords[asset] = state.OwnedRecords
+	}
 	for digest, retirement := range state.Retirements {
 		if s.declaredReplays == nil {
 			s.declaredReplays = map[v1.Digest]declaredRetirementReplay{}
@@ -735,6 +742,7 @@ func (p *replica) write(asset v1.AssetID) (json.RawMessage, error) {
 		state.Routes = append(state.Routes, storedRoute{Route: route, Position: p.routeAt[i]})
 	}
 	state.Issuers = s.declaredIssuers[asset]
+	state.OwnedRecords = s.ownedRecords[asset]
 	for digest, replay := range s.declaredReplays {
 		if state.Retirements == nil {
 			state.Retirements = map[v1.Digest]*journalRetirement{}
@@ -779,6 +787,9 @@ func (r *Recovery) validatorsOf(instances ...life.InstanceID) []v1.PackValidator
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, id := range instances {
+		if ownedPublisher(id) {
+			return hostValidators()
+		}
 		if spec, ok := r.specs[id]; ok && spec.Validators != nil {
 			return spec.Validators
 		}
@@ -960,8 +971,8 @@ func (p *replica) withdraw(asset *assetRecovery, left map[life.InstanceID]bool, 
 				publisher = owner
 			}
 		}
-		another := s.declaredByAnother(asset.Asset, publisher)
-		named[source] = func(snapshot v1.Snapshot) []v1.CandidateID { return withdrawnFacts(snapshot, source, another) }
+		foreign := s.foreignCandidate(asset.Asset, source, publisher)
+		named[source] = func(snapshot v1.Snapshot) []v1.CandidateID { return withdrawnFacts(snapshot, source, foreign) }
 	}
 	for source, owner := range asset.Observed {
 		if left[owner] {
@@ -1034,6 +1045,7 @@ func (p *replica) withdraw(asset *assetRecovery, left map[life.InstanceID]bool, 
 	// A declaration that stays can have held a value that left.
 	if kernel != nil {
 		current, _, _ := kernel.Current()
+		s.rememberOwnedPublication(v1.PublicationBatch{AssetID: asset.Asset}, current, false)
 		for key, owner := range s.owners {
 			if candidateGone(prior, current, owner.ID, owner.Revision) {
 				s.table.WithdrawFact(owner.Ref, owner.Asset, owner.ID, owner.Revision, sources.ExplicitWithdrawal)
@@ -1047,7 +1059,7 @@ func (p *replica) withdraw(asset *assetRecovery, left map[life.InstanceID]bool, 
 		delete(s.ownerOf, asset.Asset)
 		var latest uint64
 		for _, owner := range stayed {
-			if published := asset.Published[owner]; published != nil && published.Position >= latest {
+			if published := asset.Published[owner]; published != nil && !ownedPublisher(owner) && published.Position >= latest {
 				latest, s.ownerOf[asset.Asset] = published.Position, owner
 			}
 		}
@@ -1150,10 +1162,13 @@ func withoutUnaccepted(payload []byte) ([]byte, error) {
 // asset it published on is still one of the plan. An asset every planned
 // publisher has left is superseded: it is not restored and its state is left as
 // it is.
-func (r *Recovery) movedOff(owner life.InstanceID, asset v1.AssetID) bool {
+func (r *Recovery) movedOff(owner life.InstanceID, asset v1.AssetID, hosted map[v1.AssetID]bool) bool {
 	current, planned := r.assets[owner]
 	if !planned || current == asset {
 		return false
+	}
+	if hosted[asset] {
+		return true
 	}
 	for _, used := range r.assets {
 		if used == asset {
@@ -1172,11 +1187,22 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 	entries, decoded := readTail(env)
 	changed := false
 	stuck := map[v1.AssetID]bool{}
+	hosted := map[v1.AssetID]bool{}
+	if env.State != nil {
+		for _, asset := range env.State.Assets {
+			hosted[asset.Asset] = slices.ContainsFunc(asset.Publishers, ownedPublisher)
+		}
+	}
+	for _, entry := range entries {
+		if entry.record.Applied && entry.record.Outcome == "accepted" && ownedPublisher(entry.record.Instance) {
+			hosted[entry.record.Asset] = true
+		}
+	}
 	if env.State != nil {
 		for _, asset := range env.State.Assets {
 			var moved []life.InstanceID
 			for _, owner := range asset.Publishers {
-				if r.movedOff(owner, asset.Asset) {
+				if r.movedOff(owner, asset.Asset, hosted) {
 					moved = append(moved, owner)
 				}
 			}
@@ -1193,7 +1219,7 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 	var live []*tailEntry
 	for _, entry := range entries {
 		record := entry.record
-		if record.Delegated || stuck[record.Asset] || !r.movedOff(env.Owners[entry.owner].Instance, record.Asset) {
+		if record.Delegated || stuck[record.Asset] || !r.movedOff(env.Owners[entry.owner].Instance, record.Asset, hosted) {
 			live = append(live, entry)
 			continue
 		}

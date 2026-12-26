@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -355,7 +356,7 @@ func (rt *Runtime) commitWithdrawal(ctx context.Context, spec SessionSpec, retir
 			}
 		}
 		publisher := life.Ref{Driver: spec.Driver, Instance: spec.Instance}.ID()
-		facts = withdrawnFacts(current, spec.Source, svc.declaredByAnother(spec.Asset, publisher))
+		facts = withdrawnFacts(current, spec.Source, svc.foreignCandidate(spec.Asset, spec.Source, publisher))
 		sort.Slice(services, func(i, j int) bool { return services[i] < services[j] })
 		sort.Slice(capabilities, func(i, j int) bool { return capabilities[i] < capabilities[j] })
 		if len(facts) == 0 && len(services) == 0 && len(capabilities) == 0 {
@@ -398,8 +399,8 @@ func (rt *Runtime) commitWithdrawal(ctx context.Context, spec SessionSpec, retir
 // withdrawnFacts are the candidates a withdrawal of the source takes from the
 // snapshot, while the host runs and when a restore withdraws an instance that
 // left the asset.
-func withdrawnFacts(snapshot v1.Snapshot, source v1.SourceID, declaredByAnother func(v1.CandidateID) bool) []v1.CandidateID {
-	return candidateIDsAscending(sourceFacts(snapshot, source, declaredByAnother))
+func withdrawnFacts(snapshot v1.Snapshot, source v1.SourceID, foreignCandidate func(v1.CandidateID, bool, bool) bool) []v1.CandidateID {
+	return candidateIDsAscending(sourceFacts(snapshot, source, foreignCandidate))
 }
 
 // bindingSources names the source of every binding of the snapshot.
@@ -411,9 +412,9 @@ func bindingSources(snapshot v1.Snapshot) map[v1.NativeBindingID]v1.SourceID {
 	return out
 }
 
-// declaredByAnother reports the candidates without a binding that another
-// instance than publisher published on the asset.
-func (s *Service) declaredByAnother(asset v1.AssetID, publisher life.InstanceID) func(v1.CandidateID) bool {
+// foreignCandidate attributes an unbound candidate using the host grant
+// ledger or the existing driver epoch stamp and declared-candidate issuer.
+func (s *Service) foreignCandidate(asset v1.AssetID, source v1.SourceID, publisher life.InstanceID) func(v1.CandidateID, bool, bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	others := map[v1.CandidateID]bool{}
@@ -422,7 +423,13 @@ func (s *Service) declaredByAnother(asset v1.AssetID, publisher life.InstanceID)
 			others[candidate] = true
 		}
 	}
-	return func(candidate v1.CandidateID) bool { return others[candidate] }
+	owners := maps.Clone(s.ownedRecords[asset])
+	return func(candidate v1.CandidateID, ownStamp, otherStamp bool) bool {
+		if owner := owners["candidate:"+string(candidate)]; owner != "" {
+			return owner != source
+		}
+		return otherStamp || !ownStamp && others[candidate]
+	}
 }
 
 // sourceFacts keeps the candidates the source published. An observed candidate
@@ -431,7 +438,7 @@ func (s *Service) declaredByAnother(asset v1.AssetID, publisher life.InstanceID)
 // epoch the source holds itself names no other source: its observation sources
 // publish under it too. A candidate whose stamp names no epoch of the snapshot
 // outlived its epoch, and belongs to the instance that published it.
-func sourceFacts(snapshot v1.Snapshot, source v1.SourceID, declaredByAnother func(v1.CandidateID) bool) []v1.FactEnvelope {
+func sourceFacts(snapshot v1.Snapshot, source v1.SourceID, foreignCandidate func(v1.CandidateID, bool, bool) bool) []v1.FactEnvelope {
 	bound := bindingSources(snapshot)
 	own := map[v1.SourceEpochID]bool{}
 	for _, descriptor := range snapshot.Sources {
@@ -458,8 +465,7 @@ func sourceFacts(snapshot v1.Snapshot, source v1.SourceID, declaredByAnother fun
 				}
 			} else {
 				stamped := func(stamp string) bool { return strings.HasSuffix(string(candidate.CandidateID), stamp) }
-				if slices.ContainsFunc(others, stamped) ||
-					!slices.ContainsFunc(owned, stamped) && declaredByAnother(candidate.CandidateID) {
+				if foreignCandidate(candidate.CandidateID, slices.ContainsFunc(owned, stamped), slices.ContainsFunc(others, stamped)) {
 					continue
 				}
 			}

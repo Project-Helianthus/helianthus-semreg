@@ -389,6 +389,11 @@ func (r *Recovery) supersededAssets(items []replayItem) map[v1.AssetID]bool {
 	for _, asset := range r.assets {
 		used[asset] = true
 	}
+	for _, item := range items {
+		if ownedPublisher(item.owner) {
+			used[item.record.Asset] = true
+		}
+	}
 	superseded := map[v1.AssetID]bool{}
 	for _, item := range items {
 		_, planned := r.assets[item.owner]
@@ -506,6 +511,10 @@ func (s *Service) appliedAhead(batch v1.PublicationBatch, gapped bool) bool {
 }
 
 func (r *Recovery) specFor(record journalRecord) SessionSpec {
+	if ownedPublisher(record.Instance) {
+		return SessionSpec{Asset: record.Asset, Source: record.Source, Epoch: record.Epoch,
+			Generation: record.Generation, Graph: true, Validators: hostValidators()}
+	}
 	r.mu.Lock()
 	spec, ok := r.specs[record.Instance]
 	r.mu.Unlock()
