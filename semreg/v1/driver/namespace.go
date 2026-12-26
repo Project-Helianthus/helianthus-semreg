@@ -177,7 +177,8 @@ type NativeStream func(ctx context.Context, input []byte, emit func(event []byte
 
 // NativeRegistry is the instance- and generation-rooted registry of the driver's
 // diagnostic namespace. Instance and transport setup are registered before
-// device discovery. SemReg's runtime implements it.
+// device discovery. SemReg's runtime implements it, including the optional
+// TypedNativeRegistry port.
 type NativeRegistry interface {
 	// Root is the NodeRef of the calling instance's own node.
 	Root() NodeRef

@@ -75,13 +75,16 @@ type memberRecord struct {
 }
 
 type methodRecord struct {
-	key        Key
-	spec       driver.MethodSpec
-	call       driver.NativeMethod
-	namespace  driver.NamespaceID
-	instance   InstanceRef
-	generation uint64
-	withdrawn  bool
+	key          Key
+	spec         driver.MethodSpec
+	call         driver.NativeMethod
+	namespace    driver.NamespaceID
+	instance     InstanceRef
+	generation   uint64
+	registration uint64
+	withdrawn    bool
+	typed        driver.TypedCallBinding
+	runningTyped map[*context.CancelFunc]struct{}
 }
 
 // RegistryConfig is the configuration of a Registry.
@@ -205,8 +208,8 @@ func (r *Registry) Bind(ns driver.NamespaceID, instance driver.InstanceKey, gene
 
 // Fence is the generation-fence callback: it withdraws every registration the
 // instance made at or before the generation, and ends the contexts of its running
-// stream callbacks. The descriptors stay listed. A registration from a fenced
-// generation that arrives later is discarded.
+// stream and typed method callbacks. The descriptors stay listed. A registration
+// from a fenced generation that arrives later is discarded.
 func (r *Registry) Fence(f Fence) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -231,6 +234,11 @@ func (r *Registry) Fence(f Fence) {
 	for _, m := range r.methods {
 		if m.instance == f.Instance && m.generation <= record.fenced && !m.withdrawn {
 			m.withdrawn, m.call, changed = true, nil, true
+			m.typed.Call = nil
+			for cancel := range m.runningTyped {
+				(*cancel)()
+			}
+			m.runningTyped = nil
 		}
 	}
 	for _, v := range r.views {
@@ -284,6 +292,7 @@ type InstanceRegistry struct {
 var (
 	_ driver.ObservedNativeRegistry  = (*InstanceRegistry)(nil)
 	_ driver.StreamingNativeRegistry = (*InstanceRegistry)(nil)
+	_ driver.TypedNativeRegistry     = (*InstanceRegistry)(nil)
 )
 
 // Root is the NodeRef of the calling instance's own node, where its
@@ -403,6 +412,10 @@ func (b *InstanceRegistry) ObserveMember(ref driver.NodeRef, spec driver.MemberS
 // Method registers a native method or procedure on a node. A procedure is a
 // method on the instance node or a transport node.
 func (b *InstanceRegistry) Method(ref driver.NodeRef, spec driver.MethodSpec, call driver.NativeMethod) error {
+	return b.registerMethod(ref, spec, call, driver.TypedCallBinding{})
+}
+
+func (b *InstanceRegistry) registerMethod(ref driver.NodeRef, spec driver.MethodSpec, call driver.NativeMethod, typed driver.TypedCallBinding) error {
 	if err := spec.Validate(); err != nil {
 		return err
 	}
@@ -426,7 +439,10 @@ func (b *InstanceRegistry) Method(ref driver.NodeRef, spec driver.MethodSpec, ca
 	if held, ok := b.r.methods[key.String()]; ok && !(held.withdrawn && held.generation < b.generation) {
 		return fmt.Errorf("%w: %s", ErrDuplicate, key.String())
 	}
-	b.r.methods[key.String()] = &methodRecord{key: key, spec: spec, call: call, namespace: b.ns, instance: b.instance, generation: b.generation}
+	b.r.methods[key.String()] = &methodRecord{
+		key: key, spec: spec, call: call, namespace: b.ns, instance: b.instance, generation: b.generation,
+		registration: uint64(len(b.r.log)) + 1, typed: typed,
+	}
 	b.r.record(ChangeMethod, key.String())
 	return nil
 }
@@ -455,7 +471,9 @@ func (r *Registry) detach() (registered, uint64) {
 		out.members[k] = *v
 	}
 	for k, v := range r.methods {
-		out.methods[k] = *v
+		held := *v
+		held.call, held.typed.Call, held.runningTyped = nil, nil, nil
+		out.methods[k] = held
 	}
 	for k, v := range r.views {
 		out.views[k] = *v

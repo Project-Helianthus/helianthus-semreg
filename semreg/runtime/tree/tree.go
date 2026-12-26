@@ -210,11 +210,9 @@ type Tree struct {
 type preparedCall struct {
 	method MethodRef
 	cut    CutID
-	native bool
+	native *nativePreparation
 	port   PortPrepared
 	used   bool
-	// generation is the generation of the native registration the cut holds.
-	generation uint64
 }
 
 // New returns a Tree over the three injected ports.
@@ -340,23 +338,12 @@ func (t *Tree) Prepare(ctx context.Context, id CutID, method MethodRef, input In
 	if key.Facet != KeywordMethods {
 		return Prepared{}, keyError("%s is not a method", method)
 	}
-	call := &preparedCall{method: method, cut: id}
 	if key.Domain == KeywordNative {
-		held, ok := cut.reg.methods[key.String()]
-		if !ok {
-			return Prepared{}, treeError(semreg.DanglingReference, "method is not in the cut")
+		call, err := t.prepareNative(cut, method, input.Encoded, nil)
+		if err != nil {
+			return Prepared{}, err
 		}
-		live, ok := t.Registry.method(key.String())
-		if !ok || live.withdrawn {
-			return Prepared{}, fmt.Errorf("%w: method %s is withdrawn (%s)", ErrUnavailable, method, t.stateText(live.instance))
-		}
-		if live.generation != held.generation {
-			return Prepared{}, fmt.Errorf("%w: method %s was replaced by another generation", ErrUnavailable, method)
-		}
-		call.native = true
-		call.generation = held.generation
 		public := t.register(call)
-		cut.nativeInput(public, input.Encoded)
 		return Prepared{ID: public, Method: method, Cut: id}, nil
 	}
 	definition, err := ParseDefinitionSegment(key.Segment)
@@ -373,7 +360,7 @@ func (t *Tree) Prepare(ctx context.Context, id CutID, method MethodRef, input In
 	if err != nil {
 		return Prepared{}, err
 	}
-	call.port = port
+	call := &preparedCall{method: method, cut: id, port: port}
 	public := t.register(call)
 	return Prepared{ID: public, Method: method, Cut: id}, nil
 }
@@ -414,8 +401,16 @@ func (t *Tree) Call(ctx context.Context, prepared Prepared, options CallOptions)
 	if !ok {
 		return Receipt{}, treeError(semreg.DanglingReference, "prepared call")
 	}
-	if call.native {
-		return t.callNative(ctx, prepared, call)
+	if call.native != nil {
+		outcome, err := t.callNative(ctx, call)
+		if err != nil {
+			return Receipt{}, err
+		}
+		t.mu.Lock()
+		t.outcomes[outcome.Receipt] = outcome
+		t.receipts[call.cut] = append(t.receipts[call.cut], outcome.Receipt)
+		t.mu.Unlock()
+		return Receipt{ID: outcome.Receipt, Method: call.method}, nil
 	}
 	if call.port.Request.Timeout <= 0 && options.Timeout <= 0 {
 		return Receipt{}, treeError(semreg.AuthorityMissing, "a prepared call needs a finite deadline")
@@ -434,42 +429,6 @@ func (t *Tree) Call(ctx context.Context, prepared Prepared, options CallOptions)
 	t.receipts[call.cut] = append(t.receipts[call.cut], public)
 	t.mu.Unlock()
 	return Receipt{ID: public, Method: call.method, Result: receipt.Result}, nil
-}
-
-func (t *Tree) callNative(ctx context.Context, prepared Prepared, call *preparedCall) (Receipt, error) {
-	cut, err := t.openCut(call.cut)
-	if err != nil {
-		return Receipt{}, err
-	}
-	key, err := ParseKey(string(call.method))
-	if err != nil {
-		return Receipt{}, err
-	}
-	live, ok := t.Registry.method(key.String())
-	if !ok || live.call == nil || live.withdrawn {
-		return Receipt{}, fmt.Errorf("%w: method %s is withdrawn (%s)", ErrUnavailable, call.method, t.stateText(live.instance))
-	}
-	if live.generation != call.generation {
-		return Receipt{}, fmt.Errorf("%w: method %s was replaced by another generation", ErrUnavailable, call.method)
-	}
-	if err := t.claim(call); err != nil {
-		return Receipt{}, err
-	}
-	t.mu.Lock()
-	t.sequence++
-	id := ReceiptID(fmt.Sprintf("receipt-%d", t.sequence))
-	t.mu.Unlock()
-	result, callErr := live.call(ctx, cut.takeNativeInput(prepared.ID))
-	// The method may return a buffer it reuses; the receipt keeps its own copy.
-	outcome := Outcome{Receipt: id, Native: cloneBytes(result)}
-	if callErr != nil {
-		outcome.Error = callErr.Error()
-	}
-	t.mu.Lock()
-	t.outcomes[id] = outcome
-	t.receipts[call.cut] = append(t.receipts[call.cut], id)
-	t.mu.Unlock()
-	return Receipt{ID: id, Method: call.method}, nil
 }
 
 // Outcome returns the outcome of a receipt.
@@ -528,7 +487,7 @@ type TreeCut struct {
 	baseline map[string]Observation
 
 	mu     sync.Mutex
-	inputs map[PreparedID][]byte
+	inputs map[*preparedCall][]byte
 	closed bool
 }
 
@@ -556,20 +515,20 @@ func (c *TreeCut) Cursor() Cursor { return c.cursor }
 // Close releases the capture.
 func (c *TreeCut) Close() error { return c.tree.Release(c.id) }
 
-func (c *TreeCut) nativeInput(id PreparedID, encoded []byte) {
+func (c *TreeCut) nativeInput(call *preparedCall, encoded []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.inputs == nil {
-		c.inputs = map[PreparedID][]byte{}
+		c.inputs = map[*preparedCall][]byte{}
 	}
-	c.inputs[id] = append([]byte(nil), encoded...)
+	c.inputs[call] = append([]byte(nil), encoded...)
 }
 
-func (c *TreeCut) takeNativeInput(id PreparedID) []byte {
+func (c *TreeCut) takeNativeInput(call *preparedCall) []byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	encoded := c.inputs[id]
-	delete(c.inputs, id)
+	encoded := c.inputs[call]
+	delete(c.inputs, call)
 	return encoded
 }
 
@@ -678,7 +637,7 @@ func (c *TreeCut) methodDescriptor(m methodRecord) Descriptor {
 		Ref: Ref(m.key.String()), Kind: EntryMethod, Domain: KeywordNative, Namespace: m.namespace, Instance: m.instance,
 		Local: string(m.spec.Local), Schema: m.spec.Schema, Visibility: m.spec.Visibility, Scope: m.spec.Scope, State: c.tree.state(m.instance),
 	}
-	if live, ok := c.tree.Registry.method(m.key.String()); !ok || live.withdrawn || live.generation != m.generation {
+	if live, ok := c.tree.Registry.method(m.key.String()); !ok || live.withdrawn || live.registration != m.registration {
 		d.Withdrawn = true
 	}
 	return d
