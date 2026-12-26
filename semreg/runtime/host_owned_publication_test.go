@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 
@@ -225,6 +226,102 @@ func TestOwnedPublicationConcurrentCaptureReplacementAndCancellation(t *testing.
 			len(snapshot.Resources) != 1 || snapshot.Resources[0].State != v1.ResourceWithdrawn {
 			t.Fatalf("withdrawal missed %s", home)
 		}
+	}
+}
+
+func openBinderWithOwnedPublication(t *testing.T) (*Runtime, life.Ref, *OwnedPublication) {
+	t.Helper()
+	ctx := context.Background()
+	ref := life.Ref{Driver: binderKind, Instance: "binder.one"}
+	rt, err := OpenHost(ctx, life.Installation{
+		Key: "installation.owned", Bridge: "bridge.owned", StateDir: t.TempDir(), Clock: newTestClock(),
+		Instances: []life.InstanceConfig{{
+			Driver: ref.Driver, Instance: ref.Instance, Enabled: true, Asset: ownedHomeA,
+			Config: driver.Config{Instance: string(ref.Instance), Enabled: true},
+		}},
+	}, ownedOptions(), binderFactory{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close(ctx) })
+	if err := rt.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.WaitInitial(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return rt, ref, openOwned(t, rt, ownedSource)
+}
+
+func TestOwnedPublicationOvertakesSingleDriverCommit(t *testing.T) {
+	ctx := context.Background()
+	rt, ref, owned := openBinderWithOwnedPublication(t)
+	port := &hostPublisher{session: sessionOf(t, rt, ref), rt: rt}
+	tx, err := port.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Abort(ctx) }()
+	driverBatch := ownedVehicle(ownedHomeA, port.session.spec.Source, "vehicle.driver")
+	driverBatch.SourceUpserts = nil
+	if err := tx.Stage(driverBatch); err != nil {
+		t.Fatal(err)
+	}
+	if err := owned.Publish(ctx, ownedVehicle(ownedHomeA, ownedSource, "vehicle.host-owned")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("driver commit overtaken by host publication: %v", err)
+	}
+	current := assetSnap(t, rt.svc, ownedHomeA)
+	for _, id := range []v1.ResourceID{"vehicle.driver", "vehicle.host-owned"} {
+		if !slices.ContainsFunc(current.Resources, func(r v1.Resource) bool {
+			return r.ResourceID == id && r.State == v1.ResourceCurrent
+		}) {
+			t.Errorf("resource %s is missing from the current home", id)
+		}
+	}
+}
+
+func TestOwnedPublicationOvertakesSingleDriverWithdrawal(t *testing.T) {
+	ctx := context.Background()
+	rt, ref, owned := openBinderWithOwnedPublication(t)
+	status, err := rt.Snapshot(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := sessionOf(t, rt, ref).spec.Source
+	session, current := owned.session(ownedHomeA)
+	batch, err := owned.seal(ownedVehicle(ownedHomeA, ownedSource, "vehicle.host-owned"), session.spec, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The recovery hook runs after the driver withdrawal has been staged.
+	// Apply the host batch directly because recovery holds the sequence lock.
+	var applied bool
+	rt.recovery.beforeApply = func() {
+		if applied {
+			return
+		}
+		applied = true
+		if err := rt.svc.apply(ctx, session, stagedCommit{batch: batch}, livePublication); err != nil {
+			t.Errorf("apply overtaking host batch: %v", err)
+		}
+	}
+	defer func() { rt.recovery.beforeApply = nil }()
+	if err := rt.pub.Withdraw(ctx, life.LifecycleCorrelation{InstanceID: ref.ID(), Epoch: status.Epoch, Generation: status.Generation}); err != nil {
+		t.Fatalf("driver withdrawal overtaken by host publication: %v", err)
+	}
+	current = assetSnap(t, rt.svc, ownedHomeA)
+	if !slices.ContainsFunc(current.Resources, func(r v1.Resource) bool {
+		return r.ResourceID == "vehicle.host-owned" && r.State == v1.ResourceCurrent
+	}) {
+		t.Error("withdrawal lost the host's resource")
+	}
+	if slices.ContainsFunc(current.Bindings, func(b v1.NativeBinding) bool {
+		return b.SourceID == owner && b.State == v1.BindingCurrent
+	}) {
+		t.Error("withdrawal left a current driver binding")
 	}
 }
 

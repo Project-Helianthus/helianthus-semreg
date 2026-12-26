@@ -93,8 +93,22 @@ func (rt *Runtime) sharedAsset(asset v1.AssetID) bool {
 	return publishers > 1
 }
 
+// hasCompetingPublisher reports whether another driver or a granted host
+// source can advance the asset revision during a driver publication.
+func (rt *Runtime) hasCompetingPublisher(asset v1.AssetID) bool {
+	if rt.sharedAsset(asset) {
+		return true
+	}
+	for _, homes := range rt.ownedGrants {
+		if slices.Contains(homes, asset) {
+			return true
+		}
+	}
+	return false
+}
+
 // commitOvertaken commits tx. A batch names the asset revision it was stamped
-// against, so while another source of a shared asset commits first the batch is
+// against, so when another source of the asset commits first the batch is
 // stamped again from the new revision. A conflict with an unchanged revision is
 // returned.
 func commitOvertaken(ctx context.Context, tx *transaction) error {
@@ -390,7 +404,7 @@ func (rt *Runtime) commitWithdrawal(ctx context.Context, spec SessionSpec, retir
 		_ = tx.Abort(ctx)
 		return err
 	}
-	if rt.sharedAsset(spec.Asset) {
+	if rt.hasCompetingPublisher(spec.Asset) {
 		return commitOvertaken(ctx, tx.(*transaction))
 	}
 	return tx.Commit(ctx)
@@ -700,7 +714,7 @@ func (t *hostTransaction) Commit(ctx context.Context) error {
 		return err
 	}
 	commit := t.PublicationTransaction.Commit
-	if t.rt.sharedAsset(t.session.spec.Asset) {
+	if t.rt.hasCompetingPublisher(t.session.spec.Asset) {
 		commit = func(ctx context.Context) error {
 			return commitOvertaken(ctx, t.PublicationTransaction.(*transaction))
 		}
