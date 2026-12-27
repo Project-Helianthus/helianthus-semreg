@@ -9369,9 +9369,9 @@
           {
             "set_planes": {
               "ref": {
-                "owner": {"kind": "pack", "pack": {"id": "helianthus.pack.pv", "version": "1.0.0"}},
-                "id": "pv.relation.array_string",
-                "version": "1.0.0"
+                "owner": {"kind": "pack", "pack": {"id": "helianthus.pack.storage", "version": "1.1.0"}},
+                "id": "storage.relation.pack_string",
+                "version": "1.1.0"
               },
               "planes": ["physical", "energy"]
             }
@@ -9382,14 +9382,14 @@
       "definitions": [
         {
           "ref": {
-            "owner": {"kind": "pack", "pack": {"id": "helianthus.pack.pv", "version": "1.0.0"}},
-            "id": "pv.relation.array_string",
-            "version": "1.0.0"
+            "owner": {"kind": "pack", "pack": {"id": "helianthus.pack.storage", "version": "1.1.0"}},
+            "id": "storage.relation.pack_string",
+            "version": "1.1.0"
           },
           "disposition": "member"
         }
       ],
-      "criterion": "A relation definition in a plane that one endpoint kind does not admit violates closure (PLN-5); energy is allowed for contains, but the string kind is physical only."
+      "criterion": "Adding energy to battery pack containment violates closure (PLN-5). The contains core type and battery pack kind admit energy. The battery string kind admits only physical."
     },
     {
       "id": "G-POS-AUT-1",

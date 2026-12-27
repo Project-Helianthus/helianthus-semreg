@@ -1,17 +1,20 @@
 package graph_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/evse"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/storage"
 )
 
 // graphVectorsPath is the graph acceptance document this module exercises.
@@ -20,10 +23,10 @@ const graphVectorsPath = "../../../fixtures/v1/graph-acceptance-vectors.json"
 // graphVectorsDigest is the SHA-256 of that document, kept as bytes so that a
 // changed file fails here before any vector runs.
 var graphVectorsDigest = [sha256.Size]byte{
-	0x47, 0x56, 0x10, 0x22, 0xe6, 0x90, 0x94, 0xb9,
-	0x2b, 0xfb, 0x96, 0xd7, 0x38, 0x97, 0x1c, 0x1a,
-	0x29, 0x11, 0x14, 0x02, 0xf8, 0xcf, 0x62, 0x7c,
-	0x57, 0x52, 0xa6, 0x7c, 0x0f, 0x14, 0x92, 0xa4,
+	0x05, 0x79, 0xbd, 0x4e, 0xe7, 0x63, 0xac, 0xaf,
+	0xb1, 0xef, 0x8a, 0x23, 0x7d, 0x2e, 0xee, 0x04,
+	0x16, 0x00, 0x21, 0x3e, 0x21, 0x8d, 0x0d, 0x4d,
+	0xe6, 0x7c, 0x61, 0x56, 0x5e, 0xbc, 0x7c, 0xde,
 }
 
 // TestGraphAcceptanceVectorsPin checks the copied bytes and the document
@@ -66,6 +69,130 @@ func TestGraphAcceptanceVectorsPin(t *testing.T) {
 			t.Errorf("prior state %s is repeated", state.Name)
 		}
 		states[state.Name] = struct{}{}
+	}
+}
+
+// TestGraphEndpointMembershipRejection checks the premise and the outcome of
+// G-NEG-CAT-2 on their own: the mutation adds one plane to a relation whose
+// battery string end does not admit it, that is the only rule it breaks, and
+// the refused registration leaves the registered catalog as it was. The same
+// plane on a relation whose endpoints both admit it is accepted.
+func TestGraphEndpointMembershipRejection(t *testing.T) {
+	doc := gvDecodeDocument(t, gvReadFixture(t))
+	var vector gvVector
+	for _, candidate := range doc.Vectors {
+		if candidate.ID == "G-NEG-CAT-2" {
+			vector = candidate
+		}
+	}
+	var input struct {
+		Catalog   string                       `json:"catalog"`
+		Mutations []map[string]json.RawMessage `json:"mutations"`
+	}
+	if err := gvStrict(vector.Input, &input); err != nil || len(input.Mutations) != 1 {
+		t.Fatalf("G-NEG-CAT-2 input = %+v, %v", input, err)
+	}
+	var change struct {
+		Ref    gvElementRef    `json:"ref"`
+		Planes []graph.PlaneID `json:"planes"`
+	}
+	if err := gvStrict(input.Mutations[0]["set_planes"], &change); err != nil {
+		t.Fatalf("set_planes: %v", err)
+	}
+	ref := change.Ref.element(t)
+
+	// Premise, read from the pinned catalog: the core type allows the added
+	// plane and only the battery string kind lacks it.
+	registered := gvEmbedded(t)
+	before := registered.Bytes()
+	planes, ok := registered.PlanesOf(ref)
+	if !ok {
+		t.Fatalf("no catalog entry for %s", ref)
+	}
+	var added []string
+	for _, plane := range gvPlaneStrings(change.Planes) {
+		if !gvContains(gvPlaneStrings(planes), plane) {
+			added = append(added, plane)
+		}
+	}
+	if !gvEqualStrings(added, []string{"energy"}) {
+		t.Fatalf("added planes = %v", added)
+	}
+	relation, ok := registered.Relation(ref)
+	if !ok {
+		t.Fatalf("%s is not a relation", ref)
+	}
+	allowed := false
+	for _, core := range registered.CoreRelationTypes() {
+		if core.ID == relation.CoreType {
+			allowed = gvContains(gvPlaneStrings(core.AllowedPlanes), added[0])
+		}
+	}
+	if !allowed {
+		t.Fatalf("core type %s does not allow %s", relation.CoreType, added[0])
+	}
+	var lacking []string
+	for _, kind := range append(append([]semreg.DefinitionID(nil), relation.FromKinds...), relation.ToKinds...) {
+		entry, ok := registered.CoreEntry(kind)
+		if !ok {
+			t.Fatalf("no catalog entry for %s", kind)
+		}
+		if !gvContains(gvPlaneStrings(entry.Planes), added[0]) {
+			lacking = append(lacking, string(kind))
+		}
+	}
+	if !gvEqualStrings(lacking, []string{"resource.battery_string"}) {
+		t.Fatalf("endpoint kinds without %s = %v", added[0], lacking)
+	}
+
+	register := func(mutation map[string]json.RawMessage) ([]graph.Finding, error) {
+		t.Helper()
+		mutated := gvObject(t, before)
+		gvMutateCatalog(&vectorCase{t: t}, mutated, mutation)
+		catalog, err := graph.Decode(gvMarshal(t, mutated))
+		if err != nil {
+			t.Fatalf("decode the mutated catalog: %v", err)
+		}
+		findings, err := graph.Check(catalog, graph.AcceptedPackMetadata())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return findings, graph.Validate(catalog, graph.AcceptedPackMetadata())
+	}
+
+	findings, err := register(input.Mutations[0])
+	if got := semreg.ErrorIdentifier(err); got != semreg.MembershipMissing {
+		t.Fatalf("registration = %v, want %s", err, semreg.MembershipMissing)
+	}
+	if len(findings) != 1 || findings[0].Rule != "CAT-4" || findings[0].Clause != "PLN-5" ||
+		findings[0].ID != semreg.MembershipMissing || findings[0].Entry != ref.String() ||
+		!strings.Contains(findings[0].Detail, "not admitted by kind resource.battery_string ") {
+		t.Fatalf("findings = %v", findings)
+	}
+
+	// State is unchanged: the committed copy, the registered catalog and the
+	// relation's planes. The valid relation is still admitted.
+	committed, err := os.ReadFile(gvCatalogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := gvEmbedded(t)
+	afterPlanes, ok := after.PlanesOf(ref)
+	if !bytes.Equal(committed, before) || !bytes.Equal(after.Bytes(), before) ||
+		after.Digest() != graph.PinnedDigest || !ok || !reflect.DeepEqual(afterPlanes, planes) {
+		t.Fatalf("the refused registration changed the catalog: digest %s, planes %v", after.Digest(), afterPlanes)
+	}
+	if err := graph.Validate(after, graph.AcceptedPackMetadata()); err != nil {
+		t.Fatalf("registration of the valid relation = %v", err)
+	}
+	if _, err := graph.Enforced(storage.New()); err != nil {
+		t.Fatalf("graph-enforced storage registry = %v", err)
+	}
+
+	admitted := json.RawMessage(`{"ref":{"owner":{"kind":"pack","pack":{"id":"helianthus.pack.pv","version":"1.0.0"}},` +
+		`"id":"pv.relation.array_string","version":"1.0.0"},"planes":["physical","energy"]}`)
+	if findings, err := register(map[string]json.RawMessage{"set_planes": admitted}); err != nil || len(findings) != 0 {
+		t.Fatalf("a relation whose endpoints admit the plane = %v, %v", findings, err)
 	}
 }
 

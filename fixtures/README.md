@@ -471,8 +471,14 @@ fixture creates no resource, relation instance, membership record, route or
 authority.
 
 [`v1/graph-acceptance-vectors.json`](v1/graph-acceptance-vectors.json) is the
-`helianthus.semantic.graph.acceptance/v1` document copied byte for byte from the
-merged [catalog events and string relation](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/517).
+`helianthus.semantic.graph.acceptance/v1` document copied byte for byte from
+`api/v1/graph-acceptance-vectors.json` of
+`Project-Helianthus/helianthus-docs-semantic` as merged by
+[helianthus-docs-semantic #527](https://github.com/Project-Helianthus/helianthus-docs-semantic/pull/527).
+That revision corrects `G-NEG-CAT-2`: it adds the energy plane to
+`storage.relation.pack_string`, which the battery string kind does not admit.
+Its SHA-256 is
+`0579bd4ee763acafb1ef8a237d2eee041600213e218d0d4de67c61565ebc7cde`.
 `TestGraphAcceptanceVectorsPin` in `semreg/v1/graph` checks the fixture
 digest. The document records the catalog digest of the pinned catalog copy.
 The active graph vectors use the synchronized digest in the header and lens
