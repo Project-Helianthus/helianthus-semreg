@@ -463,6 +463,13 @@ func (s *ScopedInput) CaptureGroups(ctx context.Context, filters []driver.Filter
 		}
 		result.Groups[i] = driver.CapturedGroup{SemanticCut: cut, Findings: view.Cut.Findings()}
 	}
+	// Other captures can evict a retained cut while the result is being
+	// copied. Check retention before handing these references to the caller.
+	for _, view := range views {
+		if err := s.checkViewRetention(ctx, view); err != nil {
+			return driver.GroupedCapture{}, conflict(view.Ref.CutID, err)
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return driver.GroupedCapture{}, err
 	}

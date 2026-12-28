@@ -122,6 +122,7 @@ type Service struct {
 	history        []histRec
 	waiters        []chan struct{}
 	views          map[string]*View
+	groupedViews   map[v1.Digest]map[string]groupedView
 	unfilteredByID map[v1.Digest]*View
 	lastByID       map[v1.Digest]*View
 	keysByID       map[v1.Digest][]string
@@ -581,11 +582,13 @@ func (s *Service) remember(view *View) (View, error) {
 	s.newest = id
 	if previous != id && len(s.keysByID) >= graph.MaxRetainedCuts {
 		s.releaseEvictedSessionBodiesLocked()
+		s.pruneGroupedViewsLocked()
 	}
 	key := viewKey(view.Ref)
 	prior := s.views[key]
 	if recreated {
 		s.releaseSessionBodiesLocked(id)
+		delete(s.groupedViews, id)
 		fresh := s.takeSeq()
 		bumped := map[*View]struct{}{}
 		bump := func(stored *View) {
@@ -686,7 +689,11 @@ func (s *Service) remember(view *View) (View, error) {
 		s.lastByID[id] = prior
 		return serveView(&pin), nil
 	}
-	view.seq = s.takeSeq()
+	if grouped, ok := s.groupedViewLocked(key); ok {
+		view.seq = grouped.seq
+	} else {
+		view.seq = s.takeSeq()
+	}
 	s.views[key] = view
 	s.keysByID[id] = append(s.keysByID[id], key)
 	s.lastByID[id] = view
@@ -1096,6 +1103,7 @@ func (s *Service) pruneExpiredLocked(now time.Time) {
 // so a later conflict can still name the expiry.
 func (s *Service) dropCutLocked(id v1.Digest) {
 	s.releaseSessionBodiesLocked(id)
+	delete(s.groupedViews, id)
 	for _, key := range s.keysByID[id] {
 		delete(s.views, key)
 	}
@@ -1324,10 +1332,13 @@ func (s *Service) Lookup(ctx context.Context, ref graph.CutRef) (View, error) {
 		return serveView(view), nil
 	}
 	var view *View
-	if idOnly(ref) {
+	var key string
+	byID := idOnly(ref)
+	if byID {
 		view = s.unfilteredByID[ref.CutID]
 	} else {
-		view = s.views[viewKey(ref)]
+		key = viewKey(ref)
+		view = s.views[key]
 	}
 	kept := s.retained(ref.CutID)
 	if view != nil && kept && view.Ref.CutID == ref.CutID {
@@ -1336,6 +1347,11 @@ func (s *Service) Lookup(ctx context.Context, ref graph.CutRef) (View, error) {
 	}
 	if !kept {
 		s.dropCutLocked(ref.CutID)
+	}
+	if !byID {
+		if grouped, ok := s.groupedViewLocked(key); ok {
+			return grouped, nil
+		}
 	}
 	return View{}, s.conflict(ref.CutID)
 }

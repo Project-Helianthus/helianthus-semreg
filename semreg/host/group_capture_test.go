@@ -2,9 +2,11 @@ package host
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
@@ -124,6 +126,78 @@ func TestSiteCaptureGroupsKeepsCollidingAssetsSeparate(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(lens.Cut, group.Ref) || len(lens.Resources) != 1 ||
 			lens.Resources[0].AssetID != group.Snapshots[0].AssetID {
 			t.Fatalf("session group lens = %+v, %v", lens, err)
+		}
+	}
+}
+
+func TestSiteCaptureGroupsRetainsEveryGroup(t *testing.T) {
+	ctx := context.Background()
+	clock := newFixedClock(baseTime)
+	factory := newSynthFactory(clock)
+	cfg := Config{InstallationKey: "installation.groups", BridgeID: "bridge.groups", StateDir: t.TempDir(), Clock: clock, Calendar: ptr("UTC")}
+	const groupCount = graph.MaxRetainedCuts + 2
+	for i := 0; i < groupCount; i++ {
+		name := driver.InstanceKey(fmt.Sprintf("source.group%d", i))
+		cfg.Instances = append(cfg.Instances, InstanceConfig{Kind: kindConsumer, Instance: name, Enabled: true, Options: options(kindConsumer)})
+	}
+	site := openStarted(t, cfg, factory)
+	defer site.Close(ctx)
+	for _, instance := range cfg.Instances {
+		name := string(instance.Instance)
+		publishCutResources(t, ctx, factory.started[name].session, []v1.SourceDescriptor{{
+			ProtocolID: "protocol.test", ProfileID: "profile.test", ProfileVersion: "1",
+			RegistryEvidence: evidenceOf(name), StartedAt: timePoint(clock.Now()), State: v1.SourceCurrent, Revision: "1",
+		}}, cutEquipment(name))
+	}
+	input := factory.started[string(cfg.Instances[0].Instance)].session.SemanticInput()
+	reader := site.Tree().SemanticInput(driver.Filter{})
+	single, err := reader.Capture(ctx, driver.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var filters []driver.Filter
+	for _, member := range single.Ref.Members {
+		if member.AssetID != "asset:installation" {
+			filters = append(filters, driver.Filter{Assets: []v1.AssetID{member.AssetID}})
+		}
+	}
+	if len(filters) != groupCount {
+		t.Fatalf("got %d published groups, want %d", len(filters), groupCount)
+	}
+	clock.set(clock.Now().Add(time.Second))
+	grouped, err := input.(driver.GroupedSemanticInput).CaptureGroups(ctx, filters)
+	if err != nil || len(grouped.Groups) != groupCount {
+		t.Fatalf("grouped capture returned %d groups, err %v", len(grouped.Groups), err)
+	}
+	ids := make(map[v1.Digest]bool)
+	for i, group := range grouped.Groups {
+		ids[group.Ref.CutID] = true
+		if len(group.Snapshots) != 1 || len(group.Snapshots[0].Resources) != 1 {
+			t.Fatalf("group %d lost its snapshot or resource", i)
+		}
+		request := lensRequest()
+		request.Entry = graph.EntryPoint{Kind: graph.EntryResource, Resource: group.Snapshots[0].Resources[0].ResourceID}
+		lens, err := input.RetrieveLens(ctx, group.Ref, request)
+		if err != nil || !reflect.DeepEqual(lens.Cut, group.Ref) || len(lens.Resources) != 1 ||
+			lens.Resources[0].AssetID != filters[i].Assets[0] {
+			t.Errorf("group %d lens immediately after capture = %+v, %v", i, lens, err)
+		}
+	}
+	if len(ids) != groupCount {
+		t.Fatalf("got %d distinct cuts, want %d", len(ids), groupCount)
+	}
+	request := lensRequest()
+	request.Entry = graph.EntryPoint{Kind: graph.EntryResource, Resource: grouped.Groups[0].Snapshots[0].Resources[0].ResourceID}
+	if lens, err := reader.RetrieveLens(ctx, single.Ref, request); err != nil || !reflect.DeepEqual(lens.Cut, single.Ref) {
+		t.Fatalf("grouped capture displaced the other reader's cut: %+v, %v", lens.Cut, err)
+	}
+	if _, err := reader.Capture(ctx, driver.Filter{}); err != nil {
+		t.Fatal(err)
+	}
+	clock.set(clock.Now().Add(graph.CutRetention))
+	for i, group := range grouped.Groups {
+		if _, err := input.RetrieveLens(ctx, group.Ref, request); v1.ErrorIdentifier(err) != v1.RevisionConflict {
+			t.Errorf("group %d lens after retention expired: %v", i, err)
 		}
 	}
 }

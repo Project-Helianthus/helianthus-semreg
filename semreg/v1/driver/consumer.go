@@ -111,7 +111,8 @@ type SemanticInput interface {
 // Repeated filters yield separate groups, and an empty list reads nothing.
 // A scope violation or cancellation returns no grouped result. Continuous
 // publication does not cause recapture. Subsequent lens reads use a group's
-// full Ref on the same input under the ordinary cut retention rules.
+// full Ref on the same input. The first group's cut supplies the retention
+// slot for the entire result under the ordinary cut retention rules.
 type GroupedSemanticInput interface {
 	SemanticInput
 	CaptureGroups(context.Context, []Filter) (GroupedCapture, error)
