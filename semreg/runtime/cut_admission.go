@@ -29,7 +29,8 @@ func (h *hostCuts) HoldCut(expected tree.CutCondition) (func(), error) {
 
 // committedCutLocked is the identifier a capture of the scope would have now. It
 // reads the committed snapshot identifiers only, so it neither copies a snapshot
-// nor retains a cut.
+// nor retains a cut. A scope with more snapshots than one cut reads has no cut,
+// so it has no identifier either.
 func (s *Service) committedCutLocked(scope driver.Filter) (v1.Digest, error) {
 	members := []graph.CutMember{}
 	for asset, kernel := range s.kernels {
@@ -39,6 +40,9 @@ func (s *Service) committedCutLocked(scope driver.Filter) (v1.Digest, error) {
 		if id := kernel.CurrentID(); id != "" {
 			members = append(members, graph.CutMember{AssetID: asset, SnapshotID: id})
 		}
+	}
+	if len(members) > graph.MaxCutMembers {
+		return "", &v1.Error{ID: v1.BoundsExceeded, Detail: fmt.Sprintf("runtime: the scope has more than %d member snapshots", graph.MaxCutMembers)}
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].AssetID < members[j].AssetID })
 	return v1.DigestRecord(committedCut{Contract: graph.CutContract, Members: members})
