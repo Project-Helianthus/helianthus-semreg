@@ -365,6 +365,7 @@ type ScopedInput struct {
 }
 
 var _ driver.SemanticInput = (*ScopedInput)(nil)
+var _ driver.GroupedSemanticInput = (*ScopedInput)(nil)
 
 // SemanticInput returns the scoped semantic input of a session with the scope.
 func (t *Tree) SemanticInput(scope driver.Filter) *ScopedInput {
@@ -415,6 +416,57 @@ func (s *ScopedInput) Capture(ctx context.Context, filter driver.Filter) (driver
 		return driver.SemanticCut{}, err
 	}
 	return semanticCutOf(held)
+}
+
+// CaptureGroups narrows every group before asking the cut source for one
+// shared capture. Cut sources may provide grouped capture independently of
+// their ordinary reads.
+func (s *ScopedInput) CaptureGroups(ctx context.Context, filters []driver.Filter) (driver.GroupedCapture, error) {
+	if err := ctx.Err(); err != nil {
+		return driver.GroupedCapture{}, err
+	}
+	result := driver.GroupedCapture{Groups: make([]driver.CapturedGroup, len(filters))}
+	if len(filters) == 0 {
+		return result, nil
+	}
+	effective := make([]driver.Filter, len(filters))
+	for i, filter := range filters {
+		narrowed, err := s.narrow(filter)
+		if err != nil {
+			return driver.GroupedCapture{}, err
+		}
+		effective[i] = narrowed
+	}
+	source, ok := s.tree.cfg.Cuts.(interface {
+		CaptureGroupViews(context.Context, []driver.Filter) ([]CutView, error)
+	})
+	if !ok {
+		return driver.GroupedCapture{}, errors.New("tree: cut source does not support grouped capture")
+	}
+	views, err := source.CaptureGroupViews(ctx, effective)
+	if err != nil {
+		return driver.GroupedCapture{}, err
+	}
+	first := views[0]
+	result.Cursor, result.Catalog, result.Evaluation = first.Cursor, first.Catalog.Digest(), first.Evaluation
+	s.expire(ctx)
+	for i, view := range views {
+		if err := ctx.Err(); err != nil {
+			return driver.GroupedCapture{}, err
+		}
+		cut, err := semanticCutOf(view)
+		if err != nil {
+			return driver.GroupedCapture{}, err
+		}
+		if _, err := s.retainView(view); err != nil {
+			return driver.GroupedCapture{}, err
+		}
+		result.Groups[i] = driver.CapturedGroup{SemanticCut: cut, Findings: view.Cut.Findings()}
+	}
+	if err := ctx.Err(); err != nil {
+		return driver.GroupedCapture{}, err
+	}
+	return result, nil
 }
 
 func semanticCutOf(view CutView) (driver.SemanticCut, error) {

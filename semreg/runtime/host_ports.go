@@ -97,6 +97,18 @@ func (h *hostCuts) Capture(ctx context.Context, filter driver.Filter) (tree.CutV
 	}
 }
 
+func (h *hostCuts) CaptureGroupViews(ctx context.Context, filters []driver.Filter) ([]tree.CutView, error) {
+	views, err := h.svc.captureGroupViews(ctx, filters)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tree.CutView, len(views))
+	for i, view := range views {
+		out[i] = h.viewOf(view)
+	}
+	return out, nil
+}
+
 func cloneResolution(r identity.Resolution) identity.Resolution {
 	r.Resources = cloneOf(r.Resources)
 	for i := range r.Resources {
@@ -306,6 +318,7 @@ type hostInput struct {
 }
 
 var _ driver.SemanticInput = (*hostInput)(nil)
+var _ driver.GroupedSemanticInput = (*hostInput)(nil)
 
 func (h *hostInput) Capture(ctx context.Context, filter driver.Filter) (driver.SemanticCut, error) {
 	var sink captureSink
@@ -333,6 +346,12 @@ func (h *hostInput) Capture(ctx context.Context, filter driver.Filter) (driver.S
 	h.captured = &cursor
 	h.mu.Unlock()
 	return cut, nil
+}
+
+// CaptureGroups forwards scoped group reads. The session's single-capture pin
+// and implicit resume cursor still belong to its last ordinary Capture.
+func (h *hostInput) CaptureGroups(ctx context.Context, filters []driver.Filter) (driver.GroupedCapture, error) {
+	return h.scoped.CaptureGroups(ctx, filters)
 }
 
 // Resume returns the commits after the cursor. The zero cursor stands for the

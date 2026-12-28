@@ -105,6 +105,34 @@ type SemanticInput interface {
 	SumMembers(context.Context, graph.CutRef, graph.LensRequest, v1.DefinitionRef, v1.ResourceID) (graph.MemberSum, error)
 }
 
+// GroupedSemanticInput is an optional capability on a host's SemanticInput.
+// CaptureGroups freezes the host once and assembles each authorized filter
+// independently in request order. An empty filter uses the input's scope.
+// Repeated filters yield separate groups, and an empty list reads nothing.
+// A scope violation or cancellation returns no grouped result. Continuous
+// publication does not cause recapture. Subsequent lens reads use a group's
+// full Ref on the same input under the ordinary cut retention rules.
+type GroupedSemanticInput interface {
+	SemanticInput
+	CaptureGroups(context.Context, []Filter) (GroupedCapture, error)
+}
+
+// GroupedCapture carries the common commit position and evaluation inputs for
+// all groups. An empty request yields no groups and zero capture metadata.
+type GroupedCapture struct {
+	Cursor     Cursor
+	Catalog    v1.Digest
+	Evaluation v1.EvaluationContext
+	Groups     []CapturedGroup
+}
+
+// CapturedGroup is one independent cut, with its graph findings and detached
+// semantic output. Its reference carries the member and omission vectors.
+type CapturedGroup struct {
+	SemanticCut
+	Findings []graph.CutFinding
+}
+
 // InputRef names one input of a derived value: the captured cut, the foreign
 // subject, its candidate and the exact revision.
 type InputRef struct {
