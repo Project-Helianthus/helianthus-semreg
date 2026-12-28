@@ -59,7 +59,8 @@ func (b *TypedMethod) Invoke(ctx context.Context, cut *TreeCut, input []byte) (O
 
 // InvokeExpecting is Invoke on the condition that the expected cut is still the
 // committed one when the call is admitted. Otherwise it returns
-// ErrCutCondition and the driver is not called.
+// ErrCutCondition and the driver is not called. A context that ended by then
+// refuses the call too, with the context's error.
 func (b *TypedMethod) InvokeExpecting(ctx context.Context, cut *TreeCut, input []byte, expected CutCondition) (Outcome, error) {
 	return b.invoke(ctx, cut, input, &expected)
 }
@@ -122,19 +123,23 @@ type nativeInvocation struct {
 }
 
 // beginNative checks the exact registration and enrolls a typed callback's
-// cancel function under the same lock used to withdraw that registration.
-func (r *Registry) beginNative(prepared *preparedCall, cancel context.CancelFunc) (nativeInvocation, methodRecord) {
+// cancel function under the same lock used to withdraw that registration. The
+// caller's end is checked last, after every wait for a lock.
+func (r *Registry) beginNative(prepared *preparedCall, end *callerEnd, cancel context.CancelFunc) (nativeInvocation, methodRecord, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	m := r.methods[string(prepared.method)]
 	if m == nil {
-		return nativeInvocation{}, methodRecord{}
+		return nativeInvocation{}, methodRecord{}, false
 	}
 	if !m.matches(prepared.native.registration) {
-		return nativeInvocation{}, *m
+		return nativeInvocation{}, *m, false
+	}
+	if end.reached() {
+		return nativeInvocation{}, methodRecord{}, true
 	}
 	if !prepared.native.typed {
-		return nativeInvocation{call: m.call, finish: func() {}}, methodRecord{}
+		return nativeInvocation{call: m.call, finish: func() {}}, methodRecord{}, false
 	}
 	if m.runningTyped == nil {
 		m.runningTyped = make(map[*context.CancelFunc]struct{})
@@ -144,22 +149,36 @@ func (r *Registry) beginNative(prepared *preparedCall, cancel context.CancelFunc
 		r.mu.Lock()
 		delete(m.runningTyped, &cancel)
 		r.mu.Unlock()
-	}}, methodRecord{}
+	}}, methodRecord{}, false
 }
 
 func (t *Tree) callNative(ctx context.Context, prepared *preparedCall, expected *CutCondition) (Outcome, error) {
 	// Manual callbacks receive the caller's context and decide how to handle cancellation.
+	// Under a cut condition, a context that ended before admission refuses the call.
 	// The caller's context is only used outside the admission locks.
+	caller := ctx
+	var end *callerEnd
+	if expected != nil {
+		end = endOf(caller)
+	}
 	var callerErr error
 	var cancel context.CancelFunc
 	if prepared.native.typed {
 		callerErr = ctx.Err()
-		ctx, cancel = context.WithCancel(ctx)
+		// A fence cancels under the registry lock. Canceling a context calls
+		// methods of its parent, so the parent of the canceled one is a context
+		// of our own and not the caller's.
+		parent, release := context.WithCancel(ctx)
+		defer release()
+		ctx, cancel = context.WithCancel(parent)
 		defer cancel()
 	}
-	admitted, err := t.admitNative(prepared, expected, callerErr, cancel)
+	admitted, err := t.admitNative(prepared, expected, callerErr, end, cancel)
 	if err != nil {
 		return Outcome{}, err
+	}
+	if admitted.ended {
+		return Outcome{}, endError(caller)
 	}
 	if admitted.invoke.call == nil {
 		return Outcome{}, t.nativeMethodUnavailable(prepared.method, admitted.live)

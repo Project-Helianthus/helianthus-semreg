@@ -3,11 +3,14 @@ package tree_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
 	semreg "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -333,19 +336,347 @@ func TestConditionalNativeCallKeepsCancellationRules(t *testing.T) {
 	w.cuts.held = nil
 	w.owner.counts.check(t, methodCounts{})
 
-	// A manual callback decides about cancellation itself, but only once the
-	// condition admitted it.
+	// A stale claim is reported as such. A valid one does not admit a manual
+	// call whose context has ended, and the handle stays usable.
 	prepared := w.prepare()
 	stale := tree.CutCondition{CutID: evidence("another cut").Digest}
 	if _, err := w.tree.Call(canceled, prepared, tree.CallOptions{ExpectedCut: &stale}); !errors.Is(err, tree.ErrCutCondition) {
 		t.Fatalf("canceled manual call under a stale claim = %v", err)
 	}
 	w.owner.counts.check(t, methodCounts{})
-	if _, err := w.tree.Call(canceled, prepared, tree.CallOptions{ExpectedCut: &w.claim}); err != nil {
+	if receipt, err := w.tree.Call(canceled, prepared, tree.CallOptions{ExpectedCut: &w.claim}); !errors.Is(err, context.Canceled) || receipt != (tree.Receipt{}) {
+		t.Fatalf("canceled manual call = %+v, %v", receipt, err)
+	}
+	w.owner.counts.check(t, methodCounts{})
+	if _, err := w.tree.Call(ctx, prepared, tree.CallOptions{ExpectedCut: &w.claim}); err != nil {
 		t.Fatal(err)
 	}
 	w.owner.counts.check(t, methodCounts{manualCalls: 1, manualSends: 1})
 	if w.cuts.holds != w.cuts.releases {
 		t.Fatalf("holds %d, releases %d", w.cuts.holds, w.cuts.releases)
+	}
+}
+
+// conditional calls one form under the world's claim. A prepared handle is used
+// by the manual form only.
+func (w *admissionWorld) conditional(caller context.Context, form string, prepared tree.Prepared) (tree.ReceiptID, error) {
+	if form == "typed" {
+		outcome, err := w.typed.InvokeExpecting(caller, w.cut, []byte("typed:value"), w.claim)
+		if outcome.Native != nil && err != nil {
+			w.t.Errorf("refused typed call has the outcome %+v", outcome)
+		}
+		return outcome.Receipt, err
+	}
+	receipt, err := w.tree.Call(caller, prepared, tree.CallOptions{ExpectedCut: &w.claim})
+	return receipt.ID, err
+}
+
+// refusedAtEnd checks a refusal before admission, and that the same handle and
+// claim then admit exactly one call.
+func (w *admissionWorld) refusedAtEnd(form string, prepared tree.Prepared, receipt tree.ReceiptID, err, want error) {
+	w.t.Helper()
+	if !errors.Is(err, want) || errors.Is(err, tree.ErrCutCondition) || receipt != "" {
+		w.t.Fatalf("ended call = receipt %q, %v, want %v", receipt, err, want)
+	}
+	w.owner.counts.check(w.t, methodCounts{})
+	if got := w.receipts(); got != "[]" {
+		w.t.Fatalf("receipts = %s", got)
+	}
+	if w.cuts.holds != 1 || w.cuts.releases != 1 {
+		w.t.Fatalf("holds %d, releases %d", w.cuts.holds, w.cuts.releases)
+	}
+	if got := w.claimOf(driver.Filter{}); got.CutID != w.claim.CutID {
+		w.t.Fatalf("the cut changed: %s -> %s", w.claim.CutID, got.CutID)
+	}
+	w.cuts.before, w.cuts.held = nil, nil
+	if _, err := w.conditional(ctx, form, prepared); err != nil {
+		w.t.Fatal(err)
+	}
+	counts := methodCounts{typedCalls: 1, typedSends: 1}
+	if form == "manual" {
+		counts = methodCounts{manualCalls: 1, manualSends: 1}
+		if _, err := w.conditional(ctx, form, prepared); !errors.Is(err, tree.ErrUsed) {
+			w.t.Fatalf("second call = %v", err)
+		}
+	}
+	w.owner.counts.check(w.t, counts)
+}
+
+// callerEnds are the ways a live caller context ends during a wait.
+var callerEnds = []struct {
+	name string
+	want error
+	open func() (context.Context, context.CancelFunc)
+	end  func(context.CancelFunc)
+}{
+	{"canceled", context.Canceled, func() (context.Context, context.CancelFunc) { return context.WithCancel(ctx) }, func(cancel context.CancelFunc) { cancel() }},
+	{"expired", context.DeadlineExceeded, func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, 50*time.Millisecond)
+	}, func(context.CancelFunc) {}},
+}
+
+func eachEndAndForm(t *testing.T, run func(t *testing.T, w *admissionWorld, form string, caller context.Context, end func(), want error)) {
+	for _, tc := range callerEnds {
+		for _, form := range []string{"typed", "manual"} {
+			t.Run(tc.name+"/"+form, func(t *testing.T) {
+				w := newAdmissionWorld(t)
+				caller, cancel := tc.open()
+				defer cancel()
+				run(t, w, form, caller, func() {
+					tc.end(cancel)
+					<-caller.Done()
+				}, tc.want)
+			})
+		}
+	}
+}
+
+// The caller ends while the call waits for the commit lock. The cut is the
+// claimed one before and after the wait.
+func TestConditionalNativeCallRefusesACallerThatEndedInHoldCut(t *testing.T) {
+	eachEndAndForm(t, func(t *testing.T, w *admissionWorld, form string, caller context.Context, end func(), want error) {
+		prepared := w.prepare()
+		waiting := make(chan struct{})
+		w.cuts.before = func() { close(waiting) }
+		w.cuts.commits.Lock()
+		var receipt tree.ReceiptID
+		var err error
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			receipt, err = w.conditional(caller, form, prepared)
+		}()
+		<-waiting
+		end()
+		w.cuts.commits.Unlock()
+		<-finished
+		w.refusedAtEnd(form, prepared, receipt, err, want)
+	})
+}
+
+// The caller ends while the call, with its cut already verified, waits for the
+// registry. Only a check made under the registry lock sees that.
+func TestConditionalNativeCallRefusesACallerThatEndedAtTheRegistry(t *testing.T) {
+	eachEndAndForm(t, func(t *testing.T, w *admissionWorld, form string, caller context.Context, end func(), want error) {
+		prepared := w.prepare()
+		registry := (*sync.Mutex)(unsafe.Pointer(reflect.ValueOf(w.tree.Registry).Elem().FieldByName("mu").UnsafeAddr()))
+		held := make(chan struct{})
+		w.cuts.held = func() {
+			registry.Lock()
+			close(held)
+		}
+		var receipt tree.ReceiptID
+		var err error
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			receipt, err = w.conditional(caller, form, prepared)
+		}()
+		<-held
+		time.Sleep(20 * time.Millisecond) // lets the call reach the registry lock
+		end()
+		registry.Unlock()
+		<-finished
+		w.refusedAtEnd(form, prepared, receipt, err, want)
+	})
+}
+
+// lateTimer is a context whose deadline has passed and whose timer has not fired.
+type lateTimer struct{ context.Context }
+
+func (lateTimer) Deadline() (time.Time, bool) { return time.Now().Add(-time.Second), true }
+
+func TestConditionalNativeCallComparesTheDeadlineItself(t *testing.T) {
+	for _, form := range []string{"typed", "manual"} {
+		t.Run(form, func(t *testing.T) {
+			w := newAdmissionWorld(t)
+			prepared := w.prepare()
+			receipt, err := w.conditional(lateTimer{ctx}, form, prepared)
+			w.refusedAtEnd(form, prepared, receipt, err, context.DeadlineExceeded)
+		})
+	}
+}
+
+// reentrantContext uses the registry and the commit lock in every method, so a
+// method called under one of them would not return.
+type reentrantContext struct {
+	context.Context
+	use func()
+}
+
+func (c reentrantContext) Deadline() (time.Time, bool) { c.use(); return c.Context.Deadline() }
+func (c reentrantContext) Done() <-chan struct{}       { c.use(); return c.Context.Done() }
+func (c reentrantContext) Err() error                  { c.use(); return c.Context.Err() }
+func (c reentrantContext) Value(key any) any           { c.use(); return c.Context.Value(key) }
+
+func TestConditionalNativeCallUsesTheCallerContextOutsideLocks(t *testing.T) {
+	for _, form := range []string{"typed", "manual"} {
+		for _, end := range []string{"admitted", "ended", "fenced"} {
+			if form == "manual" && end == "fenced" {
+				continue // a fence cancels typed callbacks only
+			}
+			t.Run(form+"/"+end, func(t *testing.T) {
+				w := newAdmissionWorld(t)
+				inner, cancel := context.WithTimeout(ctx, time.Minute)
+				defer cancel()
+				caller := reentrantContext{Context: inner, use: func() {
+					w.cuts.commits.Lock()
+					defer w.cuts.commits.Unlock()
+					w.tree.Registry.Position()
+					// An unknown handle takes and releases the tree lock.
+					_, _ = w.tree.Call(ctx, tree.Prepared{ID: "unknown"}, tree.CallOptions{})
+				}}
+				prepared := w.prepare()
+				want := error(nil)
+				switch end {
+				case "ended":
+					w.cuts.held, want = cancel, context.Canceled
+				case "fenced":
+					// The fence arrives while the typed callback runs.
+					w.reserve("kind_a", "ns_a", "inst.2")
+					peer := w.bind("ns_a", "inst.2", 1)
+					call := func(callCtx context.Context, _ []byte) ([]byte, error) {
+						w.life.fence(tree.InstanceRef{Driver: "kind_a", Instance: "inst.2"}, 1, "stopped")
+						return nil, callCtx.Err()
+					}
+					if err := peer.MethodWithTypedBinding(peer.Root(), w.spec, call, driver.TypedCallBinding{Schema: typedSchema, Call: call}); err != nil {
+						t.Fatal(err)
+					}
+					method := nativeRef(t, "ns_a", mustPath(t, peer.Root()), tree.KeywordMethods, string(w.spec.Local))
+					w.typed = bindTyped(t, w.tree, method, w.spec.Scope, typedSchema)
+					w.cut = w.capture()
+				}
+				finished := make(chan struct{})
+				go func() {
+					defer close(finished)
+					if end == "fenced" {
+						outcome, err := w.typed.InvokeExpecting(caller, w.cut, nil, w.claim)
+						if err != nil || outcome.Error != context.Canceled.Error() {
+							t.Errorf("fenced call = %+v, %v", outcome, err)
+						}
+						return
+					}
+					if _, err := w.conditional(caller, form, prepared); !errors.Is(err, want) {
+						t.Errorf("call = %v, want %v", err, want)
+					}
+				}()
+				select {
+				case <-finished:
+				case <-time.After(10 * time.Second):
+					t.Fatal("a context method was called under an internal lock")
+				}
+			})
+		}
+	}
+}
+
+// Two typed callbacks run when a first fence arrives, and every method of their
+// callers' contexts blocks from then on. A second fence of the same generation
+// returns only when no callback has a live context.
+func TestRepeatedFenceLeavesNoTypedCallbackLive(t *testing.T) {
+	w := newAdmissionWorld(t)
+	w.reserve("kind_a", "ns_a", "inst.2")
+	peer := w.bind("ns_a", "inst.2", 1)
+	running := make(chan context.Context, 2)
+	finish := make(chan struct{})
+	call := func(callCtx context.Context, _ []byte) ([]byte, error) {
+		running <- callCtx
+		<-finish
+		return nil, callCtx.Err()
+	}
+	if err := peer.MethodWithTypedBinding(peer.Root(), w.spec, call, driver.TypedCallBinding{Schema: typedSchema, Call: call}); err != nil {
+		t.Fatal(err)
+	}
+	method := nativeRef(t, "ns_a", mustPath(t, peer.Root()), tree.KeywordMethods, string(w.spec.Local))
+	typed := bindTyped(t, w.tree, method, w.spec.Scope, typedSchema)
+	cut := w.capture()
+
+	var fencing atomic.Bool
+	var once sync.Once
+	paused, resume := make(chan struct{}), make(chan struct{})
+	inner, cancel := context.WithCancel(ctx)
+	defer cancel()
+	caller := reentrantContext{Context: inner, use: func() {
+		if fencing.Load() {
+			once.Do(func() { close(paused) })
+			<-resume
+		}
+	}}
+	var calls sync.WaitGroup
+	for range 2 {
+		calls.Add(1)
+		go func() {
+			defer calls.Done()
+			outcome, err := typed.Invoke(caller, cut, nil)
+			if err != nil || outcome.Error != context.Canceled.Error() {
+				t.Errorf("fenced call = %+v, %v", outcome, err)
+			}
+		}()
+	}
+	callbacks := []context.Context{<-running, <-running}
+
+	fencing.Store(true)
+	fence := tree.Fence{Instance: tree.InstanceRef{Driver: "kind_a", Instance: "inst.2"}, Generation: 1}
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		w.tree.Registry.Fence(fence)
+	}()
+	select {
+	case <-paused:
+		t.Error("the fence called a method of a caller's context")
+	case <-first:
+	}
+	w.tree.Registry.Fence(fence)
+	for i, callCtx := range callbacks {
+		select {
+		case <-callCtx.Done():
+		default:
+			t.Errorf("callback %d has a live context after the second fence returned", i)
+		}
+	}
+	close(resume)
+	<-first
+	close(finish)
+	calls.Wait()
+}
+
+// The callback fails with the caller's own errors after it was admitted. That is
+// an outcome of the call and not a refusal.
+func TestConditionalNativeCallKeepsCallbackFailuresApart(t *testing.T) {
+	for _, failure := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			w := newAdmissionWorld(t)
+			calls := 0
+			call := func(context.Context, []byte) ([]byte, error) {
+				calls++
+				return []byte("sent"), failure
+			}
+			w.reserve("kind_a", "ns_a", "inst.2")
+			peer := w.bind("ns_a", "inst.2", 1)
+			if err := peer.MethodWithTypedBinding(peer.Root(), w.spec, call, driver.TypedCallBinding{Schema: typedSchema, Call: call}); err != nil {
+				t.Fatal(err)
+			}
+			w.method = nativeRef(t, "ns_a", mustPath(t, peer.Root()), tree.KeywordMethods, string(w.spec.Local))
+			w.typed = bindTyped(t, w.tree, w.method, w.spec.Scope, typedSchema)
+			w.cut = w.capture()
+			outcome, err := w.typed.InvokeExpecting(ctx, w.cut, []byte("typed:value"), w.claim)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkNativeOutcome(t, outcome, "sent", failure.Error())
+			prepared := w.prepare()
+			receipt, err := w.tree.Call(ctx, prepared, tree.CallOptions{ExpectedCut: &w.claim})
+			if err != nil || receipt.ID == "" {
+				t.Fatalf("failed callback = %+v, %v", receipt, err)
+			}
+			if outcome, err = w.tree.Outcome(ctx, receipt.ID); err != nil {
+				t.Fatal(err)
+			}
+			checkNativeOutcome(t, outcome, "sent", failure.Error())
+			if _, err := w.tree.Call(ctx, prepared, tree.CallOptions{ExpectedCut: &w.claim}); !errors.Is(err, tree.ErrUsed) || calls != 2 {
+				t.Fatalf("second call = %v after %d callbacks", err, calls)
+			}
+		})
 	}
 }
