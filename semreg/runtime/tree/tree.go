@@ -389,7 +389,8 @@ func (t *Tree) claim(call *preparedCall) error {
 
 // Call calls a prepared method once. A semantic call without the finite
 // authority of a deadline is refused and the dispatcher is not called; the
-// tree has no call-bound path.
+// tree has no call-bound path. A native call whose expected cut is not verified
+// at admission is refused with ErrCutCondition and stays prepared.
 func (t *Tree) Call(ctx context.Context, prepared Prepared, options CallOptions) (Receipt, error) {
 	t.mu.Lock()
 	call, ok := t.prepared[prepared.ID]
@@ -402,7 +403,7 @@ func (t *Tree) Call(ctx context.Context, prepared Prepared, options CallOptions)
 		return Receipt{}, treeError(semreg.DanglingReference, "prepared call")
 	}
 	if call.native != nil {
-		outcome, err := t.callNative(ctx, call)
+		outcome, err := t.callNative(ctx, call, options.ExpectedCut)
 		if err != nil {
 			return Receipt{}, err
 		}
@@ -411,6 +412,9 @@ func (t *Tree) Call(ctx context.Context, prepared Prepared, options CallOptions)
 		t.receipts[call.cut] = append(t.receipts[call.cut], outcome.Receipt)
 		t.mu.Unlock()
 		return Receipt{ID: outcome.Receipt, Method: call.method}, nil
+	}
+	if options.ExpectedCut != nil {
+		return Receipt{}, fmt.Errorf("%w: a semantic call takes no cut condition", ErrCutCondition)
 	}
 	if call.port.Request.Timeout <= 0 && options.Timeout <= 0 {
 		return Receipt{}, treeError(semreg.AuthorityMissing, "a prepared call needs a finite deadline")

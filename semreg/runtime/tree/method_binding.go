@@ -54,6 +54,17 @@ func (t *Tree) BindTypedMethod(method MethodRef, scope driver.ScopeID, schema dr
 // The driver validates the encoded input against its declared schema. The
 // returned native outcome is detached and has no raw receipt.
 func (b *TypedMethod) Invoke(ctx context.Context, cut *TreeCut, input []byte) (Outcome, error) {
+	return b.invoke(ctx, cut, input, nil)
+}
+
+// InvokeExpecting is Invoke on the condition that the expected cut is still the
+// committed one when the call is admitted. Otherwise it returns
+// ErrCutCondition and the driver is not called.
+func (b *TypedMethod) InvokeExpecting(ctx context.Context, cut *TreeCut, input []byte, expected CutCondition) (Outcome, error) {
+	return b.invoke(ctx, cut, input, &expected)
+}
+
+func (b *TypedMethod) invoke(ctx context.Context, cut *TreeCut, input []byte, expected *CutCondition) (Outcome, error) {
 	if b == nil || cut == nil || cut.tree != b.tree {
 		return Outcome{}, treeError(semreg.DanglingReference, "cut belongs to another tree")
 	}
@@ -66,7 +77,7 @@ func (b *TypedMethod) Invoke(ctx context.Context, cut *TreeCut, input []byte) (O
 		return Outcome{}, err
 	}
 	defer open.takeNativeInput(call)
-	return b.tree.callNative(ctx, call)
+	return b.tree.callNative(ctx, call, expected)
 }
 
 type nativePreparation struct {
@@ -106,14 +117,13 @@ func (t *Tree) nativeMethodUnavailable(method MethodRef, live methodRecord) erro
 }
 
 type nativeInvocation struct {
-	ctx    context.Context
 	call   driver.NativeMethod
 	finish func()
 }
 
-// beginNative checks the exact registration and enrolls a typed callback for
-// cancellation under the same lock used to withdraw that registration.
-func (r *Registry) beginNative(ctx context.Context, prepared *preparedCall) (nativeInvocation, methodRecord) {
+// beginNative checks the exact registration and enrolls a typed callback's
+// cancel function under the same lock used to withdraw that registration.
+func (r *Registry) beginNative(prepared *preparedCall, cancel context.CancelFunc) (nativeInvocation, methodRecord) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	m := r.methods[string(prepared.method)]
@@ -124,63 +134,45 @@ func (r *Registry) beginNative(ctx context.Context, prepared *preparedCall) (nat
 		return nativeInvocation{}, *m
 	}
 	if !prepared.native.typed {
-		return nativeInvocation{ctx: ctx, call: m.call}, methodRecord{}
+		return nativeInvocation{call: m.call, finish: func() {}}, methodRecord{}
 	}
-	ctx, cancel := context.WithCancel(ctx)
 	if m.runningTyped == nil {
 		m.runningTyped = make(map[*context.CancelFunc]struct{})
 	}
 	m.runningTyped[&cancel] = struct{}{}
-	return nativeInvocation{ctx: ctx, call: m.typed.Call, finish: func() {
-		cancel()
+	return nativeInvocation{call: m.typed.Call, finish: func() {
 		r.mu.Lock()
 		delete(m.runningTyped, &cancel)
 		r.mu.Unlock()
 	}}, methodRecord{}
 }
 
-func (t *Tree) callNative(ctx context.Context, prepared *preparedCall) (Outcome, error) {
+func (t *Tree) callNative(ctx context.Context, prepared *preparedCall, expected *CutCondition) (Outcome, error) {
 	// Manual callbacks receive the caller's context and decide how to handle cancellation.
+	// The caller's context is only used outside the admission locks.
 	var callerErr error
+	var cancel context.CancelFunc
 	if prepared.native.typed {
 		callerErr = ctx.Err()
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
 	}
-	t.mu.Lock()
-	if prepared.used {
-		t.mu.Unlock()
-		return Outcome{}, ErrUsed
+	admitted, err := t.admitNative(prepared, expected, callerErr, cancel)
+	if err != nil {
+		return Outcome{}, err
 	}
-	cut, ok := t.cuts[prepared.cut]
-	if !ok {
-		t.mu.Unlock()
-		return Outcome{}, treeError(semreg.DanglingReference, "cut is not open")
+	if admitted.invoke.call == nil {
+		return Outcome{}, t.nativeMethodUnavailable(prepared.method, admitted.live)
 	}
-	if callerErr != nil {
-		t.mu.Unlock()
-		return Outcome{}, callerErr
-	}
-	invoke, live := t.Registry.beginNative(ctx, prepared)
-	if invoke.call == nil {
-		t.mu.Unlock()
-		return Outcome{}, t.nativeMethodUnavailable(prepared.method, live)
-	}
-	prepared.used = true
-	var outcome Outcome
-	if !prepared.native.typed {
-		t.sequence++
-		outcome.Receipt = ReceiptID(fmt.Sprintf("receipt-%d", t.sequence))
-	}
-	t.mu.Unlock()
-	if invoke.finish != nil {
-		defer invoke.finish()
-	}
-	input := cut.takeNativeInput(prepared)
+	defer admitted.invoke.finish()
+	input := admitted.cut.takeNativeInput(prepared)
 	if prepared.native.typed {
-		if err := invoke.ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return Outcome{}, err
 		}
 	}
-	result, err := invoke.call(invoke.ctx, input)
+	outcome := Outcome{Receipt: admitted.receipt}
+	result, err := admitted.invoke.call(ctx, input)
 	outcome.Native = cloneBytes(result)
 	if err != nil {
 		outcome.Error = err.Error()

@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/sources"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
@@ -411,13 +414,38 @@ func TestCaptureEvaluationFollowsTheClock(t *testing.T) {
 }
 
 func TestCaptureBoundsExceeded(t *testing.T) {
-	if _, err := publishMembers(t, graph.MaxCutMembers+1); v1.ErrorIdentifier(err) != v1.BoundsExceeded {
+	svc := openService(t, newTestClock())
+	r := newAdmissionRig(t, svc)
+	if _, err := publishMembers(t, svc, graph.MaxCutMembers+1); v1.ErrorIdentifier(err) != v1.BoundsExceeded {
 		t.Fatalf("257 members: %v", err)
 	}
-	view, err := publishMembers(t, graph.MaxCutMembers)
+	// No capture of this scope exists, so the matching digest of its committed
+	// snapshots is not the identifier of a cut.
+	committed := committedCut{Contract: graph.CutContract}
+	svc.mu.Lock()
+	for asset, kernel := range svc.kernels {
+		committed.Members = append(committed.Members, graph.CutMember{AssetID: asset, SnapshotID: kernel.CurrentID()})
+	}
+	svc.mu.Unlock()
+	slices.SortFunc(committed.Members, func(a, b graph.CutMember) int { return strings.Compare(string(a.AssetID), string(b.AssetID)) })
+	id, err := v1.DigestRecord(committed)
+	if err != nil || len(committed.Members) != graph.MaxCutMembers+1 {
+		t.Fatalf("identity of %d members: %v", len(committed.Members), err)
+	}
+	r.check(tree.CutCondition{CutID: id}, false)
+	var bounds *v1.Error
+	if err := r.callTyped(tree.CutCondition{CutID: id}); !errors.As(err, &bounds) || bounds.ID != v1.BoundsExceeded {
+		t.Fatalf("condition over 257 members: %v", err)
+	}
+	r.check(r.claim("asset:member:0"), true)
+
+	svc = openService(t, newTestClock())
+	r = newAdmissionRig(t, svc)
+	view, err := publishMembers(t, svc, graph.MaxCutMembers)
 	if err != nil || len(view.Members) != graph.MaxCutMembers {
 		t.Fatalf("256 members: %v len %d", err, len(view.Members))
 	}
+	r.check(tree.CutCondition{CutID: view.Ref.CutID}, true)
 }
 
 func TestCaptureAbsentTargetCoherence(t *testing.T) {
@@ -552,9 +580,8 @@ func publishRevision(t *testing.T, session *Session, device driver.NodeRef, revi
 	})
 }
 
-func publishMembers(t *testing.T, n int) (View, error) {
+func publishMembers(t *testing.T, svc *Service, n int) (View, error) {
 	t.Helper()
-	svc := openService(t, newTestClock())
 	for i := 0; i < n; i++ {
 		name := strconv.Itoa(i)
 		session := openPlain(t, svc, "unit."+name, "asset:member:"+name, "source:member:"+name, "epoch:member:"+name, "1")
