@@ -157,6 +157,21 @@ func TestSiteOwnedCommitMoveAndExchange(t *testing.T) {
 	assertOwnedReplay(t, ctx, site, filter, beforeCursor, movedCursor, moved)
 	check(before, left, loop, right)
 
+	updated := roomInB.FactUpserts[0]
+	value := kelvin("29415")
+	updated.Value, updated.Revision = &value, "3"
+	refresh := v1.PublicationBatch{AssetID: b, SourceID: source,
+		ServiceUpserts: roomInB.ServiceUpserts, FactUpserts: []v1.FactCandidate{updated}}
+	if err := pub.Publish(ctx, refresh); err != nil {
+		t.Fatalf("publish moved service and updated observation: %v", err)
+	}
+	roomInB.FactUpserts = refresh.FactUpserts
+	moved = capture(site)
+	refreshedCursor := cursor()
+	check(moved, roomInB, loop, right)
+	assertOwnedReplay(t, ctx, site, filter, movedCursor, refreshedCursor, moved)
+	movedCursor = refreshedCursor
+
 	loopInB, gridInA := ownedArrival(t, b, source, "loop"), ownedArrival(t, a, source, "grid")
 	loopOut, gridOut := ownedDeparture(loop), ownedDeparture(right)
 	bad := combineOwnedBatches(gridOut, loopInB)

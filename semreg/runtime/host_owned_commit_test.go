@@ -13,6 +13,44 @@ import (
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 )
 
+func TestOwnedCommitUsesPublicationTimeAfterStaging(t *testing.T) {
+	ctx := context.Background()
+	state := t.TempDir()
+	rt := openOwnedRuntime(t, state, ownedOptions())
+	owner := openOwned(t, rt, ownedSource)
+	before := ownedHostCapture(t, ctx, rt)
+	staged, err := owner.Stage(ctx, ownedObservedRoom(rt, ownedHomeA, ownedSource, "room.owned", "29115", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := staged.Snapshots()[0]
+	rt.svc.clock.(*testClock).advance(time.Millisecond)
+	publicationTime, err := rt.svc.liveMono()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := staged.Commit(ctx); err != nil {
+		t.Fatalf("commit after the clock advanced: %v", err)
+	}
+	after := ownedHostCapture(t, ctx, rt)
+	if len(after.Members) != 1 || after.Members[0].EvaluateMonotonic != publicationTime ||
+		after.Members[0].SnapshotID == preview.SnapshotID {
+		t.Fatal("the committed snapshot did not use the commit-time evaluation point")
+	}
+	changes, err := rt.svc.Resume(ctx, before.Cursor, ownedFilter())
+	if err != nil || changes.Resync || changes.Cursor != after.Cursor || len(changes.Commits) != 1 ||
+		!reflect.DeepEqual(changes.Commits[0].Snapshots, after.Members) {
+		t.Fatalf("resume did not return the committed snapshot: %v, %v", changes.Cursor, err)
+	}
+	if err := rt.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openOwnedRuntime(t, state, ownedOptions())
+	if restored := ownedHostCapture(t, ctx, reopened); !reflect.DeepEqual(restored.Members, after.Members) {
+		t.Fatal("restart did not recover the commit-time snapshot")
+	}
+}
+
 func TestOwnedCommitInspectedStateIsPrivateAndFenced(t *testing.T) {
 	ctx := context.Background()
 	rt := openOwnedRuntime(t, t.TempDir(), ownedOptions())

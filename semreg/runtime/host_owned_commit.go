@@ -180,28 +180,6 @@ func ownedCollision() error {
 	return &v1.Error{ID: v1.DuplicateIdentity, Detail: "publication identity already has an owner or home"}
 }
 
-func currentOwnedRecords(snapshot v1.Snapshot) map[string]bool {
-	keys := heldPublicationRecords(snapshot)
-	for _, binding := range snapshot.Bindings {
-		keys["binding:"+string(binding.BindingID)] = binding.State == v1.BindingCurrent
-	}
-	for _, service := range snapshot.Services {
-		keys["service:"+string(service.InstanceID)] = service.Availability != v1.AvailabilityWithdrawn
-	}
-	for _, capability := range snapshot.Capabilities {
-		keys["capability:"+string(capability.InstanceID)] = capability.Availability != v1.AvailabilityWithdrawn
-	}
-	for _, retained := range snapshot.Retained {
-		keys["candidate:"+string(retained.Candidate.CandidateID)] = false
-	}
-	for _, envelope := range snapshot.Facts {
-		for _, candidate := range envelope.Candidates {
-			keys["candidate:"+string(candidate.CandidateID)] = true
-		}
-	}
-	return keys
-}
-
 // checkOwnedPlacement checks arrivals against every home's final state. A
 // former home can yield a current identity only to its own source. Its
 // non-current records remain in that kernel under their ordinary lifecycle.
@@ -209,10 +187,10 @@ func (s *Service) checkOwnedPlacement(members []ownedCommitMember) error {
 	final := make(map[v1.AssetID]map[string]bool, len(s.kernels)+len(members))
 	proposed := make(map[v1.AssetID]v1.SourceID, len(members))
 	for asset := range s.kernels {
-		final[asset] = currentOwnedRecords(s.heldLocked(asset).snapshot())
+		final[asset] = heldPublicationRecords(s.heldLocked(asset).snapshot())
 	}
 	for _, member := range members {
-		final[member.batch.AssetID] = currentOwnedRecords(member.after.snapshot())
+		final[member.batch.AssetID] = heldPublicationRecords(member.after.snapshot())
 		proposed[member.batch.AssetID] = member.batch.SourceID
 	}
 	for _, member := range members {
@@ -343,7 +321,11 @@ func (s *Service) recheckOwnedCommit(commit *OwnedCommit, mono v1.MonotonicPoint
 		if err != nil {
 			return nil, err
 		}
-		if prepared.after.rest.SnapshotID != member.after.rest.SnapshotID {
+		staged, actual := member.after.snapshot(), prepared.after.snapshot()
+		// The publication point changes the ID even when the inspected records
+		// agree. Keep comparing derived state, including retained observations.
+		actual.SnapshotID, actual.EvaluateMonotonic = staged.SnapshotID, staged.EvaluateMonotonic
+		if !reflect.DeepEqual(staged, actual) {
 			return nil, &v1.Error{ID: v1.RevisionConflict, Detail: "host publication preview changed since staging"}
 		}
 		members = append(members, prepared)
