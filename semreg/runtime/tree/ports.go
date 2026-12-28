@@ -142,7 +142,8 @@ type Input struct {
 
 // CallOptions are the options of Call. Timeout is the finite authority of a
 // semantic call that its request does not carry. ExpectedCut makes a native call
-// conditional on that cut; nil leaves the call unconditional. A semantic call
+// conditional on that cut and on a caller context that has not ended at
+// admission; nil leaves the call unconditional. A semantic call
 // states its expected revisions in its request and is refused with a cut
 // condition.
 type CallOptions struct {

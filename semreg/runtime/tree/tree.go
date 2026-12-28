@@ -390,7 +390,9 @@ func (t *Tree) claim(call *preparedCall) error {
 // Call calls a prepared method once. A semantic call without the finite
 // authority of a deadline is refused and the dispatcher is not called; the
 // tree has no call-bound path. A native call whose expected cut is not verified
-// at admission is refused with ErrCutCondition and stays prepared.
+// at admission is refused with ErrCutCondition and stays prepared. If its
+// context ended before that admission, it is refused with the context's error
+// and stays prepared too.
 func (t *Tree) Call(ctx context.Context, prepared Prepared, options CallOptions) (Receipt, error) {
 	t.mu.Lock()
 	call, ok := t.prepared[prepared.ID]

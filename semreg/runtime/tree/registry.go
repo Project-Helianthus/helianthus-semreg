@@ -211,6 +211,14 @@ func (r *Registry) Bind(ns driver.NamespaceID, instance driver.InstanceKey, gene
 // stream and typed method callbacks. The descriptors stay listed. A registration
 // from a fenced generation that arrives later is discarded.
 func (r *Registry) Fence(f Fence) {
+	// Canceling a typed callback can call methods of its caller's context, so it
+	// follows the release of the lock.
+	var ended []context.CancelFunc
+	defer func() {
+		for _, cancel := range ended {
+			cancel()
+		}
+	}()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	record := r.instances[f.Instance]
@@ -236,7 +244,7 @@ func (r *Registry) Fence(f Fence) {
 			m.withdrawn, m.call, changed = true, nil, true
 			m.typed.Call = nil
 			for cancel := range m.runningTyped {
-				(*cancel)()
+				ended = append(ended, *cancel)
 			}
 			m.runningTyped = nil
 		}

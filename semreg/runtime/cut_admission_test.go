@@ -462,3 +462,54 @@ func TestHostAnswersCutConditions(t *testing.T) {
 	r.check(home, false)
 	r.check(r.claim(), true)
 }
+
+// The caller ends while the call waits for the host's own commit lock, and the
+// unchanged cut is released afterwards.
+func TestCutConditionRefusesACallerThatEndedInTheWait(t *testing.T) {
+	for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
+		for _, form := range []string{"typed", "manual"} {
+			t.Run(want.Error()+"/"+form, func(t *testing.T) {
+				svc := openService(t, newTestClock())
+				openAdmissionHome(t, svc, admissionLeft)
+				r := newAdmissionRig(t, svc)
+				prepared, claim := r.prepare(), r.claim()
+				caller, cancel := context.WithCancel(context.Background())
+				if want == context.DeadlineExceeded {
+					caller, cancel = context.WithTimeout(context.Background(), 50*time.Millisecond)
+				}
+				defer cancel()
+				waiting := make(chan struct{})
+				r.cuts.before = func() { close(waiting) }
+				svc.mu.Lock()
+				var receipt tree.Receipt
+				var err error
+				finished := make(chan struct{})
+				go func() {
+					defer close(finished)
+					if form == "typed" {
+						_, err = r.typed.InvokeExpecting(caller, r.cut, []byte("input"), claim)
+					} else {
+						receipt, err = r.tree.Call(caller, prepared, tree.CallOptions{ExpectedCut: &claim})
+					}
+				}()
+				<-waiting
+				if want == context.Canceled {
+					cancel()
+				}
+				<-caller.Done()
+				svc.mu.Unlock()
+				<-finished
+				if !errors.Is(err, want) || receipt != (tree.Receipt{}) || r.calls.Load() != 0 {
+					t.Fatalf("ended call = %+v, %v with %d native calls", receipt, err, r.calls.Load())
+				}
+				r.cuts.before = nil
+				if now := r.claim(); now.CutID != claim.CutID {
+					t.Fatalf("the cut changed: %s -> %s", claim.CutID, now.CutID)
+				}
+				if receipt, err = r.callManual(prepared, claim); err != nil || receipt.ID == "" || r.calls.Load() != 1 {
+					t.Fatalf("call under the same cut = %+v, %v with %d native calls", receipt, err, r.calls.Load())
+				}
+			})
+		}
+	}
+}
