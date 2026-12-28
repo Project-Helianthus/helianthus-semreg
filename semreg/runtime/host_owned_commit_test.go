@@ -9,9 +9,93 @@ import (
 	"time"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/life"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/tree"
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 )
+
+func TestOwnedCommitReplayRetentionTracksEachChangedHome(t *testing.T) {
+	ctx := context.Background()
+	const stableHome, otherHome v1.AssetID = "asset:owned-c", "asset:owned-d"
+	options := ownedOptions()
+	options.HostPublicationGrants[0].Assets = append(options.HostPublicationGrants[0].Assets, stableHome, otherHome)
+	rt := openOwnedRuntime(t, t.TempDir(), options)
+	rt.svc.historyBudget = 2
+	clock := rt.svc.clock.(*testClock)
+	owner := openOwned(t, rt, ownedSource)
+	cuts := &hostCuts{svc: rt.svc}
+	filter := func(assets ...v1.AssetID) driver.Filter { return driver.Filter{Assets: assets} }
+	commit := func(batches ...v1.PublicationBatch) {
+		t.Helper()
+		staged, err := owner.Stage(ctx, batches...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := staged.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(home v1.AssetID, name string) v1.PublicationBatch {
+		batch := ownedVehicle(home, ownedSource, name)
+		batch.SourceUpserts = nil
+		return batch
+	}
+	start := ownedHostCapture(t, ctx, rt).Cursor
+	commit(
+		ownedVehicle(ownedHomeA, ownedSource, "vehicle.a"),
+		ownedVehicle(ownedHomeB, ownedSource, "vehicle.b"),
+		ownedVehicle(stableHome, ownedSource, "vehicle.c"),
+	)
+	before := ownedHostCapture(t, ctx, rt)
+	views := make(map[v1.AssetID]tree.CutView)
+	for _, home := range []v1.AssetID{ownedHomeA, ownedHomeB, stableHome} {
+		changes, replayed, err := cuts.ResumeViews(ctx, start, filter(home))
+		if err != nil || changes.Resync || changes.Cursor != before.Cursor || len(replayed) != 1 {
+			t.Fatalf("initial replay for %s: %d views, cursor %v, resync %v, error %v", home, len(replayed), changes.Cursor, changes.Resync, err)
+		}
+		views[home] = replayed[0]
+	}
+
+	clock.advance(time.Second)
+	expiry := clock.Now().Add(graph.CutRetention)
+	commit(add(ownedHomeA, "vehicle.a-added"), add(ownedHomeB, "vehicle.b-added"))
+	assertOneOwnedStep(t, ctx, rt, before, ownedHostCapture(t, ctx, rt))
+	clock.advance(time.Second)
+	commit(ownedVehicle(otherHome, ownedSource, "vehicle.d"))
+	t.Run("unrelated filter", func(t *testing.T) {
+		resumeCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		changes, err := rt.svc.Resume(resumeCtx, before.Cursor, filter(stableHome, otherHome))
+		if err != nil || changes.Resync || len(changes.Commits) != 1 || changes.Cursor != ownedHostCapture(t, ctx, rt).Cursor {
+			t.Fatalf("unrelated filter got %d commits, cursor %v, resync %v, error %v", len(changes.Commits), changes.Cursor, changes.Resync, err)
+		}
+	})
+	commit(add(otherHome, "vehicle.d-added"))
+
+	checkRetention := func(t *testing.T, expired bool) {
+		t.Helper()
+		for home, view := range views {
+			err := view.CheckRetention()
+			if !expired || home == stableHome {
+				if err != nil {
+					t.Errorf("cut for %s must still be readable, got %v", home, err)
+				}
+				continue
+			}
+			var gone *tree.ExpiredError
+			if !errors.As(err, &gone) || !gone.ExpiredAt.Equal(expiry) {
+				t.Errorf("cut for %s must expire at %s, got %v", home, expiry, err)
+			}
+		}
+	}
+	clock.advance(expiry.Sub(clock.Now()) - time.Nanosecond)
+	checkRetention(t, false)
+	clock.advance(time.Nanosecond)
+	t.Run("trimmed", func(t *testing.T) { checkRetention(t, true) })
+	commit(add(otherHome, "vehicle.d-later"))
+	t.Run("folded", func(t *testing.T) { checkRetention(t, true) })
+}
 
 func TestOwnedCommitUsesPublicationTimeAfterStaging(t *testing.T) {
 	ctx := context.Background()

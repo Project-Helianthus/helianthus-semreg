@@ -427,6 +427,7 @@ func (r *Recovery) replayOwned(ctx context.Context, group []replayItem, applied 
 // installOwnedMembers swaps the validated kernels and updates their runtime
 // metadata under the host read lock. One history entry and notification follow.
 func (s *Service) installOwnedMembers(members []ownedCommitMember, mono v1.MonotonicPoint) {
+	changed := make([]v1.AssetID, 0, len(members))
 	for _, member := range members {
 		batch := member.batch
 		before, after := member.before.snapshot(), member.after.snapshot()
@@ -436,10 +437,7 @@ func (s *Service) installOwnedMembers(members []ownedCommitMember, mono v1.Monot
 		s.rememberOwnedPublication(batch, after, true)
 		delete(s.declaredReplays, publicationCursor(before, batch).LastBatchDigest)
 		delete(s.known, batch.AssetID)
+		changed = append(changed, batch.AssetID)
 	}
-	var changed v1.AssetID
-	if len(members) == 1 {
-		changed = members[0].batch.AssetID
-	}
-	s.advance(changed, mono)
+	s.advance(mono, changed...)
 }

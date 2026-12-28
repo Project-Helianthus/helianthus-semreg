@@ -1037,7 +1037,7 @@ func (s *Service) apply(ctx context.Context, session *Session, staged stagedComm
 	session.lineages = staged.formulaLineage
 	session.factLineages = staged.declaredLineages(current)
 	session.mu.Unlock()
-	s.advance(staged.batch.AssetID, mono)
+	s.advance(mono, staged.batch.AssetID)
 	delete(s.known, staged.batch.AssetID)
 	if session.delegated {
 		if s.observedScopes == nil {
