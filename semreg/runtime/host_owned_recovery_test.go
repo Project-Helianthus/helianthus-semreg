@@ -1510,7 +1510,9 @@ func TestOwnedSuccessorAfterUnreadableOwner(t *testing.T) {
 // When the later entries of the successor cannot be read, what it published
 // leaves, and the earlier source, which withdrew the room, does not keep it
 // current. That includes a relation and an absence statement that both sources
-// published under one key, and the resources they name.
+// published under one key, and the resources they name. The anchor of the room is
+// free then: a room of the peer on it stays accepted, also once its entry has
+// left the tail.
 func TestOwnedSuccessorUnreadableAfterFoldedRestoration(t *testing.T) {
 	run := func(observed, related bool) {
 		t.Run("observed by the earlier source="+strconv.FormatBool(observed)+" related="+strconv.FormatBool(related), func(t *testing.T) {
@@ -1529,6 +1531,9 @@ func TestOwnedSuccessorUnreadableAfterFoldedRestoration(t *testing.T) {
 			}
 			mustSend(t, ctx, earlier, false, withExtra(room))
 			mustWithdraw(t, ctx, earlier)
+			// Another home has a room of its own on an equal anchor.
+			mustSend(t, ctx, openOwned(t, rt, ownedSource), false, roomOnSharedAnchor(rt, ownedHomeB, ownedSource, "room.elsewhere"))
+			elsewhere := assetSnap(t, rt.svc, ownedHomeB)
 			successor := openOwned(t, rt, ownedSuccessor)
 			restoration := nativeRoom(rt, ownedHomeA, ownedSuccessor, "3", "29315")
 			if related {
@@ -1556,6 +1561,14 @@ func TestOwnedSuccessorUnreadableAfterFoldedRestoration(t *testing.T) {
 					t.Fatalf("the readable state has relations %+v and absences %+v", member.Relations, member.RelationAbsences)
 				}
 			}
+
+			replacement := roomOnSharedAnchor(rt, ownedHomeA, ownedPeer, "room.replacement")
+			for _, staged := range []bool{false, true} {
+				if err := send(ctx, openOwned(t, intact, ownedPeer), staged, replacement); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+					t.Fatalf("the peer took the anchor of the current room, staged=%t: %v", staged, err)
+				}
+			}
+			assertServedBy(t, mustCaptureOwned(t, intact), ownedHomeA, ownedSuccessor, "3")
 
 			env.Owners[0].Records = json.RawMessage(`"unreadable"`)
 			raw, err := json.Marshal(env)
@@ -1612,24 +1625,51 @@ func TestOwnedSuccessorUnreadableAfterFoldedRestoration(t *testing.T) {
 				if !reflect.DeepEqual(assetSnap(t, host.svc, ownedHomeA), member) {
 					t.Fatal("a refused claim changed the home")
 				}
+				if !reflect.DeepEqual(assetSnap(t, host.svc, ownedHomeB), elsewhere) {
+					t.Fatal("the other home changed")
+				}
+			}
+			checkReplaced := func(host *Runtime) {
+				t.Helper()
+				check(host)
+				member := assetSnap(t, host.svc, ownedHomeA)
+				for id, revision := range map[v1.ResourceID]v1.Uint64{"room.replacement": "1", "vehicle.peer": "1"} {
+					if got := resourceIn(t, member, id); got.State != v1.ResourceCurrent || got.Revision != revision {
+						t.Fatalf("the peer's %s is %s at %s", id, got.State, got.Revision)
+					}
+				}
+				// The anchor has a holder again.
+				third := roomOnSharedAnchor(rt, ownedHomeA, ownedCompetitor, "room.third")
+				for _, staged := range []bool{false, true} {
+					if err := send(ctx, openOwned(t, host, ownedCompetitor), staged, third); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+						t.Fatalf("a second room on the anchor, staged=%t: %v", staged, err)
+					}
+				}
+				if !reflect.DeepEqual(assetSnap(t, host.svc, ownedHomeA), member) {
+					t.Fatal("a refused room changed the home")
+				}
 			}
 			check(damaged)
 			// Another source goes on, also from what it stores after the damage.
 			peer := openOwned(t, damaged, ownedPeer)
 			mustSend(t, ctx, peer, false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
-			for range recoveryTail {
-				mustSend(t, ctx, peer, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
-			}
-			check(damaged)
-			reopened, err := restoredFrom(t, damaged.recovery.store.Recovery().Payload, options)
-			if err == nil {
-				t.Fatal("the damaged entries were restored after a reopen")
-			}
-			check(reopened)
-			for _, host := range []*Runtime{damaged, reopened} {
-				if got := resourceIn(t, assetSnap(t, host.svc, ownedHomeA), "vehicle.peer"); got.State != v1.ResourceCurrent {
-					t.Fatalf("the resource of another source is %s", got.State)
+			mustSend(t, ctx, peer, false, replacement)
+			checkReplaced(damaged)
+			checkReplaced(mustFail(t, damaged.recovery.store.Recovery().Payload, options)) // The replacement is in the tail.
+			host := damaged
+			for range 2 {
+				peer = openOwned(t, host, ownedPeer)
+				for range recoveryTail {
+					mustSend(t, ctx, peer, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
 				}
+				payload := host.recovery.store.Recovery().Payload
+				entries, _ := readTail(decodeEnv(payload))
+				if slices.ContainsFunc(entries, func(e *tailEntry) bool { return len(e.record.Batch.ResourceUpserts) != 0 }) {
+					t.Fatal("the replacement is still in the tail")
+				}
+				checkReplaced(host)
+				host = mustFail(t, payload, options)
+				checkReplaced(host)
 			}
 		})
 	}
@@ -1637,6 +1677,14 @@ func TestOwnedSuccessorUnreadableAfterFoldedRestoration(t *testing.T) {
 		run(observed, false)
 		run(observed, true)
 	}
+}
+
+// roomOnSharedAnchor is another room on the anchor of the shared one, without an
+// observation.
+func roomOnSharedAnchor(rt *Runtime, asset v1.AssetID, source v1.SourceID, id v1.ResourceID) v1.PublicationBatch {
+	batch := withoutFacts(nativeRoom(rt, asset, source, "1", "29415"))
+	batch.ResourceUpserts[0].ResourceID, batch.IdentityLinkUpserts[0].Resource = id, &id
+	return batch
 }
 
 // zoneOf is a zone with a configured relation to the room, and a zone that is

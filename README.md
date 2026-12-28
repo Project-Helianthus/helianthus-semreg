@@ -106,7 +106,14 @@ subject, and a restoration that is refused changes nothing. `Publish` also makes
 a restoration visible only with its durable outcome. If it returns
 `ErrOwnedCommitUncertain`, read the home after the readback to see whether the
 restoration was accepted. A host that could not restore every stored entry
-admits no successor until a complete restore. The
+admits no successor until a complete restore.
+
+Stored state from before the host recorded last homes does not say where a
+resource was last current. For a resource in such a state the withdrawal alone
+is not enough, and the new source gets `duplicate_identity`. First publish the
+resource as current again through the earlier source's handle, in the home it is
+to stay in, and then complete `Withdraw`. A resource that is still current keeps
+its revision in that publication, and a withdrawn one takes the next. The
 [succession contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/driver-contract.md#25-restoring-a-withdrawn-subject-under-a-successor-source)
 states the conditions and the error of each refusal.
 

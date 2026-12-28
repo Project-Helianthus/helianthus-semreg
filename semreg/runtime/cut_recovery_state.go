@@ -1277,9 +1277,11 @@ func (r *Recovery) movedOff(owner life.InstanceID, asset v1.AssetID, hosted map[
 }
 
 // shorten withdraws the publishers that have moved from the stored state of the
-// assets they left, and folds the oldest entries, in the order a restore replays
-// them, until the tail is left. An entry that cannot be folded stays, with the
-// later ones of its asset. The caller holds seqMu.
+// assets they left, and those whose entries cannot be read, as a restore does.
+// The host accepted the later entries on a state without them. It then folds the
+// oldest entries, in the order a restore replays them, until the tail is left. An
+// entry that cannot be folded stays, with the later ones of its asset. The caller
+// holds seqMu.
 func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) {
 	env := decodeEnv(payload)
 	entries, decoded := readTail(env)
@@ -1296,18 +1298,22 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 			hosted[entry.record.Asset] = true
 		}
 	}
+	unreadable := map[life.InstanceID]bool{}
+	for i, owner := range env.Owners {
+		unreadable[owner.Instance] = !decoded[i]
+	}
 	if env.State != nil {
 		for _, asset := range env.State.Assets {
-			var moved []life.InstanceID
+			var leaving []life.InstanceID
 			for _, owner := range asset.Publishers {
-				if r.movedOff(owner, asset.Asset, hosted) {
-					moved = append(moved, owner)
+				if unreadable[owner] || r.movedOff(owner, asset.Asset, hosted) {
+					leaving = append(leaving, owner)
 				}
 			}
-			if len(moved) == 0 {
+			if len(leaving) == 0 {
 				continue
 			}
-			if err := r.withdraw(asset, moved); err != nil {
+			if err := r.withdraw(asset, leaving); err != nil {
 				stuck[asset.Asset] = true
 				continue
 			}
@@ -1439,7 +1445,7 @@ func (r *Recovery) restoreState(state *recoveryState, superseded map[v1.AssetID]
 			}
 		}
 		// This changes the decoded copy only. The next shortening of the file
-		// stores the state without those that moved.
+		// stores the state without them.
 		err := r.withdraw(asset, moved)
 		raw := asset.State
 		if err == nil && (len(raw) == 0 || r.svc.restored(asset.Asset)) {
