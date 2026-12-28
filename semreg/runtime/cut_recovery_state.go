@@ -1029,6 +1029,17 @@ func (p *replica) withdraw(asset *assetRecovery, left map[life.InstanceID]bool, 
 		}
 	}
 
+	if kernel != nil {
+		for _, owner := range sortedKeys(left) {
+			if ownedPublisher(owner) {
+				source := v1.SourceID(strings.TrimPrefix(string(owner), ownedPublisherPrefix))
+				if err := withdrawLeftResources(kernel, source, prior, s.ownedRecords[asset.Asset]); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+
 	for _, entry := range s.table.Entries() {
 		if producers[entry.Source.Producer] {
 			gone[sourceKeyOf(entry.Source)] = true
@@ -1086,6 +1097,48 @@ func (p *replica) withdraw(asset *assetRecovery, left map[life.InstanceID]bool, 
 	maps.DeleteFunc(p.links, func(_ string, link storedLink) bool { return publishers[link.Publisher] })
 	maps.DeleteFunc(p.serials, func(_ driver.NodeRef, serial storedSerial) bool { return publishers[serial.Publisher] })
 	return gone, nil
+}
+
+// withdrawLeftResources ends each resource that stayed current after its
+// recorded host-owned source left the kernel. An earlier publisher of the
+// resource, or a record that is no longer current, still names it, and neither
+// of them publishes it. The source's own withdrawal is made under an epoch that
+// leaves with it. A resource that a current record of another source names stays
+// as it is, as in a live withdrawal.
+func withdrawLeftResources(kernel *v1.PublicationKernel, source v1.SourceID, prior v1.Snapshot, records map[string]v1.SourceID) error {
+	at := slices.IndexFunc(prior.Sources, func(d v1.SourceDescriptor) bool { return d.SourceID == source })
+	if at < 0 {
+		return nil
+	}
+	current, _, _ := kernel.Current()
+	spec := SessionSpec{Asset: current.AssetID, Source: source, Epoch: "epoch:left", Generation: "1"}
+	descriptor := prior.Sources[at]
+	descriptor.SourceEpochID, descriptor.State, descriptor.Revision = spec.Epoch, v1.SourceCurrent, "1"
+	withdrawn := false
+	for _, resource := range ownedWithdrawal(current, spec, records).ResourceUpserts {
+		sequence := cursorSequence(current, spec) + 1
+		batch := blankBatch(spec, sequence, current.Revisions.Semantic, current.EvaluatedAt)
+		if sequence == 1 {
+			batch.SourceUpserts = []v1.SourceDescriptor{descriptor}
+		}
+		batch.ResourceUpserts = []v1.Resource{resource}
+		var err error
+		if batch.BatchDigest, err = batch.ComputedDigest(); err != nil {
+			return err
+		}
+		next, _, err := kernel.ReplayAccepted(v1.AcceptedPublication{Batch: batch, PublicationMonotonic: current.EvaluateMonotonic})
+		if v1.ErrorIdentifier(err) == v1.DanglingReference {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		current, withdrawn = next, true
+	}
+	if !withdrawn {
+		return nil
+	}
+	return kernel.WithdrawSource(func(v1.Snapshot) v1.SourceWithdrawal { return v1.SourceWithdrawal{Source: source} })
 }
 
 // tailEntry is one entry of the envelope with its owner's position in it.

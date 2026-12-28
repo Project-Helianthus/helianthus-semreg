@@ -1465,6 +1465,103 @@ func TestOwnedSuccessorAfterUnreadableOwner(t *testing.T) {
 	}
 }
 
+// The stored state has the room from the earlier source and from its successor.
+// When the later entries of the successor cannot be read, what it published
+// leaves, and the earlier source, which withdrew the room, does not keep it
+// current.
+func TestOwnedSuccessorUnreadableAfterFoldedRestoration(t *testing.T) {
+	for _, observed := range []bool{false, true} {
+		t.Run("observed by the earlier source="+strconv.FormatBool(observed), func(t *testing.T) {
+			ctx, options := context.Background(), successionOptions()
+			rt := openOwnedRuntime(t, t.TempDir(), options)
+			earlier := openOwned(t, rt, ownedSource)
+			room := nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115")
+			if !observed {
+				room = withoutFacts(room)
+			}
+			mustSend(t, ctx, earlier, false, withExtra(room))
+			mustWithdraw(t, ctx, earlier)
+			successor := openOwned(t, rt, ownedSuccessor)
+			mustSend(t, ctx, successor, false, nativeRoom(rt, ownedHomeA, ownedSuccessor, "3", "29315"))
+			for range recoveryTail {
+				mustSend(t, ctx, successor, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedSuccessor})
+			}
+			payload := rt.recovery.store.Recovery().Payload
+			env := decodeEnv(payload)
+			entries, _ := readTail(env)
+			if len(env.Owners) != 1 || env.Owners[0].Instance != life.InstanceID(ownedPublisherPrefix+string(ownedSuccessor)) ||
+				slices.ContainsFunc(entries, func(e *tailEntry) bool { return len(e.record.Batch.ResourceUpserts) != 0 }) {
+				t.Fatal("the tail has more than the later entries of the successor")
+			}
+			intact, err := restoredFrom(t, payload, options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertServedBy(t, mustCaptureOwned(t, intact), ownedHomeA, ownedSuccessor, "3")
+
+			env.Owners[0].Records = json.RawMessage(`"unreadable"`)
+			raw, err := json.Marshal(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			damaged, err := restoredFrom(t, raw, options)
+			if err == nil {
+				t.Fatal("the damaged entries were restored")
+			}
+			check := func(host *Runtime) {
+				t.Helper()
+				member := assetSnap(t, host.svc, ownedHomeA)
+				if got := resourceIn(t, member, successorRoom); got.State != v1.ResourceWithdrawn || got.Revision != "4" {
+					t.Fatalf("the room of the unreadable successor is %s at %s", got.State, got.Revision)
+				}
+				if slices.ContainsFunc(member.Sources, func(d v1.SourceDescriptor) bool { return d.SourceID == ownedSuccessor }) {
+					t.Fatal("the unreadable successor is still a source")
+				}
+				if kept := len(member.Retained); observed != (kept == 1) {
+					t.Fatalf("%d retained observations of the earlier source", kept)
+				}
+				if got := currentCandidates(member); len(got) != 0 {
+					t.Fatalf("current observations %v", got)
+				}
+				if got := resourceIn(t, member, "vehicle.extra"); got.State != v1.ResourceWithdrawn || got.Revision != "2" {
+					t.Fatalf("the other resource of the earlier source is %s at %s", got.State, got.Revision)
+				}
+				// What the lost entries did with the room is unknown.
+				for _, source := range []v1.SourceID{ownedSource, ownedCompetitor} {
+					claim := withoutFacts(nativeRoom(rt, ownedHomeA, source, "5", "29515"))
+					onBinding(&claim, v1.NativeBindingID("binding:claim:"+string(source)))
+					for _, staged := range []bool{false, true} {
+						if err := send(ctx, openOwned(t, host, source), staged, claim); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+							t.Fatalf("%s claimed the room, staged=%t: %v", source, staged, err)
+						}
+					}
+				}
+				if !reflect.DeepEqual(assetSnap(t, host.svc, ownedHomeA), member) {
+					t.Fatal("a refused claim changed the home")
+				}
+			}
+			check(damaged)
+			// Another source goes on, also from what it stores after the damage.
+			peer := openOwned(t, damaged, ownedPeer)
+			mustSend(t, ctx, peer, false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
+			for range recoveryTail {
+				mustSend(t, ctx, peer, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
+			}
+			check(damaged)
+			reopened, err := restoredFrom(t, damaged.recovery.store.Recovery().Payload, options)
+			if err == nil {
+				t.Fatal("the damaged entries were restored after a reopen")
+			}
+			check(reopened)
+			for _, host := range []*Runtime{damaged, reopened} {
+				if got := resourceIn(t, assetSnap(t, host.svc, ownedHomeA), "vehicle.peer"); got.State != v1.ResourceCurrent {
+					t.Fatalf("the resource of another source is %s", got.State)
+				}
+			}
+		})
+	}
+}
+
 // The unreadable owner still holds the resource in its home after another source
 // made it current, and withdrew it, in a second home.
 func TestOwnedSuccessorAfterUnreadableEarlierHolder(t *testing.T) {
