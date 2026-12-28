@@ -165,23 +165,31 @@ func TestSiteCaptureGroupsRetainsEveryGroup(t *testing.T) {
 		t.Fatalf("got %d published groups, want %d", len(filters), groupCount)
 	}
 	clock.set(clock.Now().Add(time.Second))
-	grouped, err := input.(driver.GroupedSemanticInput).CaptureGroups(ctx, filters)
+	capture := input.(driver.GroupedSemanticInput)
+	grouped, err := capture.CaptureGroups(ctx, filters)
 	if err != nil || len(grouped.Groups) != groupCount {
 		t.Fatalf("grouped capture returned %d groups, err %v", len(grouped.Groups), err)
 	}
+	checkLenses := func(label string, result driver.GroupedCapture) {
+		t.Helper()
+		for i, group := range result.Groups {
+			if len(group.Snapshots) != 1 || len(group.Snapshots[0].Resources) != 1 {
+				t.Fatalf("%s: group %d lost its snapshot or resource", label, i)
+			}
+			resource := group.Snapshots[0].Resources[0]
+			request := lensRequest()
+			request.Entry = graph.EntryPoint{Kind: graph.EntryResource, Resource: resource.ResourceID}
+			lens, err := input.RetrieveLens(ctx, group.Ref, request)
+			if err != nil || !reflect.DeepEqual(lens.Cut, group.Ref) || len(lens.Resources) != 1 ||
+				lens.Resources[0].AssetID != filters[i].Assets[0] || lens.Resources[0].Resource.Revision != resource.Revision {
+				t.Errorf("%s: group %d lens = %+v, %v", label, i, lens, err)
+			}
+		}
+	}
+	checkLenses("immediately after capture", grouped)
 	ids := make(map[v1.Digest]bool)
-	for i, group := range grouped.Groups {
+	for _, group := range grouped.Groups {
 		ids[group.Ref.CutID] = true
-		if len(group.Snapshots) != 1 || len(group.Snapshots[0].Resources) != 1 {
-			t.Fatalf("group %d lost its snapshot or resource", i)
-		}
-		request := lensRequest()
-		request.Entry = graph.EntryPoint{Kind: graph.EntryResource, Resource: group.Snapshots[0].Resources[0].ResourceID}
-		lens, err := input.RetrieveLens(ctx, group.Ref, request)
-		if err != nil || !reflect.DeepEqual(lens.Cut, group.Ref) || len(lens.Resources) != 1 ||
-			lens.Resources[0].AssetID != filters[i].Assets[0] {
-			t.Errorf("group %d lens immediately after capture = %+v, %v", i, lens, err)
-		}
 	}
 	if len(ids) != groupCount {
 		t.Fatalf("got %d distinct cuts, want %d", len(ids), groupCount)
@@ -191,6 +199,31 @@ func TestSiteCaptureGroupsRetainsEveryGroup(t *testing.T) {
 	if lens, err := reader.RetrieveLens(ctx, single.Ref, request); err != nil || !reflect.DeepEqual(lens.Cut, single.Ref) {
 		t.Fatalf("grouped capture displaced the other reader's cut: %+v, %v", lens.Cut, err)
 	}
+	clock.set(clock.Now().Add(time.Millisecond))
+	for _, instance := range cfg.Instances {
+		name := string(instance.Instance)
+		resource := cutEquipment(name)
+		if resource.ResourceID == request.Entry.Resource {
+			continue
+		}
+		resource.Revision = "2"
+		resource.Origin.Evidence = []v1.EvidenceRef{evidenceOf("updated " + name)}
+		publishCutResources(t, ctx, factory.started[name].session, nil, resource)
+	}
+	later, err := capture.CaptureGroups(ctx, filters)
+	if err != nil || len(later.Groups) != groupCount {
+		t.Fatalf("second grouped capture returned %d groups, err %v", len(later.Groups), err)
+	}
+	if !reflect.DeepEqual(later.Groups[0].Ref, grouped.Groups[0].Ref) {
+		t.Fatal("second capture changed the first group's reference")
+	}
+	for i, group := range later.Groups[1:] {
+		if group.Ref.CutID == grouped.Groups[i+1].Ref.CutID {
+			t.Fatalf("second capture kept group %d's old cut", i+1)
+		}
+	}
+	checkLenses("earlier result after a second capture", grouped)
+	checkLenses("second result", later)
 	if _, err := reader.Capture(ctx, driver.Filter{}); err != nil {
 		t.Fatal(err)
 	}

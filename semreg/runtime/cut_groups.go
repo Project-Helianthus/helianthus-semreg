@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -108,10 +107,10 @@ func (s *Service) retainGroupedViews(views []View) error {
 	return nil
 }
 
-// The newest selection set shares one slot. Keep up to the remaining cut
-// slots for superseded selections, evicting the oldest captures first.
+// Each capture order occupies one slot, regardless of how many selections it
+// holds. Evict every selection still held by an order when its slot is evicted.
 func pruneSupersededGroups(held map[string]groupedView, order uint64, now time.Time) {
-	var superseded []string
+	superseded := make(map[uint64]struct{})
 	for key, candidate := range held {
 		if candidate.order == order {
 			continue
@@ -124,17 +123,18 @@ func pruneSupersededGroups(held map[string]groupedView, order uint64, now time.T
 			delete(held, key)
 			continue
 		}
-		superseded = append(superseded, key)
+		superseded[candidate.order] = struct{}{}
 	}
 	if excess := len(superseded) - (graph.MaxRetainedCuts - 1); excess > 0 {
-		slices.SortFunc(superseded, func(a, b string) int {
-			if order := cmp.Compare(held[a].order, held[b].order); order != 0 {
-				return order
+		orders := make([]uint64, 0, len(superseded))
+		for past := range superseded {
+			orders = append(orders, past)
+		}
+		slices.Sort(orders)
+		for key, candidate := range held {
+			if candidate.order < orders[excess] {
+				delete(held, key)
 			}
-			return cmp.Compare(a, b)
-		})
-		for _, key := range superseded[:excess] {
-			delete(held, key)
 		}
 	}
 }
