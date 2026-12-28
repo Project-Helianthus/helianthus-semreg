@@ -122,6 +122,7 @@ type Service struct {
 	history        []histRec
 	waiters        []chan struct{}
 	views          map[string]*View
+	groupedViews   map[v1.Digest]map[string]groupedView
 	unfilteredByID map[v1.Digest]*View
 	lastByID       map[v1.Digest]*View
 	keysByID       map[v1.Digest][]string
@@ -422,65 +423,85 @@ func (s *Service) CaptureView(ctx context.Context, filter driver.Filter) (View, 
 	if err := filter.Validate(); err != nil {
 		return View{}, err
 	}
+	inputs, err := s.freezeCapture()
+	if err != nil {
+		return View{}, err
+	}
+	view, err := inputs.assemble(filter)
+	if err != nil {
+		return View{}, err
+	}
+	return s.remember(view)
+}
+
+type captureInputs struct {
+	snapshots []v1.Snapshot
+	cursor    driver.Cursor
+	known     map[v1.AssetID]graph.NotIncludedReason
+	eval      v1.EvaluationContext
+	overlay   []OverlayLink
+	sources   []driver.Source
+	nodes     []placedNode
+	routes    []routeRec
+	basis     map[string]*heldSnapshot
+	stopped   map[string]bool
+	assetOf   map[string]v1.AssetID
+	declared  map[string]driver.Source
+	catalog   *graph.Catalog
+	table     *sources.Table
+}
+
+func (s *Service) freezeCapture() (captureInputs, error) {
 	s.mu.Lock()
 	snaps, position, known := s.consistent()
 	eval, err := s.context()
 	if err != nil {
 		s.mu.Unlock()
-		return View{}, err
+		return captureInputs{}, err
 	}
-	overlay := append([]OverlayLink(nil), s.overlay...)
-	sourcesNow := s.ledger.Sources()
-	nodes := append([]placedNode(nil), s.nodes...)
-	routes := append([]routeRec(nil), s.routes...)
-	basis := maps.Clone(s.basis)
-	stopped := map[string]bool{}
-	for k, v := range s.stopped {
-		stopped[k] = v
+	inputs := captureInputs{
+		snapshots: snaps, cursor: s.cursorAt(position), known: known, eval: eval,
+		overlay: slices.Clone(s.overlay), sources: s.ledger.Sources(),
+		nodes: slices.Clone(s.nodes), routes: slices.Clone(s.routes),
+		basis: maps.Clone(s.basis), stopped: maps.Clone(s.stopped),
+		assetOf: maps.Clone(s.assetOf), declared: maps.Clone(s.declared),
+		catalog: s.catalog, table: s.table.Freeze(),
 	}
-	assetOf := map[string]v1.AssetID{}
-	for k, v := range s.assetOf {
-		assetOf[k] = v
-	}
-	declared := map[string]driver.Source{}
-	for k, v := range s.declared {
-		declared[k] = v
-	}
-	catalog := s.catalog
-	table := s.table.Freeze()
 	s.mu.Unlock()
 	if s.afterFreeze != nil {
 		s.afterFreeze()
 	}
+	return inputs, nil
+}
 
-	scoped := filterSnaps(snaps, filter)
-	omissions := omissionsFor(known, snaps, filter)
-	cut, omissions, err := assembleScopedCut(scoped, catalog, omissions)
+func (in captureInputs) assemble(filter driver.Filter) (*View, error) {
+	scoped := filterSnaps(in.snapshots, filter)
+	omissions := omissionsFor(in.known, in.snapshots, filter)
+	cut, omissions, err := assembleScopedCut(scoped, in.catalog, omissions)
 	if err != nil {
-		return View{}, err
+		return nil, err
 	}
 	visible := visibleSnaps(scoped, cut)
-	evals, err := memberEvals(eval, visible, declared, basis, stopped, assetOf)
+	evals, err := memberEvals(in.eval, visible, in.declared, in.basis, in.stopped, in.assetOf)
 	if err != nil {
-		return View{}, err
+		return nil, err
 	}
-	visibleRoutes, err := routeViews(routes, visible, cut)
+	visibleRoutes, err := routeViews(in.routes, visible, cut)
 	if err != nil {
-		return View{}, err
+		return nil, err
 	}
 	ref := graph.CutRef{
 		CutID: cut.ID(), Completeness: cut.Completeness(),
 		Members: cut.Members(), NotIncluded: sortOmissions(omissions),
 	}
 	members := cloneSnaps(scoped)
-	view := &View{
-		Ref: ref, Cut: cut, Members: visibleSnaps(members, cut), graphMembers: members, Catalog: catalog,
-		Evaluation: eval, Cursor: s.cursorAt(position),
+	return &View{
+		Ref: ref, Cut: cut, Members: visibleSnaps(members, cut), graphMembers: members, Catalog: in.catalog,
+		Evaluation: in.eval, Cursor: in.cursor,
 		Routes: visibleRoutes, Omissions: sortOmissions(omissions),
-		Evals: evals, Overlay: overlay, Sources: sourcesNow, Filter: cloneFilter(filter),
-		Nodes: nodes, Elements: elementStates(table, declared, evals), frozen: table,
-	}
-	return s.remember(view)
+		Evals: evals, Overlay: in.overlay, Sources: in.sources, Filter: cloneFilter(filter),
+		Nodes: in.nodes, Elements: elementStates(in.table, in.declared, evals), frozen: in.table,
+	}, nil
 }
 
 func (s *Service) consistent() (snaps []v1.Snapshot, position uint64, known map[v1.AssetID]graph.NotIncludedReason) {
@@ -561,11 +582,13 @@ func (s *Service) remember(view *View) (View, error) {
 	s.newest = id
 	if previous != id && len(s.keysByID) >= graph.MaxRetainedCuts {
 		s.releaseEvictedSessionBodiesLocked()
+		s.pruneGroupedViewsLocked()
 	}
 	key := viewKey(view.Ref)
 	prior := s.views[key]
 	if recreated {
 		s.releaseSessionBodiesLocked(id)
+		delete(s.groupedViews, id)
 		fresh := s.takeSeq()
 		bumped := map[*View]struct{}{}
 		bump := func(stored *View) {
@@ -666,7 +689,11 @@ func (s *Service) remember(view *View) (View, error) {
 		s.lastByID[id] = prior
 		return serveView(&pin), nil
 	}
-	view.seq = s.takeSeq()
+	if grouped, ok := s.groupedViewLocked(key, indexed); ok {
+		view.seq = grouped.seq
+	} else {
+		view.seq = s.takeSeq()
+	}
 	s.views[key] = view
 	s.keysByID[id] = append(s.keysByID[id], key)
 	s.lastByID[id] = view
@@ -1076,6 +1103,7 @@ func (s *Service) pruneExpiredLocked(now time.Time) {
 // so a later conflict can still name the expiry.
 func (s *Service) dropCutLocked(id v1.Digest) {
 	s.releaseSessionBodiesLocked(id)
+	delete(s.groupedViews, id)
 	for _, key := range s.keysByID[id] {
 		delete(s.views, key)
 	}
@@ -1291,7 +1319,8 @@ func (s *Service) Lookup(ctx context.Context, ref graph.CutRef) (View, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pruneExpiredLocked(s.clock.Now())
+	now := s.clock.Now()
+	s.pruneExpiredLocked(now)
 	if ref.CutID == "" {
 		if s.newest == "" {
 			return View{}, &v1.Error{ID: v1.RevisionConflict, Detail: "pinned revision "}
@@ -1304,10 +1333,13 @@ func (s *Service) Lookup(ctx context.Context, ref graph.CutRef) (View, error) {
 		return serveView(view), nil
 	}
 	var view *View
-	if idOnly(ref) {
+	var key string
+	byID := idOnly(ref)
+	if byID {
 		view = s.unfilteredByID[ref.CutID]
 	} else {
-		view = s.views[viewKey(ref)]
+		key = viewKey(ref)
+		view = s.views[key]
 	}
 	kept := s.retained(ref.CutID)
 	if view != nil && kept && view.Ref.CutID == ref.CutID {
@@ -1316,6 +1348,11 @@ func (s *Service) Lookup(ctx context.Context, ref graph.CutRef) (View, error) {
 	}
 	if !kept {
 		s.dropCutLocked(ref.CutID)
+	}
+	if !byID {
+		if grouped, ok := s.groupedViewLocked(key, now); ok {
+			return grouped, nil
+		}
 	}
 	return View{}, s.conflict(ref.CutID)
 }
