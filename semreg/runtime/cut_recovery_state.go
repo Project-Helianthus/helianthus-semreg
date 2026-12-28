@@ -37,7 +37,7 @@ type recoveryState struct {
 	// resource there last. It includes the entries of the tail, so that it
 	// names their publisher when they cannot be read.
 	Homes resourceHomes `json:"homes,omitempty"`
-	// Waiting names the host-owned publishers that were unavailable while the
+	// Waiting names the publishers that were unavailable while the
 	// host stored later entries of others.
 	Waiting []life.InstanceID `json:"waiting,omitempty"`
 }
@@ -1348,7 +1348,9 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 	hosted := map[v1.AssetID]bool{}
 	if env.State != nil {
 		for _, asset := range env.State.Assets {
-			hosted[asset.Asset] = slices.ContainsFunc(asset.Publishers, ownedPublisher) || len(asset.LeftOut)+len(asset.Kept) != 0
+			hosted[asset.Asset] = slices.ContainsFunc(asset.Publishers, ownedPublisher) ||
+				slices.ContainsFunc(asset.LeftOut, func(record journalRecord) bool { return ownedPublisher(record.Instance) }) ||
+				slices.ContainsFunc(asset.Kept, func(kept *keptCheckpoint) bool { return slices.ContainsFunc(kept.Owners, ownedPublisher) })
 		}
 	}
 	for _, entry := range entries {
@@ -1358,6 +1360,9 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 	}
 	if env.State != nil {
 		for _, asset := range env.State.Assets {
+			changed = asset.dropMoved(func(owner life.InstanceID) bool {
+				return !unavailable[owner] && r.movedOff(owner, asset.Asset, hosted)
+			}) || changed
 			var moved, lost []life.InstanceID
 			for _, owner := range asset.Publishers {
 				if unavailable[owner] {

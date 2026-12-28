@@ -13,7 +13,8 @@ import (
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 )
 
-// A host-owned publisher whose entries a restore cannot replay is unavailable.
+// A publisher whose entries cannot be read is unavailable, and so is a host-owned
+// one whose entries a restore cannot replay.
 // That is no withdrawal: what the file has of it stays there, beside the state
 // the host goes on with, and comes back once its entries can be replayed.
 
@@ -58,14 +59,12 @@ func (a *assetRecovery) holdBack(record journalRecord) {
 	}
 }
 
-// noteWaiting stores which host-owned publishers are unavailable, or have entries
+// noteWaiting stores which publishers are unavailable, or have entries
 // held back. It reports whether that changed.
 func (env *diskEnv) noteWaiting(unavailable map[life.InstanceID]bool) bool {
 	waiting := map[life.InstanceID]bool{}
 	for owner := range unavailable {
-		if ownedPublisher(owner) {
-			waiting[owner] = true
-		}
+		waiting[owner] = true
 	}
 	if env.State != nil {
 		for _, asset := range env.State.Assets {
@@ -133,41 +132,33 @@ func (env *diskEnv) putBack(record journalRecord) error {
 	return err
 }
 
-// takeOut withdraws publishers from the asset. A host-owned one that is lost
-// has not withdrawn, so the asset is kept as it was with it.
+// takeOut withdraws publishers from the asset. One that is lost has not
+// withdrawn, so the asset is kept as it was with it.
 func (r *Recovery) takeOut(asset *assetRecovery, moved, lost []life.InstanceID) error {
-	var owned []life.InstanceID
-	for _, owner := range lost {
-		if ownedPublisher(owner) {
-			owned = append(owned, owner)
-		} else {
-			moved = append(moved, owner)
-		}
-	}
 	if err := r.withdraw(asset, moved); err != nil {
 		return err
 	}
 	if kept := asset.keeping(); kept != nil && r.withdraw(kept.Asset, moved) != nil {
 		kept.Stopped = true
 	}
-	if len(owned) == 0 {
+	if len(lost) == 0 {
 		return nil
 	}
 	before, err := cloneValue(*asset)
 	if err != nil {
 		return err
 	}
-	if err := r.withdraw(asset, owned); err != nil {
+	if err := r.withdraw(asset, lost); err != nil {
 		return err
 	}
 	if kept := asset.keeping(); kept != nil {
-		for _, owner := range owned {
+		for _, owner := range lost {
 			kept.Owners = addOnce(kept.Owners, owner)
 		}
 		return nil
 	}
 	before.Kept, before.LeftOut = nil, nil
-	asset.Kept = append(asset.Kept, &keptCheckpoint{Owners: owned, Asset: &before})
+	asset.Kept = append(asset.Kept, &keptCheckpoint{Owners: lost, Asset: &before})
 	return nil
 }
 
@@ -253,8 +244,8 @@ var errStaysOut = errors.New("runtime: other publications took the place of a pu
 // waitingOwners sorts the publishers that were unavailable and whose entries can
 // be read now. One stays out if a later publication does not fit beside its
 // checkpoint, or if another home has taken a resource of it since. The others
-// come back.
-func (env *diskEnv) waitingOwners(unreadable map[life.InstanceID]bool) (back, out map[life.InstanceID]bool) {
+// come back. What the plan has a publisher no longer publish on decides nothing.
+func (r *Recovery) waitingOwners(ctx context.Context, env *diskEnv, unreadable map[life.InstanceID]bool) (back, out map[life.InstanceID]bool) {
 	out, waiting := map[life.InstanceID]bool{}, map[life.InstanceID]bool{}
 	if env.State == nil {
 		return waiting, out
@@ -265,6 +256,9 @@ func (env *diskEnv) waitingOwners(unreadable map[life.InstanceID]bool) (back, ou
 	for _, asset := range env.State.Assets {
 		for _, kept := range asset.Kept {
 			for _, owner := range kept.Owners {
+				if r.plannedElsewhere(owner, asset.Asset) {
+					continue
+				}
 				if _, _, ok := kept.Asset.current(); kept.Stopped || !ok && len(kept.Asset.State) != 0 {
 					out[owner] = true
 				}
@@ -276,17 +270,139 @@ func (env *diskEnv) waitingOwners(unreadable map[life.InstanceID]bool) (back, ou
 	if len(waiting) == 0 {
 		return waiting, out
 	}
-	taken := env.placed(func(owner life.InstanceID) bool { return !waiting[owner] && !unreadable[owner] && !out[owner] })
+	taken := r.placed(env, func(owner life.InstanceID) bool { return !waiting[owner] && !unreadable[owner] && !out[owner] })
 	for _, owner := range sortedKeys(waiting) {
-		own := env.placed(func(id life.InstanceID) bool { return id == owner })
+		own := r.placed(env, func(id life.InstanceID) bool { return id == owner })
 		if own.conflicts(taken) {
 			out[owner] = true
 			continue
 		}
 		maps.Copy(taken, own)
 	}
-	maps.DeleteFunc(waiting, func(owner life.InstanceID, _ bool) bool { return out[owner] })
-	return waiting, out
+	for {
+		maps.DeleteFunc(waiting, func(owner life.InstanceID, _ bool) bool { return out[owner] })
+		refused := r.refusedDrivers(ctx, env, waiting, unreadable, out)
+		if len(refused) == 0 {
+			return waiting, out
+		}
+		maps.Copy(out, refused)
+	}
+}
+
+// refusedDrivers are the managed drivers among those that come back with an
+// entry that does not fit beside what the others have published. A driver that
+// fails in the replay itself hides its asset, with what the others have there.
+func (r *Recovery) refusedDrivers(ctx context.Context, env *diskEnv, back, unreadable, out map[life.InstanceID]bool) map[life.InstanceID]bool {
+	drivers := map[life.InstanceID]bool{}
+	for owner := range back {
+		if !ownedPublisher(owner) {
+			drivers[owner] = true
+		}
+	}
+	if len(drivers) == 0 {
+		return nil
+	}
+	trial, err := cloneValue(*env)
+	if err == nil {
+		_, err = trial.returnLeftOut(func(record journalRecord) bool { return !back[record.Instance] })
+	}
+	if err != nil {
+		return drivers
+	}
+	stay := maps.Clone(unreadable)
+	maps.Copy(stay, out)
+	r.returnKept(trial.State, stay)
+	var items []replayItem
+	touched := map[v1.AssetID]bool{}
+	entries, _ := readTail(trial)
+	for _, entry := range entries {
+		record, owner := entry.record, trial.Owners[entry.owner].Instance
+		if record.Outcome != "accepted" || !record.Applied || stay[owner] || !record.Delegated && r.plannedElsewhere(owner, record.Asset) {
+			continue
+		}
+		items = append(items, replayItem{owner: owner, record: record})
+		touched[record.Asset] = touched[record.Asset] || drivers[owner]
+	}
+	orderReplay(items, back)
+	r.seqMu.Lock()
+	defer r.seqMu.Unlock()
+	refused := map[life.InstanceID]bool{}
+	for _, item := range items {
+		if !touched[item.record.Asset] {
+			continue
+		}
+		asset := trial.State.asset(item.record)
+		asset.Withdrawn = true
+		if failed, err := r.foldAsset(ctx, asset, item.record); drivers[item.owner] && !item.record.Delegated && (failed || err != nil) {
+			refused[item.owner] = true
+		}
+	}
+	return refused
+}
+
+// plannedElsewhere reports that the plan has the publisher on another asset.
+func (r *Recovery) plannedElsewhere(owner life.InstanceID, asset v1.AssetID) bool {
+	current, planned := r.assets[owner]
+	return planned && current != asset
+}
+
+// dropMoved ends the claim of publishers that have moved on the checkpoints
+// that no longer follow the asset. It reports whether there was one.
+func (a *assetRecovery) dropMoved(moved func(life.InstanceID) bool) bool {
+	dropped := false
+	for _, kept := range a.Kept {
+		if kept.Stopped {
+			before := len(kept.Owners)
+			kept.Owners = slices.DeleteFunc(kept.Owners, moved)
+			dropped = dropped || len(kept.Owners) != before
+		}
+	}
+	a.Kept = slices.DeleteFunc(a.Kept, func(kept *keptCheckpoint) bool { return len(kept.Owners) == 0 })
+	return dropped
+}
+
+// orderReplay sorts the entries as they are replayed: by position, with those of
+// the publishers that come back after the others. An observation that followed
+// such an entry on its asset can be of what that entry brought, and follows it.
+func orderReplay(items []replayItem, back map[life.InstanceID]bool) {
+	first := map[v1.AssetID]uint64{}
+	for _, item := range items {
+		if at, ok := first[item.record.Asset]; back[item.owner] && !item.record.Delegated && (!ok || item.record.Position < at) {
+			first[item.record.Asset] = item.record.Position
+		}
+	}
+	late := func(item replayItem) bool {
+		at, ok := first[item.record.Asset]
+		return back[item.owner] || item.record.Delegated && ok && item.record.Position > at
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if late(a) != late(b) {
+			return late(b)
+		}
+		if a.record.Position != b.record.Position {
+			return a.record.Position < b.record.Position
+		}
+		return a.record.Seq < b.record.Seq
+	})
+}
+
+// highWater is the highest commit position the file tells of an accepted entry.
+// A file from before it was stored tells those of the entries that have one,
+// also of an entry that cannot be read otherwise.
+func (env *diskEnv) highWater() uint64 {
+	position := env.Position
+	for _, owner := range env.Owners {
+		var entries []struct {
+			Position uint64 `json:"position"`
+		}
+		// A member of another type is left out, and the others are decoded.
+		_ = json.Unmarshal(owner.Records, &entries)
+		for _, entry := range entries {
+			position = max(position, entry.Position)
+		}
+	}
+	return position
 }
 
 type resourcePlace struct {
@@ -308,28 +424,26 @@ func (p resourcePlaces) conflicts(taken resourcePlaces) bool {
 }
 
 // placed are the resources that the stored state and the readable entries of
-// some publishers leave in a home, other than withdrawn. A resource without a
-// recorded owner has the empty publisher.
-func (env *diskEnv) placed(by func(life.InstanceID) bool) resourcePlaces {
+// some publishers leave in a home, other than withdrawn. A resource whose
+// publisher is not known has the empty one.
+func (r *Recovery) placed(env *diskEnv, by func(life.InstanceID) bool) resourcePlaces {
 	places := resourcePlaces{}
 	var records []journalRecord
 	for _, asset := range env.State.Assets {
 		for _, record := range asset.LeftOut {
-			if by(record.Instance) {
+			if by(record.Instance) && !r.plannedElsewhere(record.Instance, asset.Asset) {
 				records = append(records, record)
 			}
 		}
 		add := func(from *assetRecovery, has func(life.InstanceID) bool) {
-			stored, current, ok := from.current()
+			_, current, ok := from.current()
 			if !ok {
 				return
 			}
+			holders, _ := from.holders()
 			for _, resource := range current.Resources {
-				var owner life.InstanceID
-				if source := stored.OwnedRecords["resource:"+string(resource.ResourceID)]; source != "" {
-					owner = life.InstanceID(ownedPublisherPrefix + string(source))
-				}
-				if resource.State != v1.ResourceWithdrawn && has(owner) {
+				owner := holders[resource.ResourceID].Publisher
+				if resource.State != v1.ResourceWithdrawn && has(owner) && !r.plannedElsewhere(owner, asset.Asset) {
 					places[resourcePlace{resource.ResourceID, asset.Asset}] = true
 				}
 			}
@@ -341,7 +455,8 @@ func (env *diskEnv) placed(by func(life.InstanceID) bool) resourcePlaces {
 	}
 	entries, _ := readTail(*env)
 	for _, entry := range entries {
-		if entry.record.Outcome == "accepted" && entry.record.Applied && by(env.Owners[entry.owner].Instance) {
+		if entry.record.Outcome == "accepted" && entry.record.Applied && by(env.Owners[entry.owner].Instance) &&
+			!r.plannedElsewhere(entry.record.Instance, entry.record.Asset) {
 			records = append(records, entry.record)
 		}
 	}

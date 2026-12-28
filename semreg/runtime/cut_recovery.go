@@ -100,11 +100,14 @@ type obligation struct {
 // diskEnv is the recovery file: the accepted state and, under their instances,
 // the entries after it.
 type diskEnv struct {
-	State       *recoveryState `json:"state,omitempty"`
-	Owners      []ownerBlob    `json:"owners"`
-	Obligations []obligation   `json:"obligations,omitempty"`
-	Anchor      []byte         `json:"anchor,omitempty"`
-	Sample      uint64         `json:"sample,omitempty"`
+	State *recoveryState `json:"state,omitempty"`
+	// Position is the highest commit position the file has had an accepted entry
+	// at. It is told also when that entry cannot be read.
+	Position    uint64       `json:"position,omitempty"`
+	Owners      []ownerBlob  `json:"owners"`
+	Obligations []obligation `json:"obligations,omitempty"`
+	Anchor      []byte       `json:"anchor,omitempty"`
+	Sample      uint64       `json:"sample,omitempty"`
 }
 
 type ownerBlob struct {
@@ -264,7 +267,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	unreadable := maps.Clone(corrupt)
 	// What was kept aside comes back after the entries of the other publishers,
 	// which the host accepted without it.
-	late, out := env.waitingOwners(unreadable)
+	late, out := r.waitingOwners(ctx, &env, unreadable)
 	for _, owner := range sortedKeys(out) {
 		corrupt[owner] = true
 		fail(owner, errStaysOut)
@@ -322,15 +325,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	}
 	items, passed := r.dropSuperseded(items)
 	items = slices.DeleteFunc(items, func(item replayItem) bool { return item.stored })
-	sort.SliceStable(items, func(i, j int) bool {
-		if late[items[i].owner] != late[items[j].owner] {
-			return late[items[j].owner]
-		}
-		if items[i].record.Position != items[j].record.Position {
-			return items[i].record.Position < items[j].record.Position
-		}
-		return items[i].record.Seq < items[j].record.Seq
-	})
+	orderReplay(items, late)
 	// A cursor that left the snapshot with its epoch recognizes no replay, so
 	// what an earlier restore or a live commit applied is told by its position.
 	r.mu.Lock()
@@ -349,15 +344,16 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			}
 			group := items[:n]
 			items = items[n:]
-			left := skip[item.owner]
+			left := slices.ContainsFunc(group, func(member replayItem) bool { return skip[member.owner] })
+			err := errRelatedIncomplete
 			if !left {
-				if err := r.replayOwned(ctx, group, applied, unrestored, gapped); err != nil {
-					fail(item.owner, err)
-					left = true
-				}
+				err = r.replayOwned(ctx, group, applied, unrestored, gapped)
+				left = err != nil
 			}
 			for _, member := range group {
 				if left {
+					// Of a set with several owners, none is restored.
+					fail(member.owner, err)
 					leave(member)
 				} else {
 					homes.noteVerified(member.record)
@@ -389,7 +385,8 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 		r.noteApplied(item.record)
 		r.mu.Unlock()
 	}
-	r.svc.passPosition(passed)
+	// The next commit does not take the position of an entry that was left out.
+	r.svc.passPosition(max(passed, env.highWater()))
 	r.noteContinuity(env)
 	homes.reserve(refused)
 	r.mu.Lock()
@@ -481,8 +478,7 @@ func (r *Recovery) dropSuperseded(items []replayItem) ([]replayItem, uint64) {
 // departed reports that the plan no longer has the entry's asset, or has its
 // instance on another one.
 func (r *Recovery) departed(item replayItem, superseded map[v1.AssetID]bool) bool {
-	current, planned := r.assets[item.owner]
-	return planned && !item.record.Delegated && current != item.record.Asset || superseded[item.record.Asset]
+	return !item.record.Delegated && r.plannedElsewhere(item.owner, item.record.Asset) || superseded[item.record.Asset]
 }
 
 // supersededAssets are those a planned instance published under and none
@@ -946,6 +942,7 @@ func (s *Service) markFailed(id life.InstanceID) {
 func appendRecord(prev []byte, record journalRecord) ([]byte, error) {
 	env := decodeEnv(prev)
 	if record.Outcome == "accepted" && record.Applied {
+		env.Position = max(env.Position, record.Position)
 		env.noteHomes(record)
 	}
 	raw, err := json.Marshal(record)

@@ -114,7 +114,8 @@ state and its entries while other sources go on. Once the entries can be restore
 again, the next start brings the source back beside what the others have
 published since. If one of those publications does not fit beside it, or another
 home has taken one of its resources, that publication stays and the source remains
-unavailable.
+unavailable. A managed driver whose stored entries cannot be read is treated the
+same way.
 
 Stored state from before the host recorded last homes does not say where a
 resource was last current. For a resource in such a state the withdrawal alone

@@ -33,6 +33,13 @@ func publisherOf(source v1.SourceID) life.InstanceID {
 // it again from the state directory.
 func changeStored(t *testing.T, rt *Runtime, state string, change func(*diskEnv)) *Runtime {
 	t.Helper()
+	storeChanged(t, rt, state, change)
+	return openEvidence(t, state)
+}
+
+// storeChanged is changeStored without the reopen.
+func storeChanged(t *testing.T, rt *Runtime, state string, change func(*diskEnv)) {
+	t.Helper()
 	ctx := context.Background()
 	// The host stops here as in a crash: what a close still writes is replaced.
 	env := decodeEnv(rt.recovery.store.Recovery().Payload)
@@ -53,19 +60,23 @@ func changeStored(t *testing.T, rt *Runtime, state string, change func(*diskEnv)
 	}
 	store.Close()
 	store.Release()
-	return openEvidence(t, state)
 }
 
 // openEvidence is a host with a managed driver on an asset of its own. A host
 // without one does not start on damaged entries.
 func openEvidence(t *testing.T, state string) *Runtime {
 	t.Helper()
+	return openEvidenceOn(t, state, "asset:driver", binderFactory{})
+}
+
+func openEvidenceOn(t *testing.T, state string, asset v1.AssetID, factory binderFactory) *Runtime {
+	t.Helper()
 	ctx, ref := context.Background(), life.Ref{Driver: binderKind, Instance: "binder.one"}
 	rt, err := OpenHost(ctx, life.Installation{
 		Key: "installation.owned", Bridge: "bridge.owned", StateDir: state, Clock: newTestClock(),
-		Instances: []life.InstanceConfig{{Driver: ref.Driver, Instance: ref.Instance, Enabled: true, Asset: "asset:driver",
+		Instances: []life.InstanceConfig{{Driver: ref.Driver, Instance: ref.Instance, Enabled: true, Asset: asset,
 			Config: driver.Config{Instance: string(ref.Instance), Enabled: true}}},
-	}, evidenceOptions(), binderFactory{})
+	}, evidenceOptions(), factory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,4 +431,356 @@ func TestOwnedLeftOutStagedSetBlocksNoOtherSource(t *testing.T) {
 		t.Fatal("the repaired set was not restored")
 	}
 	assertServedBy(t, mustCaptureOwned(t, host), ownedHomeB, ownedSuccessor, "1")
+}
+
+var evidenceDriver = life.Ref{Driver: binderKind, Instance: "binder.one"}
+
+func driverFailed(rt *Runtime) bool { return rt.svc.failedInstance(evidenceDriver.ID()) }
+
+// driverTail are the stored entries of the managed driver.
+func driverTail(t *testing.T, env diskEnv) json.RawMessage {
+	t.Helper()
+	at := slices.IndexFunc(env.Owners, func(o ownerBlob) bool { return o.Instance == evidenceDriver.ID() })
+	if at < 0 {
+		t.Fatal("the tail has no entry of the driver")
+	}
+	return slices.Clone(env.Owners[at].Records)
+}
+
+func withDriverTail(records json.RawMessage) func(*diskEnv) {
+	return func(env *diskEnv) {
+		for i := range env.Owners {
+			if env.Owners[i].Instance == evidenceDriver.ID() {
+				env.Owners[i].Records = records
+			}
+		}
+	}
+}
+
+// driverTurn publishes for the driver in the first home, and changes no record.
+func driverTurn(t *testing.T, rt *Runtime) {
+	t.Helper()
+	ctx, port := context.Background(), &hostPublisher{session: sessionOf(t, rt, evidenceDriver), rt: rt}
+	tx, err := port.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(tx.Stage(v1.PublicationBatch{AssetID: ownedHomeA, SourceID: port.session.spec.Source}), tx.Commit(ctx)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// foldedVehicle is a host whose checkpoint has a vehicle of the managed driver
+// in the first home, while the tail has only later entries of the driver.
+func foldedVehicle(t *testing.T, state string) *Runtime {
+	t.Helper()
+	ctx := context.Background()
+	rt := openEvidenceOn(t, state, ownedHomeA, binderFactory{})
+	mustPublishAsDriver(t, ctx, rt, evidenceDriver, v1.ResourceCurrent, "1")
+	for range recoveryTail {
+		driverTurn(t, rt)
+	}
+	env := decodeEnv(rt.recovery.store.Recovery().Payload)
+	entries, _ := readTail(env)
+	if len(env.Owners) != 1 || slices.ContainsFunc(entries, func(e *tailEntry) bool { return len(e.record.Batch.ResourceUpserts) != 0 }) {
+		t.Fatal("the vehicle is still in the tail")
+	}
+	return rt
+}
+
+func vehicleCurrent(t *testing.T, rt *Runtime, home v1.AssetID, id v1.ResourceID) bool {
+	t.Helper()
+	for _, snapshot := range mustCaptureOwned(t, rt).Members {
+		if snapshot.AssetID == home {
+			return slices.ContainsFunc(snapshot.Resources, func(r v1.Resource) bool { return r.ResourceID == id && r.State == v1.ResourceCurrent })
+		}
+	}
+	return false
+}
+
+// Only the tail of a managed driver is damaged. Like that of a host-owned
+// source, its readable checkpoint outlives what healthy sources publish, in
+// another home or in the same one.
+func TestManagedDriverUnreadableTailKeepsCheckpoint(t *testing.T) {
+	for _, home := range []v1.AssetID{ownedHomeB, ownedHomeA} {
+		t.Run("healthy writes in "+string(home), func(t *testing.T) {
+			ctx, state := context.Background(), t.TempDir()
+			rt := foldedVehicle(t, state)
+			want, source := assetSnap(t, rt.svc, ownedHomeA), sessionOf(t, rt, evidenceDriver).spec.Source
+			whole := driverTail(t, decodeEnv(rt.recovery.store.Recovery().Payload))
+			reopen := func(host *Runtime, change func(*diskEnv)) *Runtime {
+				t.Helper()
+				storeChanged(t, host, state, change)
+				return openEvidenceOn(t, state, ownedHomeA, binderFactory{})
+			}
+			host := reopen(rt, withDriverTail(json.RawMessage(`"unreadable"`)))
+			for i := range 2 {
+				peerWrites(t, host, home, "vehicle.peer"+strconv.Itoa(i))
+				if !driverFailed(host) || vehicleCurrent(t, host, ownedHomeA, "vehicle.owned") {
+					t.Fatal("the unavailable driver still serves its vehicle")
+				}
+				claim := ownedVehicle(ownedHomeB, ownedCompetitor, "vehicle.owned")
+				refuseBoth(t, ctx, host, openOwned(t, host, ownedCompetitor), claim, v1.DuplicateIdentity)
+				if host = reopen(host, func(*diskEnv) {}); !driverFailed(host) {
+					t.Fatal("the damaged entries were restored after a reopen")
+				}
+			}
+
+			// The repaired file, before the driver starts again.
+			restored, err := restoredFrom(t, damagedPayload(t, host, withDriverTail(whole)), evidenceOptions(), func(r *Recovery) {
+				r.note(SessionSpec{Driver: evidenceDriver.Driver, Instance: evidenceDriver.Instance, Validators: hostValidators()})
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := assetSnap(t, restored.svc, ownedHomeA)
+			if home != ownedHomeA && !reflect.DeepEqual(got, want) {
+				t.Fatalf("the repaired snapshot is\n%+v\nwant\n%+v", got, want)
+			}
+			cursorOf := func(snapshot v1.Snapshot) v1.Uint64 {
+				at := slices.IndexFunc(snapshot.Cursors, func(c v1.PublicationCursor) bool { return c.SourceID == source })
+				if at < 0 {
+					t.Fatal("the driver has no cursor")
+				}
+				return snapshot.Cursors[at].LastSequence
+			}
+			if cursorOf(got) != cursorOf(want) {
+				t.Fatalf("the repaired driver is at %s, want %s", cursorOf(got), cursorOf(want))
+			}
+
+			host = reopen(host, withDriverTail(whole))
+			for range 2 {
+				if driverFailed(host) || !vehicleCurrent(t, host, ownedHomeA, "vehicle.owned") {
+					t.Fatal("the repaired driver does not serve its vehicle")
+				}
+				if status, err := host.Snapshot(evidenceDriver); err != nil || status.ObservedState != life.ObservedRunning {
+					t.Fatalf("the repaired driver = %+v, %v", status, err)
+				}
+				for _, name := range []v1.ResourceID{"vehicle.peer0", "vehicle.peer1"} {
+					if !vehicleCurrent(t, host, home, name) {
+						t.Fatalf("the healthy source's %s is not current", name)
+					}
+				}
+				peerWrites(t, host, home, "vehicle.after"+strconv.Itoa(len(assetSnap(t, host.svc, home).Resources)))
+				host = reopen(host, func(*diskEnv) {})
+			}
+		})
+	}
+}
+
+// While the driver was unavailable, the recorded owner of the vehicle in the
+// other home made it current there again. The repaired driver does not make it
+// current twice. Planned on another asset, it has left the vehicle and starts.
+func TestManagedDriverReturningAfterVehicleWasTaken(t *testing.T) {
+	ctx, state := context.Background(), t.TempDir()
+	rt := openEvidenceOn(t, state, ownedHomeA, binderFactory{})
+	first := openOwned(t, rt, ownedSource)
+	taken := ownedVehicle(ownedHomeB, ownedSource, "vehicle.owned")
+	mustSend(t, ctx, first, false, taken)
+	taken.SourceUpserts, taken.ResourceUpserts[0].State, taken.ResourceUpserts[0].Revision = nil, v1.ResourceWithdrawn, "2"
+	mustSend(t, ctx, first, false, taken)
+	mustPublishAsDriver(t, ctx, rt, evidenceDriver, v1.ResourceCurrent, "1")
+	peerWrites(t, rt, ownedHomeB, "vehicle.peer")
+	driverTurn(t, rt) // The vehicle itself is in the checkpoint only.
+	whole := driverTail(t, decodeEnv(rt.recovery.store.Recovery().Payload))
+	storeChanged(t, rt, state, withDriverTail(json.RawMessage(`"unreadable"`)))
+	host := openEvidenceOn(t, state, ownedHomeA, binderFactory{})
+	taken.ResourceUpserts[0].State, taken.ResourceUpserts[0].Revision = v1.ResourceCurrent, "3"
+	mustSend(t, ctx, openOwned(t, host, ownedSource), false, taken)
+	peerWrites(t, host, ownedHomeB, "vehicle.later")
+
+	storeChanged(t, host, state, withDriverTail(whole))
+	host = openEvidenceOn(t, state, ownedHomeA, binderFactory{})
+	if !driverFailed(host) || vehicleCurrent(t, host, ownedHomeA, "vehicle.owned") || !vehicleCurrent(t, host, ownedHomeB, "vehicle.owned") {
+		t.Fatal("the repaired driver took the vehicle back")
+	}
+	for range 2 {
+		storeChanged(t, host, state, func(*diskEnv) {})
+		host = openEvidenceOn(t, state, "asset:driver-moved", binderFactory{})
+		if status, err := host.Snapshot(evidenceDriver); err != nil || driverFailed(host) || status.ObservedState != life.ObservedRunning {
+			t.Fatalf("the moved driver = %+v, %v", status, err)
+		}
+		if vehicleCurrent(t, host, ownedHomeA, "vehicle.owned") || !vehicleCurrent(t, host, ownedHomeB, "vehicle.owned") {
+			t.Fatal("the moved driver kept the vehicle")
+		}
+	}
+	for _, asset := range decodeEnv(host.recovery.store.Recovery().Payload).State.Assets {
+		if len(asset.Kept) != 0 {
+			t.Fatal("the checkpoint of the moved driver is still kept")
+		}
+	}
+}
+
+// The only accepted entries are one staged set, and they cannot be read. The
+// next staged set of another source gets a later position, so both are restored,
+// each once, when the entries are whole again.
+func TestOwnedUnreadableStagedSetKeepsItsPosition(t *testing.T) {
+	silent := binderFactory{links: &linkPlan{silent: true}}
+	for _, damaged := range []string{"unreadable", "one entry without a stored mark"} {
+		t.Run(damaged, func(t *testing.T) {
+			ctx, state := context.Background(), t.TempDir()
+			rt := openEvidenceOn(t, state, "asset:driver", silent)
+			reopen := func(host *Runtime, change func(*diskEnv)) *Runtime {
+				t.Helper()
+				storeChanged(t, host, state, change)
+				return openEvidenceOn(t, state, "asset:driver", silent)
+			}
+			mustSend(t, ctx, openOwned(t, rt, ownedSource), true, ownedVehicle(ownedHomeA, ownedSource, "vehicle.owned"))
+			whole := tailOf(t, rt, ownedSource)
+			host := reopen(rt, func(env *diskEnv) {
+				broken := json.RawMessage(`"unreadable"`)
+				if damaged != "unreadable" {
+					var records []map[string]json.RawMessage
+					if err := json.Unmarshal(whole, &records); err != nil {
+						t.Fatal(err)
+					}
+					records[0]["receipt"] = json.RawMessage(`7`)
+					broken, _ = json.Marshal(records)
+					env.Position = 0
+				}
+				withTail(ownedSource, broken)(env)
+			})
+			if !unavailableOwner(host, ownedSource) {
+				t.Fatal("the damaged entries were restored")
+			}
+			mustSend(t, ctx, openOwned(t, host, ownedPeer), true, ownedVehicle(ownedHomeB, ownedPeer, "vehicle.peer"))
+
+			host = reopen(host, withTail(ownedSource, whole))
+			positions := map[uint64]life.InstanceID{}
+			entries, _ := readTail(decodeEnv(host.recovery.store.Recovery().Payload))
+			for _, entry := range entries {
+				if other, used := positions[entry.record.Position]; used {
+					t.Fatalf("%s and %s share position %d", other, entry.record.Instance, entry.record.Position)
+				}
+				positions[entry.record.Position] = entry.record.Instance
+			}
+			for range 2 {
+				if len(entries) != 2 || unavailableOwner(host, ownedSource) || unavailableOwner(host, ownedPeer) {
+					t.Fatalf("the repaired sets were not restored from %d entries", len(entries))
+				}
+				for home, name := range map[v1.AssetID]v1.ResourceID{ownedHomeA: "vehicle.owned", ownedHomeB: "vehicle.peer"} {
+					snapshot := assetSnap(t, host.svc, home)
+					if !vehicleCurrent(t, host, home, name) || len(snapshot.Cursors) != 1 || snapshot.Cursors[0].LastSequence != "1" {
+						t.Fatalf("%s has %+v at %+v", home, snapshot.Resources, snapshot.Cursors)
+					}
+				}
+				host = reopen(host, func(*diskEnv) {})
+			}
+
+			// A file whose sets do share a position is refused for both sources, and
+			// a source in the same homes goes on.
+			host = reopen(host, func(env *diskEnv) {
+				var records []map[string]json.RawMessage
+				if err := json.Unmarshal(tailOf(t, host, ownedPeer), &records); err != nil {
+					t.Fatal(err)
+				}
+				for position, owner := range positions {
+					if owner == publisherOf(ownedSource) {
+						records[0]["position"], _ = json.Marshal(position)
+					}
+				}
+				raw, _ := json.Marshal(records)
+				withTail(ownedPeer, raw)(env)
+			})
+			if !unavailableOwner(host, ownedSource) || !unavailableOwner(host, ownedPeer) ||
+				vehicleCurrent(t, host, ownedHomeA, "vehicle.owned") || vehicleCurrent(t, host, ownedHomeB, "vehicle.peer") {
+				t.Fatal("a set of two sources was restored")
+			}
+			mustSend(t, ctx, openOwned(t, host, ownedCompetitor), true, ownedVehicle(ownedHomeB, ownedCompetitor, "vehicle.other"))
+		})
+	}
+}
+
+// While the driver was unavailable, a healthy source took the slot of a vehicle
+// that only an unreadable entry of the driver had. The repaired entry does not
+// fit beside it. It stays in the file, and the healthy source keeps its vehicle
+// when the entries of both are folded.
+func TestManagedDriverReturningEntryYieldsToHealthySource(t *testing.T) {
+	ctx, state := context.Background(), t.TempDir()
+	rt := openEvidenceOn(t, state, ownedHomeA, binderFactory{})
+	mustPublishAsDriver(t, ctx, rt, evidenceDriver, v1.ResourceCurrent, "1")
+	whole := driverTail(t, decodeEnv(rt.recovery.store.Recovery().Payload))
+	storeChanged(t, rt, state, withDriverTail(json.RawMessage(`"unreadable"`)))
+	host := openEvidenceOn(t, state, ownedHomeA, binderFactory{})
+	slot, replacement := "vehicle.owned", ownedVehicle(ownedHomeA, ownedPeer, "vehicle.replacement")
+	replacement.ResourceUpserts[0].Anchor.Slot = &slot
+	mustSend(t, ctx, openOwned(t, host, ownedPeer), false, replacement)
+
+	storeChanged(t, host, state, withDriverTail(whole))
+	for i := range 3 {
+		host = openEvidenceOn(t, state, ownedHomeA, binderFactory{})
+		if !driverFailed(host) || unavailableOwner(host, ownedPeer) ||
+			!vehicleCurrent(t, host, ownedHomeA, "vehicle.replacement") || vehicleCurrent(t, host, ownedHomeA, "vehicle.owned") {
+			t.Fatalf("start %d: the driver took the place of the healthy source", i)
+		}
+		peerWrites(t, host, ownedHomeB, "vehicle.peer"+strconv.Itoa(i))
+		env, held := decodeEnv(host.recovery.store.Recovery().Payload), 0
+		entries, _ := readTail(env)
+		for _, entry := range entries {
+			if entry.record.Instance == evidenceDriver.ID() {
+				held += len(entry.record.Batch.ResourceUpserts)
+			}
+		}
+		for _, asset := range env.State.Assets {
+			for _, record := range asset.LeftOut {
+				held += len(record.Batch.ResourceUpserts)
+			}
+		}
+		if held == 0 {
+			t.Fatal("the entry of the driver left the file")
+		}
+		storeChanged(t, host, state, func(*diskEnv) {})
+	}
+}
+
+// A healthy source took the slot of the vehicle in the driver's checkpoint. The
+// repaired driver stays out as long as the plan has it there. Once it has moved,
+// its checkpoint is given up, and it can move back as a new publisher.
+func TestManagedDriverMovesAwayFromReplacedCheckpoint(t *testing.T) {
+	ctx, state := context.Background(), t.TempDir()
+	rt := foldedVehicle(t, state)
+	whole := driverTail(t, decodeEnv(rt.recovery.store.Recovery().Payload))
+	storeChanged(t, rt, state, withDriverTail(json.RawMessage(`"unreadable"`)))
+	host := openEvidenceOn(t, state, ownedHomeA, binderFactory{})
+	slot, replacement := "vehicle.owned", ownedVehicle(ownedHomeA, ownedPeer, "vehicle.replacement")
+	replacement.ResourceUpserts[0].Anchor.Slot = &slot
+	mustSend(t, ctx, openOwned(t, host, ownedPeer), false, replacement)
+	peerWrites(t, host, ownedHomeA, "vehicle.peer")
+	storeChanged(t, host, state, withDriverTail(whole))
+	for i, step := range []struct {
+		asset v1.AssetID
+		runs  bool
+	}{{ownedHomeA, false}, {"asset:driver-moved", true}, {ownedHomeA, true}} {
+		host = openEvidenceOn(t, state, step.asset, binderFactory{})
+		status, err := host.Snapshot(evidenceDriver)
+		if err != nil || driverFailed(host) == step.runs || (status.ObservedState == life.ObservedRunning) != step.runs {
+			t.Fatalf("step %d: the driver = %+v, %v", i, status, err)
+		}
+		if !vehicleCurrent(t, host, ownedHomeA, "vehicle.replacement") || vehicleCurrent(t, host, ownedHomeA, "vehicle.owned") {
+			t.Fatalf("step %d: the driver took the place of the healthy source", i)
+		}
+		peerWrites(t, host, ownedHomeB, "vehicle.other"+strconv.Itoa(i))
+		storeChanged(t, host, state, func(*diskEnv) {})
+	}
+}
+
+// Entries of a publisher that comes back follow those of the others. An
+// observation made after such an entry on its asset still follows it.
+func TestReplayOrderOfReturningPublisher(t *testing.T) {
+	back, observer, peer := instanceOf("unit.back"), instanceOf("unit.observer"), instanceOf("unit.peer")
+	item := func(owner life.InstanceID, asset v1.AssetID, delegated bool, position uint64) replayItem {
+		return replayItem{owner: owner, record: journalRecord{Instance: owner, Asset: asset, Delegated: delegated, Position: position}}
+	}
+	items := []replayItem{
+		item(observer, ownedHomeA, true, 4), item(peer, ownedHomeA, false, 5), item(back, ownedHomeA, false, 3),
+		item(observer, ownedHomeB, true, 6), item(observer, ownedHomeA, true, 2),
+	}
+	orderReplay(items, map[life.InstanceID]bool{back: true})
+	var got []uint64
+	for _, item := range items {
+		got = append(got, item.record.Position)
+	}
+	if want := []uint64{2, 5, 6, 3, 4}; !slices.Equal(got, want) {
+		t.Fatalf("replayed at %v, want %v", got, want)
+	}
 }

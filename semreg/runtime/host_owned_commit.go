@@ -409,6 +409,8 @@ func (r *Recovery) resolveOwnedReadback(write *ambiguousWrite, payload []byte) {
 	}
 }
 
+var errRelatedIncomplete = errors.New("runtime: related publication recovery is incomplete")
+
 // replayOwned validates every member of an accepted tail entry before making
 // any part of it available to a capture.
 func (r *Recovery) replayOwned(ctx context.Context, group []replayItem, applied map[publisherSource]uint64, unrestored, gapped map[v1.AssetID]bool) error {
@@ -422,7 +424,7 @@ func (r *Recovery) replayOwned(ctx context.Context, group []replayItem, applied 
 			return err
 		}
 		if unrestored[record.Asset] || item.owner != group[0].owner || !ownedPublisher(item.owner) {
-			return errors.New("runtime: related publication recovery is incomplete")
+			return errRelatedIncomplete
 		}
 		if record.Position <= applied[sourceOfRecord(record)] {
 			continue
@@ -445,7 +447,7 @@ func (r *Recovery) replayOwned(ctx context.Context, group []replayItem, applied 
 		return nil
 	}
 	if len(members) != len(group) {
-		return errors.New("runtime: related publication recovery is incomplete")
+		return errRelatedIncomplete
 	}
 	s.installOwnedMembers(members, group[0].record.Publication)
 	r.mu.Lock()
