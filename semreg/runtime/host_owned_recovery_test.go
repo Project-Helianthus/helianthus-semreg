@@ -522,9 +522,16 @@ func TestOwnedSuccessorCannotRestoreResourceRetiredByMovedDriver(t *testing.T) {
 	mustWithdraw(t, ctx, earlier)
 	mustPublishAsDriver(t, ctx, rt, ref, v1.ResourceRetired, "3")
 
-	claim := ownedVehicle(ownedHomeB, ownedSuccessor, "vehicle.owned")
-	claim.ResourceUpserts[0].Revision = "3"
-	refuseBoth(t, ctx, rt, openOwned(t, rt, ownedSuccessor), claim, v1.DuplicateIdentity)
+	// The earlier source is the recorded owner in its home, and is refused too.
+	refuseClaims := func() {
+		t.Helper()
+		for _, source := range []v1.SourceID{ownedSuccessor, ownedSource} {
+			claim := ownedVehicle(ownedHomeB, source, "vehicle.owned")
+			claim.ResourceUpserts[0].Revision = "3"
+			refuseBoth(t, ctx, rt, openOwned(t, rt, source), claim, v1.DuplicateIdentity)
+		}
+	}
+	refuseClaims()
 	retiredInTail := func() bool {
 		entries, _ := readTail(decodeEnv(rt.recovery.store.Recovery().Payload))
 		return slices.ContainsFunc(entries, func(e *tailEntry) bool {
@@ -543,7 +550,7 @@ func TestOwnedSuccessorCannotRestoreResourceRetiredByMovedDriver(t *testing.T) {
 			if retiredInTail() {
 				t.Fatal("the retirement stayed in the tail")
 			}
-			refuseBoth(t, ctx, rt, openOwned(t, rt, ownedSuccessor), claim, v1.DuplicateIdentity)
+			refuseClaims()
 		}
 		if err := rt.Close(ctx); err != nil {
 			t.Fatal(err)
@@ -552,7 +559,7 @@ func TestOwnedSuccessorCannotRestoreResourceRetiredByMovedDriver(t *testing.T) {
 		if slices.ContainsFunc(assetSnap(t, rt.svc, ownedHomeA).Resources, func(r v1.Resource) bool { return r.ResourceID == "vehicle.owned" }) {
 			t.Fatal("the driver's resource stayed in the home it left")
 		}
-		refuseBoth(t, ctx, rt, openOwned(t, rt, ownedSuccessor), claim, v1.DuplicateIdentity)
+		refuseClaims()
 	}
 }
 

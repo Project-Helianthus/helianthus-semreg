@@ -100,7 +100,8 @@ identity, and a component inside one, needs that unit's anchor key on the link.
 Give the bindings, services, capabilities and candidates new IDs: those of the
 earlier source stay reserved while the snapshot holds them. The restoration is
 accepted only in the last home where the resource was current, and never for a
-resource that any home has retired. A source that has not withdrawn keeps its
+resource that any home has retired. The earlier source cannot restore a retired
+resource either. A source that has not withdrawn keeps its
 subject, and a restoration that is refused changes nothing. `Publish` also makes
 a restoration visible only with its durable outcome. If it returns
 `ErrOwnedCommitUncertain`, read the home after the readback to see whether the

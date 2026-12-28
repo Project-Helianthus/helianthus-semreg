@@ -60,15 +60,16 @@ func (r *Recovery) lastHome(id v1.ResourceID) resourceHome {
 	return r.homes[id]
 }
 
-// lastPublisher is who most recently made the resource current, also when the
-// restore was incomplete.
-func (r *Recovery) lastPublisher(id v1.ResourceID) life.InstanceID {
+// recordedHome is what the readable entries tell about the resource, also when
+// the restore was incomplete. It can name an earlier home than the last one, but
+// a retirement it has is final.
+func (r *Recovery) recordedHome(id v1.ResourceID) resourceHome {
 	if r == nil {
-		return ""
+		return resourceHome{}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.homes[id].Publisher
+	return r.homes[id]
 }
 
 // commitSuccession takes a direct publication that writes a resource of another
@@ -108,14 +109,16 @@ func (r *Recovery) commitSuccession(ctx context.Context, session *Session, batch
 // the kernel would report as a dangling reference. A resource whose last
 // publisher failed to restore is refused in every home, except to its recorded
 // owner there: the snapshot can lack it, and nothing tells that the publisher
-// released it.
+// released it. A resource that any home has retired is current again for no
+// source, its recorded owner included, also when no snapshot has the retirement.
 // The caller holds the service lock.
 func (s *Service) succeededResources(batch v1.PublicationBatch, before v1.Snapshot) (map[string]v1.Resource, error) {
 	restored := map[string]v1.Resource{}
 	for _, next := range batch.ResourceUpserts {
 		key := "resource:" + string(next.ResourceID)
 		owner := s.ownedRecords[batch.AssetID][key]
-		if owner != batch.SourceID && s.failed[s.recovery.lastPublisher(next.ResourceID)] {
+		recorded := s.recovery.recordedHome(next.ResourceID)
+		if next.State == v1.ResourceCurrent && recorded.Retired || owner != batch.SourceID && s.failed[recorded.Publisher] {
 			return nil, ownedCollision()
 		}
 		at := slices.IndexFunc(before.Resources, func(r v1.Resource) bool { return r.ResourceID == next.ResourceID })
@@ -157,12 +160,12 @@ func unidentifiedSuccessor() error {
 }
 
 // releasedResource reports that the recorded owner has withdrawn from the home,
-// that the home is the last one of the resource, and that no home retired it.
+// and that the home is the last one of the resource.
 // The placement checks refuse a resource that another home has current.
 func (s *Service) releasedResource(id v1.ResourceID, before v1.Snapshot, owner v1.SourceID) bool {
 	publisher := life.InstanceID(ownedPublisherPrefix + string(owner))
 	last := s.recovery.lastHome(id)
-	if last.Retired || last.Asset != before.AssetID || last.Publisher != publisher {
+	if last.Asset != before.AssetID || last.Publisher != publisher {
 		return false
 	}
 	return !slices.ContainsFunc(before.Sources, func(source v1.SourceDescriptor) bool {
