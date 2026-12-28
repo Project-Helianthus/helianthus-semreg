@@ -286,7 +286,13 @@ func (r *Recovery) commitOwned(ctx context.Context, commit *OwnedCommit) error {
 	if err != nil {
 		return err
 	}
-	position := s.positionUnsafe() + 1
+	return r.storeOwned(ctx, commit, members, mono)
+}
+
+// storeOwned makes members that were validated at mono durable, and then
+// visible. The caller holds seqMu since before that validation.
+func (r *Recovery) storeOwned(ctx context.Context, commit *OwnedCommit, members []ownedCommitMember, mono v1.MonotonicPoint) error {
+	position := r.svc.positionUnsafe() + 1
 	r.mu.Lock()
 	prev := append([]byte(nil), r.memory...)
 	base, err := withoutUnaccepted(prev)

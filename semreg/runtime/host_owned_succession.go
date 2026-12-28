@@ -10,25 +10,34 @@ import (
 )
 
 // resourceHome is the asset in which an accepted publication most recently made
-// a resource current, and who published it.
+// a resource current, and who published it. Retired is set once any home has
+// retired the resource, and stays set when the publisher leaves that home.
 type resourceHome struct {
 	Asset     v1.AssetID      `json:"asset"`
 	Publisher life.InstanceID `json:"publisher"`
 	Position  uint64          `json:"position"`
+	Retired   bool            `json:"retired,omitempty"`
 }
 
 type resourceHomes map[v1.ResourceID]resourceHome
 
-// note keeps the last home of each resource the accepted record made current.
+// note keeps the last home of each resource the accepted record made current,
+// and that the record retired it. Records can come in any order.
 func (h *resourceHomes) note(record journalRecord) {
 	for _, resource := range record.Batch.ResourceUpserts {
-		if resource.State != v1.ResourceCurrent || record.Position < (*h)[resource.ResourceID].Position {
+		home := (*h)[resource.ResourceID]
+		switch {
+		case resource.State == v1.ResourceRetired:
+			home.Retired = true
+		case resource.State == v1.ResourceCurrent && record.Position >= home.Position:
+			home.Asset, home.Publisher, home.Position = record.Asset, record.Instance, record.Position
+		default:
 			continue
 		}
 		if *h == nil {
 			*h = resourceHomes{}
 		}
-		(*h)[resource.ResourceID] = resourceHome{Asset: record.Asset, Publisher: record.Instance, Position: record.Position}
+		(*h)[resource.ResourceID] = home
 	}
 }
 
@@ -49,7 +58,9 @@ func (r *Recovery) lastHome(id v1.ResourceID) resourceHome {
 
 // commitSuccession takes a direct publication that writes a resource of another
 // source through the related commit, which is durable before it is visible. It
-// reports false for any other batch. The caller holds seqMu.
+// keeps the rules of a direct publication between homes, and prepares the batch
+// once, at its publication time. It reports false for any other batch. The
+// caller holds seqMu.
 func (r *Recovery) commitSuccession(ctx context.Context, session *Session, batch v1.PublicationBatch) (bool, error) {
 	s := r.svc
 	s.mu.Lock()
@@ -64,11 +75,14 @@ func (r *Recovery) commitSuccession(ctx context.Context, session *Session, batch
 	if err == nil {
 		member, err = s.prepareOwnedMember(session, batch, mono, livePublication)
 	}
+	if err == nil {
+		err = s.checkOtherHomes(batch)
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return true, err
 	}
-	return true, r.commitOwned(ctx, &OwnedCommit{members: []ownedCommitMember{member}})
+	return true, r.storeOwned(ctx, &OwnedCommit{}, []ownedCommitMember{member}, mono)
 }
 
 // succeededResources are the withdrawn resources of the home that the batch
@@ -122,12 +136,12 @@ func unidentifiedSuccessor() error {
 }
 
 // releasedResource reports that the recorded owner has withdrawn from the home,
-// and that the home is the last one of the resource. The placement checks
-// refuse a resource that another home has current or retired.
+// that the home is the last one of the resource, and that no home retired it.
+// The placement checks refuse a resource that another home has current.
 func (s *Service) releasedResource(id v1.ResourceID, before v1.Snapshot, owner v1.SourceID) bool {
 	publisher := life.InstanceID(ownedPublisherPrefix + string(owner))
 	last := s.recovery.lastHome(id)
-	if last.Asset != before.AssetID || last.Publisher != publisher {
+	if last.Retired || last.Asset != before.AssetID || last.Publisher != publisher {
 		return false
 	}
 	return !slices.ContainsFunc(before.Sources, func(source v1.SourceDescriptor) bool {

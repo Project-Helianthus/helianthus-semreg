@@ -486,33 +486,15 @@ func (s *Service) checkOwnedPublication(batch v1.PublicationBatch, before v1.Sna
 		return nil
 	}
 	keys := publicationRecords(batch)
-	asset, source := batch.AssetID, batch.SourceID
-	collision := func() error {
-		return &v1.Error{ID: v1.DuplicateIdentity, Detail: "publication identity already has an owner or home"}
-	}
 	if owned {
 		restored, err := s.checkHomeRecords(batch, before)
 		if err != nil {
 			return err
 		}
 		if len(restored) != 0 {
-			return collision() // Only commitSuccession and a staged commit restore.
+			return ownedCollision() // Only commitSuccession and a staged commit restore.
 		}
-		for home := range s.kernels {
-			if home == asset {
-				continue
-			}
-			snapshot := s.heldLocked(home).snapshot()
-			for key, current := range heldPublicationRecords(snapshot) {
-				if !keys[key] || key == sourceRecord(source) && s.ownedRecords[home][key] == source {
-					continue
-				}
-				if current || (s.ownedRecords[home][key] != source && !isWithdrawnResource(key, snapshot)) {
-					return collision()
-				}
-			}
-		}
-		return nil
+		return s.checkOtherHomes(batch)
 	}
 	for home, records := range s.ownedRecords {
 		var held map[string]bool
@@ -521,7 +503,7 @@ func (s *Service) checkOwnedPublication(batch v1.PublicationBatch, before v1.Sna
 				continue
 			}
 			// A withdrawn resource can move under the existing graph rules.
-			if home != asset && strings.HasPrefix(key, "resource:") {
+			if home != batch.AssetID && strings.HasPrefix(key, "resource:") {
 				if !keys[key] {
 					continue
 				}
@@ -532,7 +514,29 @@ func (s *Service) checkOwnedPublication(batch v1.PublicationBatch, before v1.Sna
 					continue
 				}
 			}
-			return collision()
+			return ownedCollision()
+		}
+	}
+	return nil
+}
+
+// checkOtherHomes refuses a direct host-owned publication that writes a record
+// another home has current, also when it writes the record in a withdrawn state,
+// or that another source holds there.
+func (s *Service) checkOtherHomes(batch v1.PublicationBatch) error {
+	keys, source := publicationRecords(batch), batch.SourceID
+	for home := range s.kernels {
+		if home == batch.AssetID {
+			continue
+		}
+		snapshot := s.heldLocked(home).snapshot()
+		for key, current := range heldPublicationRecords(snapshot) {
+			if !keys[key] || key == sourceRecord(source) && s.ownedRecords[home][key] == source {
+				continue
+			}
+			if current || (s.ownedRecords[home][key] != source && !isWithdrawnResource(key, snapshot)) {
+				return ownedCollision()
+			}
 		}
 	}
 	return nil

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/life"
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -507,6 +508,54 @@ func TestOwnedSuccessorCannotRestoreResourceRetiredElsewhere(t *testing.T) {
 	}
 }
 
+// The retirement outlives the entries and the state of the driver that made it,
+// which a restore leaves out once the driver has another asset.
+func TestOwnedSuccessorCannotRestoreResourceRetiredByMovedDriver(t *testing.T) {
+	ctx, state := context.Background(), t.TempDir()
+	options := driverSuccessionOptions()
+	rt, ref := openOwnedDriver(t, state, options, ownedHomeA)
+	mustSend(t, ctx, openOwned(t, rt, ownedPeer), false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
+	mustPublishAsDriver(t, ctx, rt, ref, v1.ResourceCurrent, "1")
+	mustPublishAsDriver(t, ctx, rt, ref, v1.ResourceWithdrawn, "2")
+	earlier := openOwned(t, rt, ownedSource)
+	mustSend(t, ctx, earlier, false, ownedVehicle(ownedHomeB, ownedSource, "vehicle.owned"))
+	mustWithdraw(t, ctx, earlier)
+	mustPublishAsDriver(t, ctx, rt, ref, v1.ResourceRetired, "3")
+
+	claim := ownedVehicle(ownedHomeB, ownedSuccessor, "vehicle.owned")
+	claim.ResourceUpserts[0].Revision = "3"
+	refuseBoth(t, ctx, rt, openOwned(t, rt, ownedSuccessor), claim, v1.DuplicateIdentity)
+	retiredInTail := func() bool {
+		entries, _ := readTail(decodeEnv(rt.recovery.store.Recovery().Payload))
+		return slices.ContainsFunc(entries, func(e *tailEntry) bool {
+			return slices.ContainsFunc(e.record.Batch.ResourceUpserts, func(r v1.Resource) bool { return r.State == v1.ResourceRetired })
+		})
+	}
+	if !retiredInTail() {
+		t.Fatal("the retirement left the tail before the driver moved")
+	}
+	for _, compacted := range []bool{false, true} {
+		if compacted {
+			peer := openOwned(t, rt, ownedPeer)
+			for i := 0; i <= recoveryTail; i++ {
+				mustSend(t, ctx, peer, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
+			}
+			if retiredInTail() {
+				t.Fatal("the retirement stayed in the tail")
+			}
+			refuseBoth(t, ctx, rt, openOwned(t, rt, ownedSuccessor), claim, v1.DuplicateIdentity)
+		}
+		if err := rt.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+		rt, _ = openOwnedDriver(t, state, options, "asset:driver-moved")
+		if slices.ContainsFunc(assetSnap(t, rt.svc, ownedHomeA).Resources, func(r v1.Resource) bool { return r.ResourceID == "vehicle.owned" }) {
+			t.Fatal("the driver's resource stayed in the home it left")
+		}
+		refuseBoth(t, ctx, rt, openOwned(t, rt, ownedSuccessor), claim, v1.DuplicateIdentity)
+	}
+}
+
 func TestOwnedSuccessorOnOperatorSlot(t *testing.T) {
 	eachPath(t, func(t *testing.T, staged bool) {
 		ctx := context.Background()
@@ -761,63 +810,148 @@ func TestOwnedSuccessorAfterManagedDriverMovedResource(t *testing.T) {
 	}
 }
 
-// The last home stays known after the driver that had the resource there moved
-// to another asset, whose restore leaves the driver's entries out.
-func TestOwnedSuccessorAfterManagedDriverLeftTheLastHome(t *testing.T) {
-	ctx, state := context.Background(), t.TempDir()
-	ref := life.Ref{Driver: binderKind, Instance: "binder.one"}
-	options := HostOptions{HostPublicationGrants: []HostPublicationGrant{
+// driverSuccessionOptions grants the second home to the earlier source and its
+// successor, and the first one, where the managed driver starts, to a peer.
+func driverSuccessionOptions() HostOptions {
+	return HostOptions{HostPublicationGrants: []HostPublicationGrant{
 		{Source: ownedSource, Assets: []v1.AssetID{ownedHomeB}}, {Source: ownedSuccessor, Assets: []v1.AssetID{ownedHomeB}},
 		{Source: ownedPeer, Assets: []v1.AssetID{ownedHomeA}},
 	}}
-	open := func(asset v1.AssetID) *Runtime {
-		t.Helper()
-		rt, err := OpenHost(ctx, life.Installation{
-			Key: "installation.owned", Bridge: "bridge.owned", StateDir: state, Clock: newTestClock(),
-			Instances: []life.InstanceConfig{{Driver: ref.Driver, Instance: ref.Instance, Enabled: true, Asset: asset,
-				Config: driver.Config{Instance: string(ref.Instance), Enabled: true}}},
-		}, options, binderFactory{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = rt.Close(ctx) })
-		if err := rt.Start(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if err := rt.WaitInitial(ctx); err != nil {
-			t.Fatal(err)
-		}
-		return rt
+}
+
+// openOwnedDriver is a host with one managed driver on the asset.
+func openOwnedDriver(t *testing.T, state string, options HostOptions, asset v1.AssetID) (*Runtime, life.Ref) {
+	t.Helper()
+	ctx, ref := context.Background(), life.Ref{Driver: binderKind, Instance: "binder.one"}
+	rt, err := OpenHost(ctx, life.Installation{
+		Key: "installation.owned", Bridge: "bridge.owned", StateDir: state, Clock: newTestClock(),
+		Instances: []life.InstanceConfig{{Driver: ref.Driver, Instance: ref.Instance, Enabled: true, Asset: asset,
+			Config: driver.Config{Instance: string(ref.Instance), Enabled: true}}},
+	}, options, binderFactory{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	rt := open(ownedHomeA)
-	mustSend(t, ctx, openOwned(t, rt, ownedPeer), false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
-	earlier := openOwned(t, rt, ownedSource)
-	mustSend(t, ctx, earlier, false, ownedVehicle(ownedHomeB, ownedSource, "vehicle.owned"))
-	mustWithdraw(t, ctx, earlier)
+	t.Cleanup(func() { _ = rt.Close(ctx) })
+	if err := rt.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.WaitInitial(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return rt, ref
+}
+
+// mustPublishAsDriver publishes the owned vehicle in the driver's first home.
+func mustPublishAsDriver(t *testing.T, ctx context.Context, rt *Runtime, ref life.Ref, state v1.ResourceState, revision v1.Uint64) {
+	t.Helper()
 	port := &hostPublisher{session: sessionOf(t, rt, ref), rt: rt}
+	batch := ownedVehicle(ownedHomeA, port.session.spec.Source, "vehicle.owned")
+	batch.SourceUpserts = nil
+	batch.ResourceUpserts[0].State, batch.ResourceUpserts[0].Revision = state, revision
 	tx, err := port.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch := ownedVehicle(ownedHomeA, port.session.spec.Source, "vehicle.owned")
-	batch.SourceUpserts = nil
 	if err := tx.Stage(batch); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// The last home stays known after the driver that had the resource there moved
+// to another asset, whose restore leaves the driver's entries out.
+func TestOwnedSuccessorAfterManagedDriverLeftTheLastHome(t *testing.T) {
+	ctx, state := context.Background(), t.TempDir()
+	options := driverSuccessionOptions()
+	rt, ref := openOwnedDriver(t, state, options, ownedHomeA)
+	mustSend(t, ctx, openOwned(t, rt, ownedPeer), false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
+	earlier := openOwned(t, rt, ownedSource)
+	mustSend(t, ctx, earlier, false, ownedVehicle(ownedHomeB, ownedSource, "vehicle.owned"))
+	mustWithdraw(t, ctx, earlier)
+	mustPublishAsDriver(t, ctx, rt, ref, v1.ResourceCurrent, "1")
 	for range 3 {
 		if err := rt.Close(ctx); err != nil {
 			t.Fatal(err)
 		}
-		rt = open("asset:driver-moved")
+		rt, _ = openOwnedDriver(t, state, options, "asset:driver-moved")
 		if slices.ContainsFunc(assetSnap(t, rt.svc, ownedHomeA).Resources, func(r v1.Resource) bool { return r.ResourceID == "vehicle.owned" }) {
 			t.Fatal("the driver's resource stayed in the home it left")
 		}
 		claim := ownedVehicle(ownedHomeB, ownedSuccessor, "vehicle.owned")
 		claim.ResourceUpserts[0].Revision = "3"
 		refuseBoth(t, ctx, rt, openOwned(t, rt, ownedSuccessor), claim, v1.DuplicateIdentity)
+	}
+}
+
+// sampledClock runs onSample before each reading of the monotonic clock.
+type sampledClock struct {
+	*testClock
+	onSample func()
+}
+
+func (c *sampledClock) Sample() (uint64, error) {
+	if c.onSample != nil {
+		c.onSample()
+	}
+	return c.testClock.Sample()
+}
+
+// The retained observation of the earlier source can expire at any reading of
+// the clock in a direct publication. No publisher changed the home, so that is
+// no conflict.
+func TestOwnedSuccessorPublishesWhileRetainedObservationExpires(t *testing.T) {
+	for reading := 1; reading <= 4; reading++ {
+		t.Run("reading "+strconv.Itoa(reading), func(t *testing.T) {
+			ctx, clock := context.Background(), &sampledClock{testClock: newTestClock()}
+			rt, err := OpenHost(ctx, life.Installation{
+				Key: "installation.owned", Bridge: "bridge.owned", StateDir: t.TempDir(), Clock: clock,
+			}, successionOptions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = rt.Close(ctx) })
+			if err := rt.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			earlier := openOwned(t, rt, ownedSource)
+			first := nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115")
+			// The host stamps the receipt on its own clock.
+			first.FactUpserts[0].Times.ReceiptMonotonic, first.FactUpserts[0].Times.EvaluateMonotonic = v1.MonotonicPoint{}, v1.MonotonicPoint{}
+			mustSend(t, ctx, earlier, false, first)
+			mustWithdraw(t, ctx, earlier)
+			before := ownedHostCapture(t, ctx, rt)
+			if len(before.Members[0].Retained) != 1 {
+				t.Fatalf("%d retained observations", len(before.Members[0].Retained))
+			}
+			successor := openOwned(t, rt, ownedSuccessor)
+			room := withoutFacts(nativeRoom(rt, ownedHomeA, ownedSuccessor, "3", "29315"))
+			readings := 0
+			clock.onSample = func() {
+				if readings++; readings == reading {
+					clock.advance(time.Millisecond) // Past the retention of the observation.
+				}
+			}
+			err = successor.Publish(ctx, room)
+			clock.onSample = nil
+			if err != nil {
+				t.Fatalf("publish: %v", err)
+			}
+			after := ownedHostCapture(t, ctx, rt)
+			if got := resourceIn(t, after.Members[0], successorRoom); got.State != v1.ResourceCurrent || got.Revision != "3" {
+				t.Fatalf("the room is %s at %s", got.State, got.Revision)
+			}
+			changes, err := rt.svc.Resume(ctx, before.Cursor, ownedFilter())
+			if err != nil || changes.Resync || len(changes.Commits) != 1 {
+				t.Fatalf("%d commits, %v", len(changes.Commits), err)
+			}
+			// The one publication time decides whether the observation is still there.
+			expired := after.Members[0].EvaluateMonotonic != before.Members[0].EvaluateMonotonic
+			if kept := len(after.Members[0].Retained); expired != (kept == 0) || reading <= 2 && !expired {
+				t.Fatalf("expired=%t with %d retained observations", expired, kept)
+			}
+		})
 	}
 }
 

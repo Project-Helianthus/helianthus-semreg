@@ -68,7 +68,7 @@ func TestSiteOwnedCommitRejectsNonCurrentForeignService(t *testing.T) {
 	site, err := Open(ctx, Config{
 		InstallationKey: "installation.owned", BridgeID: "bridge.owned", StateDir: t.TempDir(), Clock: newFixedClock(baseTime),
 		HostPublicationGrants: []HostPublicationGrant{
-			{Source: source, Assets: []v1.AssetID{heating}}, {Source: peer, Assets: []v1.AssetID{infrastructure}},
+			{Source: source, Assets: []v1.AssetID{heating}}, {Source: peer, Assets: []v1.AssetID{infrastructure, heating}},
 		},
 	})
 	if err != nil {
@@ -142,6 +142,34 @@ func TestSiteOwnedCommitRejectsNonCurrentForeignService(t *testing.T) {
 	}
 	if got := capture(); !reflect.DeepEqual(got, before) {
 		t.Fatal("refusal changed the accepted cut after withdrawal")
+	}
+
+	// A direct batch that restores a resource keeps the rule between homes for
+	// its other records, also for a service of its own source.
+	if err := pub.Publish(ctx, hostedRecords(t, heating, source, "room")); err != nil {
+		t.Fatal(err)
+	}
+	if err := pub.Withdraw(ctx); err != nil {
+		t.Fatal(err)
+	}
+	grid := hostedRecords(t, infrastructure, peer, "grid")
+	grid.SourceUpserts = nil
+	if err := owner.Publish(ctx, grid); err != nil {
+		t.Fatal(err)
+	}
+	restoration := successorRecords(t, heating, peer, "room", "3")
+	colliding := successorRecords(t, heating, peer, "room", "3")
+	colliding.ServiceUpserts[0].InstanceID = grid.ServiceUpserts[0].InstanceID
+	colliding.ServiceUpserts[0].Availability = v1.AvailabilityWithdrawn
+	before = capture()
+	if err := owner.Publish(ctx, colliding); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+		t.Fatalf("restoration with a service active in another home: got %v, want duplicate_identity", err)
+	}
+	if got := capture(); !reflect.DeepEqual(got, before) {
+		t.Fatal("the refused restoration changed the accepted cut")
+	}
+	if err := owner.Publish(ctx, restoration); err != nil {
+		t.Fatalf("restoration without the collision: %v", err)
 	}
 }
 
