@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -49,6 +50,9 @@ type Recovery struct {
 	// incomplete reports that the latest restore left accepted entries out
 	// because they failed. Any of them can have moved a resource.
 	incomplete bool
+	// homesAhead reports that the latest restore found more in homes than the
+	// store has in its index. A commit then stores homes.
+	homesAhead bool
 	// replicas holds the runtimes the stored state is built in. seqMu covers
 	// it.
 	replicas map[v1.AssetID]cachedReplica
@@ -262,7 +266,9 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			items = append(items, replayItem{owner: owner.Instance, record: record})
 		}
 	}
-	r.restoreHomes(env.State, items)
+	// Before restoreState, which takes publishers out of the decoded state.
+	homes := env.State.reservedHomes()
+	var refused resourceHomes
 	movedOff, gapped := r.assetHistory(items)
 	if env.State != nil {
 		for _, asset := range env.State.Assets {
@@ -272,6 +278,11 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 		}
 	}
 	superseded := r.supersededAssets(items)
+	for _, item := range items {
+		if r.departed(item, superseded) {
+			homes.noteVerified(item.record)
+		}
+	}
 	items, passed := r.dropSuperseded(items)
 	items = slices.DeleteFunc(items, func(item replayItem) bool { return item.stored })
 	sort.SliceStable(items, func(i, j int) bool {
@@ -298,22 +309,29 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			}
 			group := items[:n]
 			items = items[n:]
+			result := &homes
 			if skip[item.owner] {
-				continue
-			}
-			if err := r.replayOwned(ctx, group, applied, unrestored, gapped); err != nil {
+				result = &refused
+			} else if err := r.replayOwned(ctx, group, applied, unrestored, gapped); err != nil {
 				fail(item.owner, err)
+				result = &refused
+			}
+			for _, member := range group {
+				result.noteVerified(member.record)
 			}
 			continue
 		}
 		items = items[1:]
 		if skip[item.owner] || unrestored[item.record.Asset] {
+			refused.noteVerified(item.record)
 			continue
 		}
 		if position := item.record.Position; position != 0 && position <= applied[sourceOfRecord(item.record)] {
+			homes.noteVerified(item.record)
 			continue
 		}
 		if err := r.replay(ctx, item.record, gapped[item.record.Asset]); err != nil {
+			refused.noteVerified(item.record)
 			// An observation of what an instance took with it to another
 			// asset has nothing left to observe here.
 			if item.record.Delegated && movedOff[item.record.Asset] {
@@ -322,13 +340,17 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			fail(item.owner, err)
 			continue
 		}
+		homes.noteVerified(item.record)
 		r.mu.Lock()
 		r.noteApplied(item.record)
 		r.mu.Unlock()
 	}
 	r.svc.passPosition(passed)
 	r.noteContinuity(env)
+	homes.reserve(refused)
 	r.mu.Lock()
+	r.homes = homes
+	r.homesAhead = !reflect.DeepEqual(homes, env.State.storedHomes())
 	r.memory = append([]byte(nil), material.Payload...)
 	r.incomplete = len(failed) != 0
 	r.obligations = map[life.InstanceID]*obligation{}
@@ -344,20 +366,6 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 		return &life.RestoreError{Drivers: failed, Err: cause}
 	}
 	return nil
-}
-
-// restoreHomes takes the last homes from the accepted entries, those a restore
-// leaves out included.
-func (r *Recovery) restoreHomes(state *recoveryState, items []replayItem) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.homes = nil
-	if state != nil {
-		r.homes = maps.Clone(state.Homes)
-	}
-	for _, item := range items {
-		r.homes.note(item.record)
-	}
 }
 
 func (r *Recovery) noteContinuity(env diskEnv) {
@@ -416,15 +424,20 @@ func (r *Recovery) dropSuperseded(items []replayItem) ([]replayItem, uint64) {
 	var passed uint64
 	kept := items[:0]
 	for _, item := range items {
-		current, planned := r.assets[item.owner]
-		moved := planned && !item.record.Delegated && current != item.record.Asset
 		passed = max(passed, item.record.Position)
-		if moved || superseded[item.record.Asset] {
+		if r.departed(item, superseded) {
 			continue
 		}
 		kept = append(kept, item)
 	}
 	return kept, passed
+}
+
+// departed reports that the plan no longer has the entry's asset, or has its
+// instance on another one.
+func (r *Recovery) departed(item replayItem, superseded map[v1.AssetID]bool) bool {
+	current, planned := r.assets[item.owner]
+	return planned && !item.record.Delegated && current != item.record.Asset || superseded[item.record.Asset]
 }
 
 // supersededAssets are those a planned instance published under and none
@@ -753,7 +766,7 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 	prev := append([]byte(nil), r.memory...)
 	// An intent no publication followed is not kept beside the next one. prev
 	// stays what the store holds, which a write in doubt is settled against.
-	base, err := withoutUnaccepted(prev)
+	base, err := r.acceptedBase(prev)
 	if err != nil {
 		r.mu.Unlock()
 		return err
@@ -918,6 +931,21 @@ func appendRecord(prev []byte, record journalRecord) ([]byte, error) {
 	}
 	env.Owners = append(env.Owners, ownerBlob{Instance: record.Instance, Records: encoded})
 	sort.Slice(env.Owners, func(i, j int) bool { return env.Owners[i].Instance < env.Owners[j].Instance })
+	return stamp(env)
+}
+
+// acceptedBase is what the next entry is stored after: the accepted entries of
+// prev, with the last homes the latest restore completed. The caller holds r.mu.
+func (r *Recovery) acceptedBase(prev []byte) ([]byte, error) {
+	base, err := withoutUnaccepted(prev)
+	if err != nil || !r.homesAhead {
+		return base, err
+	}
+	env := decodeEnv(base)
+	if env.State == nil {
+		env.State = &recoveryState{}
+	}
+	env.State.Homes = r.homes
 	return stamp(env)
 }
 

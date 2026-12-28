@@ -295,7 +295,7 @@ func (r *Recovery) storeOwned(ctx context.Context, commit *OwnedCommit, members 
 	position := r.svc.positionUnsafe() + 1
 	r.mu.Lock()
 	prev := append([]byte(nil), r.memory...)
-	base, err := withoutUnaccepted(prev)
+	base, err := r.acceptedBase(prev)
 	records := make([]journalRecord, 0, len(members))
 	for _, member := range members {
 		if err != nil {

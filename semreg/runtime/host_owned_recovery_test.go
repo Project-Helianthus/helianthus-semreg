@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -1141,8 +1142,9 @@ func useGate(t *testing.T, ctx context.Context, rt *Runtime) *gateStore {
 	return store
 }
 
-// restoredFrom is a host with these grants that starts from the payload.
-func restoredFrom(t *testing.T, payload []byte, options HostOptions) (*Runtime, error) {
+// restoredFrom is a host with these grants that starts from the payload, after
+// what plan does to its recovery.
+func restoredFrom(t *testing.T, payload []byte, options HostOptions, plan ...func(*Recovery)) (*Runtime, error) {
 	t.Helper()
 	store := life.NewMemoryStore()
 	registerIDs(t, store, false)
@@ -1154,6 +1156,9 @@ func restoredFrom(t *testing.T, payload []byte, options HostOptions) (*Runtime, 
 	rt := &Runtime{svc: svc, recovery: svc.BindRecovery(store), ownedReady: true}
 	if err := rt.setHostPublicationGrants(options.HostPublicationGrants); err != nil {
 		t.Fatal(err)
+	}
+	for _, set := range plan {
+		set(rt.recovery)
 	}
 	return rt, rt.recovery.Restore(context.Background(), store.Recovery())
 }
@@ -1806,5 +1811,275 @@ func TestKernelEpochReplacementKeepsResources(t *testing.T) {
 	}
 	if len(after.Resources) != 2 || !reflect.DeepEqual(after.Resources, before.Resources) {
 		t.Fatalf("the replacement changed the resources: %+v", after.Resources)
+	}
+}
+
+// damagedPayload is the stored state of the host after damage.
+func damagedPayload(t *testing.T, rt *Runtime, damage func(*diskEnv)) []byte {
+	t.Helper()
+	env := decodeEnv(rt.recovery.store.Recovery().Payload)
+	damage(&env)
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// unreadable damages the entries of the source.
+func unreadable(t *testing.T, source v1.SourceID) func(*diskEnv) {
+	return func(env *diskEnv) {
+		t.Helper()
+		at := slices.IndexFunc(env.Owners, func(o ownerBlob) bool {
+			return o.Instance == life.InstanceID(ownedPublisherPrefix+string(source))
+		})
+		if at < 0 {
+			t.Fatalf("the tail has no entry of %s", source)
+		}
+		env.Owners[at].Records = json.RawMessage(`"unreadable"`)
+	}
+}
+
+// mustFail restores a host whose stored state has a damaged entry.
+func mustFail(t *testing.T, payload []byte, options HostOptions) *Runtime {
+	t.Helper()
+	rt, err := restoredFrom(t, payload, options)
+	if err == nil {
+		t.Fatal("the damaged entries were restored")
+	}
+	return rt
+}
+
+// inMemory is a host without earlier state, on a store in memory.
+func inMemory(t *testing.T, options HostOptions) *Runtime {
+	t.Helper()
+	rt, err := restoredFrom(t, []byte(`{}`), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rt
+}
+
+// The source and the resources of an unreadable successor have identifiers of
+// the full length. What it published leaves, and the peer in the same home keeps
+// its records and goes on.
+func TestOwnedUnreadableSuccessorWithLongestIdentifiers(t *testing.T) {
+	ctx, options := context.Background(), successionOptions()
+	long := func(prefix string) string { return prefix + strings.Repeat("x", 256-len(prefix)) }
+	successor, room := v1.SourceID(long("source:")), v1.ResourceID(long("room."))
+	options.HostPublicationGrants[1].Source = successor
+	rt := openOwnedRuntime(t, t.TempDir(), options)
+	peerZone := withResources(zoneOf(ownedPeer, "zone.peer", "room.peer", "1"), namedRoom("room.peer"))
+	mustSend(t, ctx, openOwned(t, rt, ownedPeer), false, peerZone)
+
+	subject := func(source v1.SourceID, revision v1.Uint64) v1.PublicationBatch {
+		shared := namedRoom("room.shared")
+		shared.ResourceID, shared.Revision = room, revision
+		return withResources(zoneOf(source, "zone.shared", room, revision), shared)
+	}
+	earlier := openOwned(t, rt, ownedSource)
+	mustSend(t, ctx, earlier, false, subject(ownedSource, "1"))
+	mustWithdraw(t, ctx, earlier)
+	p := openOwned(t, rt, successor)
+	mustSend(t, ctx, p, false, subject(successor, "3"))
+	for range recoveryTail {
+		mustSend(t, ctx, p, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: successor})
+	}
+
+	damaged := mustFail(t, damagedPayload(t, rt, unreadable(t, successor)), options)
+	check := func(host *Runtime) {
+		t.Helper()
+		member := assetSnap(t, host.svc, ownedHomeA)
+		for _, id := range []v1.ResourceID{room, "zone.shared", "zone.shared.empty"} {
+			if got := resourceIn(t, member, id); got.State != v1.ResourceWithdrawn || got.Revision != "4" {
+				t.Fatalf("%.20s of the unreadable successor is %s at %s", id, got.State, got.Revision)
+			}
+		}
+		if !reflect.DeepEqual(member.Relations, peerZone.RelationUpserts) || !reflect.DeepEqual(member.RelationAbsences, peerZone.AbsenceUpserts) {
+			t.Fatalf("relations %+v and absences %+v, want those of the peer", member.Relations, member.RelationAbsences)
+		}
+		for _, want := range peerZone.ResourceUpserts {
+			if got := resourceIn(t, member, want.ResourceID); !reflect.DeepEqual(got, want) {
+				t.Fatalf("the peer's %s is %+v", want.ResourceID, got)
+			}
+		}
+	}
+	check(damaged)
+	mustSend(t, ctx, openOwned(t, damaged, ownedPeer), false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
+	check(damaged)
+	check(mustFail(t, damaged.recovery.store.Recovery().Payload, options))
+}
+
+// The stored state is from before it had the last homes. The assets still tell
+// who holds a resource, also when its owner's later entries cannot be read, and
+// that a home retired one.
+func TestOwnedReservationWithoutStoredHomes(t *testing.T) {
+	options := successionOptions()
+	options.HostPublicationGrants[2].Assets = []v1.AssetID{ownedHomeB}
+	run := func(t *testing.T, withdrawn, shared bool) {
+		ctx := context.Background()
+		rt := inMemory(t, options)
+		owner := openOwned(t, rt, ownedSource)
+		if shared {
+			mustSend(t, ctx, openOwned(t, rt, ownedPeer), false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
+		}
+		mustSend(t, ctx, owner, false, nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115"))
+		if withdrawn {
+			mustWithdraw(t, ctx, owner)
+			owner = openOwned(t, rt, ownedSource)
+		}
+		mustSend(t, ctx, owner, false, ownedVehicle(ownedHomeB, ownedSource, "vehicle.owner"))
+		for range recoveryTail {
+			mustSend(t, ctx, owner, false, v1.PublicationBatch{AssetID: ownedHomeB, SourceID: ownedSource})
+		}
+		damaged := mustFail(t, damagedPayload(t, rt, func(env *diskEnv) {
+			env.State.Homes = nil
+			unreadable(t, ownedSource)(env)
+		}), options)
+		refused := func(host *Runtime) {
+			t.Helper()
+			for source, home := range map[v1.SourceID]v1.AssetID{ownedSuccessor: ownedHomeA, ownedCompetitor: ownedHomeB} {
+				before := mustCaptureOwned(t, host)
+				for _, staged := range []bool{false, true} {
+					if err := send(ctx, openOwned(t, host, source), staged, nativeRoom(rt, home, source, "1", "29315")); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+						t.Fatalf("%s claimed the room in %s, staged=%t: %v", source, home, staged, err)
+					}
+				}
+				if got := mustCaptureOwned(t, host); !reflect.DeepEqual(got.Members, before.Members) {
+					t.Fatal("a refused claim changed the host")
+				}
+			}
+		}
+		refused(damaged)
+		// The peer goes on, and what it stores keeps the reservation.
+		peer := openOwned(t, damaged, ownedPeer)
+		mustSend(t, ctx, peer, false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.new"))
+		stored := decodeEnv(damaged.recovery.store.Recovery().Payload).State.Homes[successorRoom]
+		if stored.Holders[ownedHomeA].Publisher != life.InstanceID(ownedPublisherPrefix+string(ownedSource)) || stored.Asset != "" {
+			t.Fatalf("the stored home of the room is %+v", stored)
+		}
+		for range recoveryTail {
+			mustSend(t, ctx, peer, true, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
+		}
+		refused(damaged)
+		reopened := mustFail(t, damaged.recovery.store.Recovery().Payload, options)
+		refused(reopened)
+		if got := resourceIn(t, assetSnap(t, reopened.svc, ownedHomeA), "vehicle.new"); got.State != v1.ResourceCurrent {
+			t.Fatalf("the peer's vehicle is %s", got.State)
+		}
+	}
+	for _, withdrawn := range []bool{false, true} {
+		for _, shared := range []bool{false, true} {
+			t.Run("withdrawn="+strconv.FormatBool(withdrawn)+" shared home="+strconv.FormatBool(shared), func(t *testing.T) { run(t, withdrawn, shared) })
+		}
+	}
+}
+
+// The driver retired the resource and has moved to another asset, so its state
+// leaves the home. A state without last homes still has the retirement then, and
+// what the host stores next keeps it.
+func TestOwnedRetirementOfMovedDriverWithoutStoredHomes(t *testing.T) {
+	ctx, options := context.Background(), driverSuccessionOptions()
+	rt, ref := openOwnedDriver(t, t.TempDir(), options, ownedHomeA)
+	mustPublishAsDriver(t, ctx, rt, ref, v1.ResourceCurrent, "1")
+	mustPublishAsDriver(t, ctx, rt, ref, v1.ResourceRetired, "2")
+	peer := openOwned(t, rt, ownedPeer)
+	mustSend(t, ctx, peer, false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
+	for range recoveryTail {
+		mustSend(t, ctx, peer, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
+	}
+	payload := damagedPayload(t, rt, func(env *diskEnv) {
+		entries, _ := readTail(*env)
+		if slices.ContainsFunc(entries, func(e *tailEntry) bool { return len(e.record.Batch.ResourceUpserts) != 0 }) {
+			t.Fatal("a publication of a resource is still in the tail")
+		}
+		env.State.Homes = nil
+	})
+	moved := func(r *Recovery) { r.assets = map[life.InstanceID]v1.AssetID{ref.ID(): "asset:driver-moved"} }
+	for _, stored := range []bool{false, true} {
+		host, err := restoredFrom(t, payload, options, moved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.ContainsFunc(assetSnap(t, host.svc, ownedHomeA).Resources, func(r v1.Resource) bool { return r.ResourceID == "vehicle.owned" }) {
+			t.Fatal("the driver's resource stayed in the home it left")
+		}
+		for _, staged := range []bool{false, true} {
+			if err := send(ctx, openOwned(t, host, ownedSuccessor), staged, ownedVehicle(ownedHomeB, ownedSuccessor, "vehicle.owned")); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+				t.Fatalf("a claim of the retired resource, stored=%t staged=%t: %v", stored, staged, err)
+			}
+		}
+		mustSend(t, ctx, openOwned(t, host, ownedPeer), false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
+		payload = host.recovery.store.Recovery().Payload
+	}
+}
+
+// A tail entry of the peer names records of the healthy owner, and the restore
+// refuses it. It changes nothing for the owner, neither in this run nor once the
+// entry has left the tail.
+func TestOwnedRefusedEntryLeavesRecordsOfAnotherSource(t *testing.T) {
+	for _, state := range []v1.ResourceState{v1.ResourceRetired, v1.ResourceCurrent} {
+		for _, sealed := range []bool{false, true} {
+			t.Run(string(state)+" own digest="+strconv.FormatBool(sealed), func(t *testing.T) {
+				ctx, options := context.Background(), successionOptions()
+				options.HostPublicationGrants[3].Assets = []v1.AssetID{ownedHomeA, ownedHomeB}
+				rt := inMemory(t, options)
+				zone := withResources(zoneOf(ownedSource, "zone.shared", successorRoom, "1"), namedRoom(successorRoom))
+				mustSend(t, ctx, openOwned(t, rt, ownedSource), false, zone)
+				peer := openOwned(t, rt, ownedPeer)
+				mustSend(t, ctx, peer, false, ownedVehicle(ownedHomeB, ownedPeer, "vehicle.peer"))
+				mustSend(t, ctx, peer, false, v1.PublicationBatch{AssetID: ownedHomeB, SourceID: ownedPeer})
+
+				payload := damagedPayload(t, rt, func(env *diskEnv) {
+					at := slices.IndexFunc(env.Owners, func(o ownerBlob) bool { return o.Instance == life.InstanceID(ownedPublisherPrefix+string(ownedPeer)) })
+					var records []journalRecord
+					if err := json.Unmarshal(env.Owners[at].Records, &records); err != nil {
+						t.Fatal(err)
+					}
+					last := &records[len(records)-1]
+					named := namedRoom(successorRoom)
+					named.State, named.Revision = state, "2"
+					last.Batch.ResourceUpserts = []v1.Resource{named}
+					if sealed {
+						last.Batch.ExpectedSemanticRevision = successorRevision(last.Batch.ExpectedSemanticRevision)
+						digest, err := last.Batch.ComputedDigest()
+						if err != nil {
+							t.Fatal(err)
+						}
+						last.Batch.BatchDigest = digest
+					}
+					env.Owners[at].Records, _ = json.Marshal(records)
+				})
+				host := mustFail(t, payload, options)
+				intact := rt.recovery.recordedHome(successorRoom)
+				update := func(revision v1.Uint64) {
+					t.Helper()
+					if got := host.recovery.recordedHome(successorRoom); got.Retired || !reflect.DeepEqual(got.Holders, intact.Holders) {
+						t.Fatalf("the refused entry left the home %+v, want %+v", got, intact)
+					}
+					room := namedRoom(successorRoom)
+					room.Revision, room.Origin.Evidence = revision, []v1.EvidenceRef{testEvidence("revision " + string(revision))}
+					mustSend(t, ctx, openOwned(t, host, ownedSource), false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedSource, ResourceUpserts: []v1.Resource{room}})
+					intact = host.recovery.recordedHome(successorRoom)
+					member := assetSnap(t, host.svc, ownedHomeA)
+					if got := resourceIn(t, member, successorRoom); got.State != v1.ResourceCurrent || got.Revision != revision {
+						t.Fatalf("the owner's room is %s at %s", got.State, got.Revision)
+					}
+					if !reflect.DeepEqual(member.Relations, zone.RelationUpserts) || !reflect.DeepEqual(member.RelationAbsences, zone.AbsenceUpserts) {
+						t.Fatalf("relations %+v and absences %+v", member.Relations, member.RelationAbsences)
+					}
+				}
+				update("2")
+				for range recoveryTail {
+					mustSend(t, ctx, openOwned(t, host, ownedSource), false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedSource})
+				}
+				entries, _ := readTail(decodeEnv(host.recovery.store.Recovery().Payload))
+				if slices.ContainsFunc(entries, func(e *tailEntry) bool { return e.record.Source == ownedPeer }) {
+					t.Fatal("the refused entry is still in the tail")
+				}
+				host = mustFail(t, host.recovery.store.Recovery().Payload, options)
+				update("3")
+			})
+		}
 	}
 }

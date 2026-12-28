@@ -835,10 +835,12 @@ func (r *Recovery) fold(ctx context.Context, state *recoveryState, record journa
 		return err
 	}
 	state.Position = max(state.Position, record.Position)
-	state.Homes.note(record)
 	asset.State, asset.Publishers = next, publishers
 	if !record.Delegated {
-		asset.add(record)
+		// A refused entry brought nothing.
+		if !p.failed[record.Instance] {
+			asset.add(record)
+		}
 		return nil
 	}
 	asset.Observers = addOnce(asset.Observers, record.Instance)
@@ -1139,6 +1141,8 @@ func withdrawLeftRecords(kernel *v1.PublicationKernel, source v1.SourceID, prior
 	for _, step := range steps(ownedWithdrawal(current, spec, records)) {
 		sequence := cursorSequence(current, spec) + 1
 		batch := blankBatch(spec, sequence, current.Revisions.Semantic, current.EvaluatedAt)
+		// A source ID can have the full length of an identifier.
+		batch.BatchID = v1.BatchID(fmt.Sprintf("batch:%s:%s:%d", spec.Epoch, instanceDigest(life.InstanceID(source)), sequence))
 		if sequence == 1 {
 			batch.SourceUpserts = []v1.SourceDescriptor{descriptor}
 		}
@@ -1313,7 +1317,6 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 		}
 		env.State.asset(record).Withdrawn = true
 		env.State.Position = max(env.State.Position, record.Position)
-		env.State.Homes.note(record)
 		entry.gone, changed = true, true
 	}
 	if !changed && len(live) <= recoveryTail {

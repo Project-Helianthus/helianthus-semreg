@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"reflect"
 	"slices"
@@ -59,6 +60,108 @@ func (h *resourceHomes) note(record journalRecord) {
 		}
 		(*h)[resource.ResourceID] = home
 	}
+}
+
+// noteVerified is note for a stored entry. One whose batch does not have its
+// digest is not what the host accepted.
+func (h *resourceHomes) noteVerified(record journalRecord) {
+	if digest, err := record.Batch.ComputedDigest(); err == nil && digest == record.Batch.BatchDigest {
+		h.note(record)
+	}
+}
+
+// reserve adds the resources that only entries a restore refused have. Such an
+// entry changes nothing of a resource that the restored entries or the stored
+// state name.
+func (h *resourceHomes) reserve(refused resourceHomes) {
+	for id, home := range refused {
+		if _, known := (*h)[id]; known {
+			continue
+		}
+		if *h == nil {
+			*h = resourceHomes{}
+		}
+		(*h)[id] = home
+	}
+}
+
+func (s *recoveryState) storedHomes() resourceHomes {
+	if s == nil {
+		return nil
+	}
+	return s.Homes
+}
+
+// reservedHomes are the stored last homes, completed from the assets: a state
+// can have resources from before it had the index. The assets tell who holds a
+// resource and that it is retired. They do not tell its last home, so such a
+// resource has no successor until a source makes it current again.
+func (s *recoveryState) reservedHomes() resourceHomes {
+	homes := maps.Clone(s.storedHomes())
+	if s == nil {
+		return homes
+	}
+	for _, asset := range s.Assets {
+		holders, retired := asset.holders()
+		for id, holder := range holders {
+			home := homes[id]
+			if _, known := home.Holders[asset.Asset]; !known && holder.Publisher != "" {
+				home.Holders = maps.Clone(home.Holders)
+				if home.Holders == nil {
+					home.Holders = map[v1.AssetID]resourceHolder{}
+				}
+				home.Holders[asset.Asset] = holder
+			}
+			home.Retired = home.Retired || retired[id]
+			if homes == nil {
+				homes = resourceHomes{}
+			}
+			homes[id] = home
+		}
+	}
+	return homes
+}
+
+// holders names who published each resource of the asset, and those that are
+// retired. A host-owned resource has a recorded owner. Any other one has the
+// driver that brought it, the latest one of several. Of a state that cannot be
+// read, only what each publisher brought is known.
+func (a *assetRecovery) holders() (map[v1.ResourceID]resourceHolder, map[v1.ResourceID]bool) {
+	brought, drivers := map[v1.ResourceID]resourceHolder{}, map[v1.ResourceID]resourceHolder{}
+	for _, owner := range sortedKeys(a.Published) {
+		published := a.Published[owner]
+		for _, id := range published.Resources {
+			holder := resourceHolder{Publisher: owner, Position: published.Position}
+			if holder.Position >= brought[id].Position {
+				brought[id] = holder
+			}
+			if !ownedPublisher(owner) && holder.Position >= drivers[id].Position {
+				drivers[id] = holder
+			}
+		}
+	}
+	var stored replayedState
+	if json.Unmarshal(a.State, &stored) != nil || stored.Current == nil {
+		return brought, nil
+	}
+	current, err := stored.snapshot(*stored.Current)
+	if err != nil {
+		return brought, nil
+	}
+	holders, retired := map[v1.ResourceID]resourceHolder{}, map[v1.ResourceID]bool{}
+	for _, resource := range current.Resources {
+		id := resource.ResourceID
+		holder := drivers[id]
+		if source := stored.OwnedRecords["resource:"+string(id)]; source != "" {
+			owner := life.InstanceID(ownedPublisherPrefix + string(source))
+			holder = resourceHolder{Publisher: owner}
+			if published := a.Published[owner]; published != nil {
+				holder.Position = published.Position
+			}
+		}
+		holders[id], retired[id] = holder, resource.State == v1.ResourceRetired
+	}
+	return holders, retired
 }
 
 // lastHome is the zero home while the host has not restored every accepted
