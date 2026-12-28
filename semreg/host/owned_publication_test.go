@@ -737,3 +737,121 @@ func TestSiteOwnedCommitRefusal(t *testing.T) {
 	}
 	assertCurrent(currentRef, current, currentCursor)
 }
+
+// successorRecords is the subject of hostedRecords as another source publishes
+// it: the same resource, and the source's own binding, service and candidate.
+func successorRecords(t *testing.T, asset v1.AssetID, source v1.SourceID, name string, revision v1.Uint64) v1.PublicationBatch {
+	t.Helper()
+	batch := hostedRecords(t, asset, source, name)
+	binding := batch.BindingUpserts[0].BindingID + ":successor"
+	batch.ResourceUpserts[0].Revision = revision
+	batch.BindingUpserts[0].BindingID, batch.IdentityLinkUpserts[0].BindingID = binding, binding
+	batch.ServiceUpserts[0].BindingID, batch.ServiceUpserts[0].InstanceID = binding, batch.ServiceUpserts[0].InstanceID+":successor"
+	fact := &batch.FactUpserts[0]
+	fact.CandidateID, fact.BindingID, fact.Origin.BindingID = fact.CandidateID+":successor", &binding, &binding
+	return batch
+}
+
+func TestSiteOwnedSuccessorAfterRestart(t *testing.T) {
+	const asset v1.AssetID = "asset:heating"
+	const earlier, successor v1.SourceID = "source:plant.a", "source:plant.b"
+	for _, staged := range []bool{false, true} {
+		name := "publish"
+		if staged {
+			name = "stage"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			cfg := Config{InstallationKey: "installation.owned", BridgeID: "bridge.owned", StateDir: t.TempDir(), Clock: newFixedClock(baseTime)}
+			open := func(sources ...v1.SourceID) *Site {
+				t.Helper()
+				cfg.HostPublicationGrants = nil
+				for _, source := range sources {
+					cfg.HostPublicationGrants = append(cfg.HostPublicationGrants, HostPublicationGrant{Source: source, Assets: []v1.AssetID{asset}})
+				}
+				site, err := Open(ctx, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = site.Close(ctx) })
+				if err := site.Start(ctx); err != nil {
+					t.Fatal(err)
+				}
+				return site
+			}
+			send := func(site *Site, source v1.SourceID, batch v1.PublicationBatch) error {
+				t.Helper()
+				pub, err := site.OpenOwnedPublication(ctx, source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !staged {
+					return pub.Publish(ctx, batch)
+				}
+				commit, err := pub.Stage(ctx, batch)
+				if err != nil {
+					return err
+				}
+				return commit.Commit(ctx)
+			}
+			capture := func(site *Site) driver.SemanticCut {
+				t.Helper()
+				cut, err := site.Tree().SemanticInput(driver.Filter{}).Capture(ctx, driver.Filter{Assets: []v1.AssetID{asset}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return cut
+			}
+
+			site := open(earlier)
+			first := hostedRecords(t, asset, earlier, "room")
+			if err := send(site, earlier, first); err != nil {
+				t.Fatal(err)
+			}
+			if err := site.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			// The host now has another source identity. The restart did not
+			// withdraw the earlier one, so the host completes that first.
+			site = open(earlier, successor)
+			if err := send(site, successor, successorRecords(t, asset, successor, "room", "2")); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+				t.Fatalf("takeover from an active source: %v", err)
+			}
+			pub, err := site.OpenOwnedPublication(ctx, earlier)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := pub.Withdraw(ctx); err != nil {
+				t.Fatal(err)
+			}
+			second := successorRecords(t, asset, successor, "room", "3")
+			if err := send(site, successor, second); err != nil {
+				t.Fatalf("publish the withdrawn subject under the new source: %v", err)
+			}
+			for range 2 {
+				cut := capture(site)
+				assertOwnedPlacement(t, cut, second)
+				facts := 0
+				for _, envelope := range cut.Snapshots[0].Facts {
+					facts += len(envelope.Candidates)
+				}
+				if facts != 1 || len(cut.Snapshots[0].Resources) != 1 || second.ResourceUpserts[0].ResourceID != first.ResourceUpserts[0].ResourceID {
+					t.Fatalf("%d current values and %d resources", facts, len(cut.Snapshots[0].Resources))
+				}
+				if err := send(site, earlier, v1.PublicationBatch{AssetID: asset, SourceID: earlier,
+					SourceUpserts: first.SourceUpserts, ResourceUpserts: successorRecords(t, asset, earlier, "room", "4").ResourceUpserts,
+				}); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+					t.Fatalf("the earlier source took the subject back: %v", err)
+				}
+				if got := capture(site); !reflect.DeepEqual(got, cut) {
+					t.Fatal("the refusal changed the cut")
+				}
+				if err := site.Close(ctx); err != nil {
+					t.Fatal(err)
+				}
+				site = open(earlier, successor)
+			}
+		})
+	}
+}

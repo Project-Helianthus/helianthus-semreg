@@ -488,10 +488,9 @@ func (s *Service) checkOwnedPublication(batch v1.PublicationBatch, before v1.Sna
 		return &v1.Error{ID: v1.DuplicateIdentity, Detail: "publication identity already has an owner or home"}
 	}
 	if owned {
-		for key := range heldPublicationRecords(before) {
-			if _, writes := keys[key]; writes && s.ownedRecords[asset][key] != source {
-				return collision()
-			}
+		restored, err := s.checkHomeRecords(batch, before)
+		if err != nil {
+			return err
 		}
 		for home := range s.kernels {
 			if home == asset {
@@ -507,7 +506,10 @@ func (s *Service) checkOwnedPublication(batch v1.PublicationBatch, before v1.Sna
 				}
 			}
 		}
-		return nil
+		if len(restored) == 0 {
+			return nil
+		}
+		return s.previewSuccession(batch, restored)
 	}
 	for home, records := range s.ownedRecords {
 		var held map[string]bool
@@ -531,6 +533,24 @@ func (s *Service) checkOwnedPublication(batch v1.PublicationBatch, before v1.Sna
 		}
 	}
 	return nil
+}
+
+// previewSuccession checks the successor's identity basis on a detached kernel,
+// before the batch reaches the live one. The caller holds the service lock.
+func (s *Service) previewSuccession(batch v1.PublicationBatch, restored map[string]v1.Resource) error {
+	mono, err := s.publicationMono()
+	if err != nil {
+		return err
+	}
+	kernel, err := s.kernels[batch.AssetID].Fork()
+	if err != nil {
+		return err
+	}
+	after, _, err := kernel.Apply(batch, mono)
+	if err != nil {
+		return err
+	}
+	return checkSuccessorIdentity(restored, after, batch.SourceID)
 }
 
 // rememberOwnedPublication records only authority metadata. The existing

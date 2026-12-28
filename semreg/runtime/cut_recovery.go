@@ -44,6 +44,8 @@ type Recovery struct {
 	// applied is the highest stored commit position of each source that this
 	// service has applied, live or by replay.
 	applied map[publisherSource]uint64
+	// homes holds the last home of each resource an accepted entry published.
+	homes resourceHomes
 	// replicas holds the runtimes the stored state is built in. seqMu covers
 	// it.
 	replicas map[v1.AssetID]cachedReplica
@@ -252,6 +254,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			items = append(items, replayItem{owner: owner.Instance, record: record})
 		}
 	}
+	r.restoreHomes(env.State, items, len(corrupt) == 0)
 	movedOff, gapped := r.assetHistory(items)
 	if env.State != nil {
 		for _, asset := range env.State.Assets {
@@ -332,6 +335,24 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 		return &life.RestoreError{Drivers: failed, Err: cause}
 	}
 	return nil
+}
+
+// restoreHomes takes the last homes from the accepted entries, those a restore
+// leaves out included. An entry that cannot be read may have made any resource
+// current, so no home is then known.
+func (r *Recovery) restoreHomes(state *recoveryState, items []replayItem, complete bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.homes = nil
+	if !complete {
+		return
+	}
+	if state != nil {
+		r.homes = maps.Clone(state.Homes)
+	}
+	for _, item := range items {
+		r.homes.note(item.record)
+	}
 }
 
 func (r *Recovery) noteContinuity(env diskEnv) {
@@ -767,6 +788,7 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 	r.applies++
 	record.Outcome, record.Applied, record.Position = "accepted", true, position
 	r.noteApplied(record)
+	r.homes.note(record)
 	r.mu.Unlock()
 	next, err := appendRecord(base, record)
 	if err != nil {

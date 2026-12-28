@@ -137,16 +137,15 @@ func (c *OwnedCommit) Commit(ctx context.Context) error {
 func (s *Service) prepareOwnedMember(session *Session, batch v1.PublicationBatch, mono v1.MonotonicPoint, path publicationPath) (ownedCommitMember, error) {
 	spec := session.spec
 	before := s.heldLocked(spec.Asset)
+	var restored map[string]v1.Resource
 	if s.fencedGen[fenceKey(spec.Source, spec.Epoch, spec.Generation)] || s.failed[session.id] || s.hidden[spec.Asset] {
 		return ownedCommitMember{}, &v1.Error{ID: v1.StaleDriverGeneration, Detail: "fenced generation"}
 	}
 	if path == livePublication {
 		current := before.snapshot()
-		identities := heldPublicationRecords(current)
-		for key := range publicationRecords(batch) {
-			if _, held := identities[key]; held && s.ownedRecords[spec.Asset][key] != spec.Source {
-				return ownedCommitMember{}, ownedCollision()
-			}
+		var err error
+		if restored, err = s.checkHomeRecords(batch, current); err != nil {
+			return ownedCommitMember{}, err
 		}
 		if err := identity.CheckOperatorLinks(batch.IdentityLinkUpserts, current, before != nil, nil); err != nil {
 			return ownedCommitMember{}, err
@@ -173,7 +172,30 @@ func (s *Service) prepareOwnedMember(session *Session, batch v1.PublicationBatch
 	if err != nil {
 		return ownedCommitMember{}, err
 	}
+	if err := checkSuccessorIdentity(restored, after, spec.Source); err != nil {
+		return ownedCommitMember{}, err
+	}
 	return ownedCommitMember{session: session, batch: batch, before: before, after: holdSnapshot(after, before), kernel: kernel}, nil
+}
+
+// checkHomeRecords refuses a batch that writes a record another publisher holds
+// in the same home, a tombstone included. It returns the released resources the
+// batch restores as a successor, whose identity basis the caller still checks.
+func (s *Service) checkHomeRecords(batch v1.PublicationBatch, before v1.Snapshot) (map[string]v1.Resource, error) {
+	restored, err := s.succeededResources(batch, before)
+	if err != nil {
+		return nil, err
+	}
+	held := heldPublicationRecords(before)
+	for key := range publicationRecords(batch) {
+		if _, exists := held[key]; !exists || s.ownedRecords[batch.AssetID][key] == batch.SourceID {
+			continue
+		}
+		if _, succeeds := restored[key]; !succeeds {
+			return nil, ownedCollision()
+		}
+	}
+	return restored, nil
 }
 
 func ownedCollision() error {
@@ -351,6 +373,7 @@ func (r *Recovery) acceptOwned(accepted *ownedAcceptance, payload []byte) {
 	r.memory, r.amb = payload, nil
 	for _, record := range accepted.records {
 		r.noteApplied(record)
+		r.homes.note(record)
 	}
 	r.applies += len(accepted.members)
 	r.mu.Unlock()

@@ -33,6 +33,9 @@ const recoveryTail = 3
 type recoveryState struct {
 	Position uint64           `json:"position"`
 	Assets   []*assetRecovery `json:"assets,omitempty"`
+	// Homes outlives the assets: a publisher that left one still had the
+	// resource there last.
+	Homes resourceHomes `json:"homes,omitempty"`
 }
 
 // assetRecovery is the state of one asset, kept once however many instances
@@ -831,6 +834,7 @@ func (r *Recovery) fold(ctx context.Context, state *recoveryState, record journa
 		return err
 	}
 	state.Position = max(state.Position, record.Position)
+	state.Homes.note(record)
 	asset.State, asset.Publishers = next, publishers
 	if !record.Delegated {
 		asset.add(record)
@@ -1233,6 +1237,7 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 		}
 		env.State.asset(record).Withdrawn = true
 		env.State.Position = max(env.State.Position, record.Position)
+		env.State.Homes.note(record)
 		entry.gone, changed = true, true
 	}
 	if !changed && len(live) <= recoveryTail {

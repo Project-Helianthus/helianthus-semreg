@@ -84,6 +84,27 @@ publishers consistent with those rules when withdrawing shared graph
 subjects. The next publication after retirement opens a new epoch with the
 kernel's existing identity rules for retired bindings and services.
 
+A host that changes its source identity can keep a subject it has already
+published in the same home. Grant the home to the new source, complete
+`Withdraw` for the earlier one, and publish the resource through the new
+source's handle, with `Publish` or `Stage`. If the host restarted before the
+withdrawal, grant the earlier source its homes again and withdraw it first.
+Once the withdrawal is accepted, the new source needs no grant or handle of the
+earlier one, also after a restart.
+
+Send the resource with the same `ResourceID`, kind, anchor and recorded
+supersession, and with the revision after the withdrawn one. For a native anchor
+include the new source's own binding, name it in the resource's origin, and
+include a qualified link that identifies the subject. A unit with a native
+identity, and a component inside one, needs that unit's anchor key on the link.
+Give the bindings, services, capabilities and candidates new IDs: those of the
+earlier source stay reserved while the snapshot holds them. The restoration is
+accepted only in the last home where the resource was current. A source that has
+not withdrawn keeps its subject, and a restoration that is refused changes
+nothing. The
+[succession contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/driver-contract.md#25-restoring-a-withdrawn-subject-under-a-successor-source)
+states the conditions and the error of each refusal.
+
 ## Native event streams
 
 A driver registers a named event stream on one of its native nodes through the
