@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +58,241 @@ func hostedRecords(t *testing.T, asset v1.AssetID, source v1.SourceID, name stri
 		ServiceUpserts: []v1.ServiceInstance{{InstanceID: v1.ServiceInstanceID("service:" + name), Definition: definition,
 			BindingID: binding, Resource: &resource, Qualification: v1.QualificationQualified, Availability: v1.AvailabilityAvailable, Revision: "1"}},
 		FactUpserts: []v1.FactCandidate{fact},
+	}
+}
+
+func TestSiteOwnedCommitMoveAndExchange(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	const a, b v1.AssetID = "asset:heating", "asset:infrastructure"
+	const source, peer v1.SourceID = "source:stored", "source:peer"
+	cfg := Config{
+		InstallationKey: "installation.owned", BridgeID: "bridge.owned", StateDir: t.TempDir(), Clock: newFixedClock(baseTime),
+		HostPublicationGrants: []HostPublicationGrant{{Source: source, Assets: []v1.AssetID{a, b}}, {Source: peer, Assets: []v1.AssetID{a}}},
+	}
+	open := func() *Site {
+		t.Helper()
+		site, err := Open(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = site.Close(context.Background()) })
+		if err := site.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return site
+	}
+	site := open()
+	pub, err := site.OpenOwnedPublication(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, loop, right := hostedRecords(t, a, source, "room"), hostedRecords(t, a, source, "loop"), hostedRecords(t, b, source, "grid")
+	first, err := pub.Stage(ctx, combineOwnedBatches(left, loop), right)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	other, err := site.OpenOwnedPublication(ctx, peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	independent := hostedRecords(t, a, peer, "peer")
+	if err := other.Publish(ctx, independent); err != nil {
+		t.Fatal(err)
+	}
+	filter := driver.Filter{Assets: []v1.AssetID{a, b}}
+	capture := func(site *Site) driver.SemanticCut {
+		t.Helper()
+		got, err := site.Tree().SemanticInput(driver.Filter{}).Capture(ctx, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	cursor := func() driver.Cursor {
+		t.Helper()
+		cut, err := site.Cut(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cut.Close()
+		return cut.Tree().Cursor().Semantic
+	}
+	check := func(cut driver.SemanticCut, batches ...v1.PublicationBatch) {
+		t.Helper()
+		if len(cut.Snapshots) != 2 {
+			t.Fatalf("capture lost a home: %v", cut.Ref)
+		}
+		assertOwnedPlacement(t, cut, append(batches, independent)...)
+	}
+	before := capture(site)
+	beforeCursor := cursor()
+	check(before, left, loop, right)
+
+	// Each native binding belongs to a home. A move withdraws the old
+	// service, link and observation and supplies the destination path for
+	// the same resource, service and candidate IDs.
+	roomInB := ownedArrival(t, b, source, "room")
+	roomOut := ownedDeparture(left)
+	if _, err := pub.Stage(ctx, roomInB); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+		t.Fatalf("move without departure: %v", err)
+	}
+	if got := capture(site); !reflect.DeepEqual(got, before) {
+		t.Fatal("refused move changed the cut")
+	}
+	move, err := pub.Stage(ctx, roomInB, roomOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(capture(site), left, loop, right)
+	if err := move.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	moved := capture(site)
+	movedCursor := cursor()
+	check(moved, roomInB, loop, right)
+	assertOwnedReplay(t, ctx, site, filter, beforeCursor, movedCursor, moved)
+	check(before, left, loop, right)
+
+	loopInB, gridInA := ownedArrival(t, b, source, "loop"), ownedArrival(t, a, source, "grid")
+	loopOut, gridOut := ownedDeparture(loop), ownedDeparture(right)
+	bad := combineOwnedBatches(gridOut, loopInB)
+	bad.FactWithdrawals = nil
+	if _, err := pub.Stage(ctx, combineOwnedBatches(loopOut, gridInA), bad); v1.ErrorIdentifier(err) != v1.DanglingReference {
+		t.Fatalf("exchange with a dangling observation: %v", err)
+	}
+	if got := capture(site); !reflect.DeepEqual(got, moved) {
+		t.Fatal("refused exchange changed the cut")
+	}
+	exchange, err := pub.Stage(ctx, combineOwnedBatches(loopOut, gridInA), combineOwnedBatches(gridOut, loopInB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := exchange.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	exchanged := capture(site)
+	check(exchanged, roomInB, loopInB, gridInA)
+	assertOwnedReplay(t, ctx, site, filter, movedCursor, cursor(), exchanged)
+	check(moved, roomInB, loop, right)
+
+	// Reopen with the exchange still in the journal tail and after later
+	// ordinary writes have compacted it.
+	for _, compacted := range []bool{false, true} {
+		if compacted {
+			pub, err = site.OpenOwnedPublication(ctx, source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 4; i++ {
+				if err := pub.Publish(ctx, v1.PublicationBatch{AssetID: a, SourceID: source}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exchanged = capture(site)
+		}
+		if err := site.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+		site = open()
+		got := capture(site)
+		check(got, roomInB, loopInB, gridInA)
+		if !reflect.DeepEqual(got.Ref.Members, exchanged.Ref.Members) || !reflect.DeepEqual(got.Snapshots, exchanged.Snapshots) {
+			t.Fatalf("restart changed publication members after compaction=%t", compacted)
+		}
+	}
+}
+
+func combineOwnedBatches(a, b v1.PublicationBatch) v1.PublicationBatch {
+	a.ResourceUpserts = append(slices.Clone(a.ResourceUpserts), b.ResourceUpserts...)
+	slices.SortFunc(a.ResourceUpserts, func(a, b v1.Resource) int { return strings.Compare(string(a.ResourceID), string(b.ResourceID)) })
+	a.BindingUpserts = append(slices.Clone(a.BindingUpserts), b.BindingUpserts...)
+	slices.SortFunc(a.BindingUpserts, func(a, b v1.NativeBinding) int { return strings.Compare(string(a.BindingID), string(b.BindingID)) })
+	a.IdentityLinkUpserts = append(slices.Clone(a.IdentityLinkUpserts), b.IdentityLinkUpserts...)
+	slices.SortFunc(a.IdentityLinkUpserts, func(a, b v1.IdentityLink) int { return strings.Compare(string(a.BindingID), string(b.BindingID)) })
+	a.ServiceUpserts = append(slices.Clone(a.ServiceUpserts), b.ServiceUpserts...)
+	slices.SortFunc(a.ServiceUpserts, func(a, b v1.ServiceInstance) int { return strings.Compare(string(a.InstanceID), string(b.InstanceID)) })
+	a.FactUpserts = append(slices.Clone(a.FactUpserts), b.FactUpserts...)
+	slices.SortFunc(a.FactUpserts, func(a, b v1.FactCandidate) int { return strings.Compare(string(a.CandidateID), string(b.CandidateID)) })
+	return a
+}
+
+func ownedArrival(t *testing.T, asset v1.AssetID, source v1.SourceID, name string) v1.PublicationBatch {
+	t.Helper()
+	batch := hostedRecords(t, asset, source, name)
+	batch.SourceUpserts = nil
+	binding := batch.BindingUpserts[0].BindingID + ":moved"
+	batch.BindingUpserts[0].BindingID = binding
+	batch.IdentityLinkUpserts[0].BindingID = binding
+	batch.ServiceUpserts[0].BindingID = binding
+	batch.FactUpserts[0].BindingID = &binding
+	batch.FactUpserts[0].Origin.BindingID = &binding
+	batch.FactUpserts[0].Revision = "2"
+	return batch
+}
+
+func ownedDeparture(batch v1.PublicationBatch) v1.PublicationBatch {
+	resource, link := batch.ResourceUpserts[0], batch.IdentityLinkUpserts[0]
+	resource.State, resource.Revision = v1.ResourceWithdrawn, "2"
+	link.State, link.Revision = v1.LinkWithdrawn, "2"
+	return v1.PublicationBatch{
+		AssetID: batch.AssetID, SourceID: batch.SourceID, ResourceUpserts: []v1.Resource{resource},
+		IdentityLinkUpserts: []v1.IdentityLink{link}, ServiceWithdrawals: []v1.ServiceInstanceID{batch.ServiceUpserts[0].InstanceID},
+		FactWithdrawals: []v1.CandidateID{batch.FactUpserts[0].CandidateID},
+	}
+}
+
+func assertOwnedPlacement(t *testing.T, cut driver.SemanticCut, batches ...v1.PublicationBatch) {
+	t.Helper()
+	for _, batch := range batches {
+		wantResource, wantService, wantFact := batch.ResourceUpserts[0], batch.ServiceUpserts[0], batch.FactUpserts[0]
+		resources, services, facts := 0, 0, 0
+		for _, snap := range cut.Snapshots {
+			for _, r := range snap.Resources {
+				if r.ResourceID == wantResource.ResourceID && r.State == v1.ResourceCurrent {
+					resources++
+					if snap.AssetID != batch.AssetID || !reflect.DeepEqual(r, wantResource) {
+						t.Fatalf("wrong resource for %s", wantResource.ResourceID)
+					}
+				}
+			}
+			for _, service := range snap.Services {
+				if service.InstanceID == wantService.InstanceID && service.Availability != v1.AvailabilityWithdrawn {
+					services++
+					if snap.AssetID != batch.AssetID || service.BindingID != wantService.BindingID || !reflect.DeepEqual(service.Resource, wantService.Resource) {
+						t.Fatalf("wrong service for %s", wantService.InstanceID)
+					}
+				}
+			}
+			for _, envelope := range snap.Facts {
+				for _, fact := range envelope.Candidates {
+					if fact.CandidateID == wantFact.CandidateID {
+						facts++
+						if snap.AssetID != batch.AssetID || !reflect.DeepEqual(fact.Value, wantFact.Value) ||
+							!reflect.DeepEqual(fact.Evidence, wantFact.Evidence) || !reflect.DeepEqual(fact.Key, wantFact.Key) ||
+							!reflect.DeepEqual(fact.BindingID, wantFact.BindingID) ||
+							fact.Revision != wantFact.Revision || fact.Origin.SourceID == nil || *fact.Origin.SourceID != batch.SourceID {
+							t.Fatalf("wrong observation for %s", wantFact.CandidateID)
+						}
+					}
+				}
+			}
+		}
+		if resources != 1 || services != 1 || facts != 1 {
+			t.Fatalf("%s appeared %d/%d/%d times as resource/service/fact", wantResource.ResourceID, resources, services, facts)
+		}
+	}
+}
+
+func assertOwnedReplay(t *testing.T, ctx context.Context, site *Site, filter driver.Filter, before, after driver.Cursor, cut driver.SemanticCut) {
+	t.Helper()
+	out, err := site.Tree().SemanticInput(driver.Filter{}).Resume(ctx, before, filter)
+	if err != nil || out.Resync || len(out.Commits) != 1 || out.Cursor != after ||
+		!reflect.DeepEqual(out.Commits[0].Snapshots, cut.Snapshots) {
+		t.Fatalf("replay did not produce exactly one committed cut: %v, %v", out.Cursor, err)
 	}
 }
 
@@ -281,4 +518,120 @@ func TestSiteOwnedPublicationAfterStartupRecoveryError(t *testing.T) {
 			t.Fatalf("open owned publication after fatal error = %v, want service state error", err)
 		}
 	})
+}
+
+func TestSiteOwnedCommitRefusal(t *testing.T) {
+	ctx := context.Background()
+	const asset v1.AssetID = "asset:heating"
+	const source v1.SourceID = "source:stored"
+	const other v1.SourceID = "source:other"
+	site, err := Open(ctx, Config{
+		InstallationKey: "installation.owned", BridgeID: "bridge.owned", StateDir: t.TempDir(), Clock: newFixedClock(baseTime),
+		HostPublicationGrants: []HostPublicationGrant{{Source: source, Assets: []v1.AssetID{asset}}, {Source: other, Assets: []v1.AssetID{asset}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = site.Close(ctx) })
+	if err := site.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := site.OpenOwnedPublication(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture := func() (graph.CutRef, driver.SemanticCut, driver.Cursor) {
+		t.Helper()
+		cut, err := site.Cut(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cut.Close()
+		snapshot, err := site.Tree().SemanticInput(driver.Filter{}).Capture(ctx, driver.Filter{Assets: []v1.AssetID{asset}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cut.Ref(), snapshot, cut.Tree().Cursor().Semantic
+	}
+	beforeRef, before, beforeCursor := capture()
+	assertCurrent := func(ref graph.CutRef, current driver.SemanticCut, cursor driver.Cursor) {
+		t.Helper()
+		gotRef, got, gotCursor := capture()
+		if !reflect.DeepEqual(gotRef, ref) || !reflect.DeepEqual(got, current) || gotCursor != cursor {
+			t.Fatal("refusal changed the accepted cut or cursor")
+		}
+	}
+	first := hostedRecords(t, asset, source, "room")
+	invalid := hostedRecords(t, asset, source, "room")
+	invalid.FactUpserts[0].Key.FactID = "thermal.missing"
+	if _, err := pub.Stage(ctx, invalid); err == nil {
+		t.Fatal("accepted invalid first observation")
+	}
+	assertCurrent(beforeRef, before, beforeCursor)
+	staged, err := pub.Stage(ctx, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHostedIdentities(t, staged.Snapshots()[0], first)
+	assertCurrent(beforeRef, before, beforeCursor)
+
+	// The application rejects the preview. It calls Commit only for a preview
+	// it accepts, so this first subject can still be claimed by another source.
+	peer, err := site.OpenOwnedPublication(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := hostedRecords(t, asset, other, "room")
+	write, err := peer.Stage(ctx, accepted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := write.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := staged.Commit(ctx); v1.ErrorIdentifier(err) != v1.RevisionConflict {
+		t.Fatalf("outdated first preview committed: %v", err)
+	}
+
+	currentRef, current, currentCursor := capture()
+	assertHostedIdentities(t, current.Snapshots[0], accepted)
+	update := hostedRecords(t, asset, other, "room")
+	update.FactUpserts[0].Revision = "2"
+	next := kelvin("29415")
+	update.FactUpserts[0].Value = &next
+	update.SourceUpserts = nil
+	update.ResourceUpserts, update.BindingUpserts = nil, nil
+	update.IdentityLinkUpserts, update.ServiceUpserts = nil, nil
+	write, err = peer.Stage(ctx, update)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview := write.Snapshots(); reflect.DeepEqual(preview[0].Facts, current.Snapshots[0].Facts) {
+		t.Fatal("staging did not validate the proposed observation")
+	}
+	assertCurrent(currentRef, current, currentCursor)
+
+	extra := hostedRecords(t, asset, other, "extra")
+	extra.SourceUpserts = nil
+	bad := hostedRecords(t, asset, other, "extra")
+	bad.SourceUpserts = nil
+	bad.BindingUpserts[0].SourceID = source
+	if _, err := peer.Stage(ctx, bad); v1.ErrorIdentifier(err) != v1.InvalidValue {
+		t.Fatalf("extra binding with a foreign source: %v", err)
+	}
+	assertCurrent(currentRef, current, currentCursor)
+	write, err = peer.Stage(ctx, extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(write.Snapshots()[0].Bindings) != 2 {
+		t.Fatal("preview omitted an extra binding")
+	}
+	assertCurrent(currentRef, current, currentCursor)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := write.Commit(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled extra binding: %v", err)
+	}
+	assertCurrent(currentRef, current, currentCursor)
 }

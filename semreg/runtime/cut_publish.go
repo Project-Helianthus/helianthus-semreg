@@ -1223,31 +1223,7 @@ func (s *Service) admitLocked(session *Session, staged stagedCommit, before v1.S
 		delete(s.declared, string(sources.KeyOf(ref)))
 		delete(s.basis, string(sources.KeyOf(ref)))
 	}
-	explicit := map[v1.CandidateID]bool{}
-	for _, id := range staged.batch.FactWithdrawals {
-		explicit[id] = true
-	}
-	was := candidatesOf(before)
-	sameFacts := reflect.DeepEqual(before.Facts, after.Facts) && reflect.DeepEqual(before.Retained, after.Retained)
-	for key, owner := range s.owners {
-		if owner.Asset != staged.batch.AssetID {
-			continue
-		}
-		named := factLineageKey{candidate: owner.ID, revision: owner.Revision}
-		removed := was[named] != nil && admission.candidates[named] == nil
-		switch {
-		case explicit[owner.ID] && removed:
-			if s.table.WithdrawFact(owner.Ref, owner.Asset, owner.ID, owner.Revision, sources.ExplicitWithdrawal) {
-				delete(s.basis, key)
-				delete(s.owners, key)
-			}
-		case !explicit[owner.ID] && !sameFacts && owner.Inferred && removed:
-			if s.table.WithdrawFact(owner.Ref, owner.Asset, owner.ID, owner.Revision, sources.DependencyClosure) {
-				delete(s.basis, key)
-				delete(s.owners, key)
-			}
-		}
-	}
+	s.withdrawMissingFacts(staged.batch, before, after, admission.candidates)
 	for _, sample := range staged.samples {
 		candidate := admission.candidate(sample)
 		if candidate == nil {
@@ -1292,6 +1268,34 @@ func (s *Service) admitLocked(session *Session, staged stagedCommit, before v1.S
 		s.stopGeneration(fence.SourceID, fence.SourceEpochID, fence.DriverGeneration)
 	}
 	return nil
+}
+
+func (s *Service) withdrawMissingFacts(batch v1.PublicationBatch, before, after v1.Snapshot, candidates map[factLineageKey]*v1.FactCandidate) {
+	explicit := map[v1.CandidateID]bool{}
+	for _, id := range batch.FactWithdrawals {
+		explicit[id] = true
+	}
+	was := candidatesOf(before)
+	sameFacts := reflect.DeepEqual(before.Facts, after.Facts) && reflect.DeepEqual(before.Retained, after.Retained)
+	for key, owner := range s.owners {
+		if owner.Asset != batch.AssetID {
+			continue
+		}
+		named := factLineageKey{candidate: owner.ID, revision: owner.Revision}
+		removed := was[named] != nil && candidates[named] == nil
+		switch {
+		case explicit[owner.ID] && removed:
+			if s.table.WithdrawFact(owner.Ref, owner.Asset, owner.ID, owner.Revision, sources.ExplicitWithdrawal) {
+				delete(s.basis, key)
+				delete(s.owners, key)
+			}
+		case !explicit[owner.ID] && !sameFacts && owner.Inferred && removed:
+			if s.table.WithdrawFact(owner.Ref, owner.Asset, owner.ID, owner.Revision, sources.DependencyClosure) {
+				delete(s.basis, key)
+				delete(s.owners, key)
+			}
+		}
+	}
 }
 
 func (s *Service) rememberOwner(source driver.Source, member *heldSnapshot, candidate v1.FactCandidate) {

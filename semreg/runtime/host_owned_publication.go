@@ -117,14 +117,18 @@ func (p *OwnedPublication) Publish(ctx context.Context, batch v1.PublicationBatc
 }
 
 func (p *OwnedPublication) session(asset v1.AssetID) (*Session, v1.Snapshot) {
+	p.rt.svc.mu.Lock()
+	defer p.rt.svc.mu.Unlock()
+	return p.sessionLocked(asset)
+}
+
+func (p *OwnedPublication) sessionLocked(asset v1.AssetID) (*Session, v1.Snapshot) {
 	s := p.rt.svc
 	id := life.InstanceID(ownedPublisherPrefix + string(p.source))
 	spec := SessionSpec{
 		Asset: asset, Source: p.source, Epoch: p.epoch, Generation: "1",
 		Graph: true, Validators: hostValidators(),
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	current := s.heldLocked(asset).snapshot()
 	if s.ownedRecords[asset][sourceRecord(p.source)] == p.source {
 		for _, cursor := range current.Cursors {

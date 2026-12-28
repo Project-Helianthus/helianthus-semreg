@@ -11,6 +11,10 @@ import (
 // authority for host-owned publication.
 type HostPublicationGrant = runtime.HostPublicationGrant
 
+// ErrOwnedCommitUncertain identifies a staged publication awaiting durable
+// readback. Query the same commit before deciding how to proceed.
+var ErrOwnedCommitUncertain = runtime.ErrOwnedCommitUncertain
+
 // OpenOwnedPublication opens the configured source on a started site.
 func (s *Site) OpenOwnedPublication(ctx context.Context, source v1.SourceID) (*runtime.OwnedPublication, error) {
 	return s.rt.OpenOwnedPublication(ctx, source)
