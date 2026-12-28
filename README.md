@@ -44,6 +44,36 @@ source replaces its publishing handle and resumes the accepted epochs, so
 replacing the handle preserves existing public IDs. Driver sessions and
 observation grants continue to use their scoped publication paths.
 
+When the application needs to inspect a change before making it current, or
+when it needs multiple homes to change together, stage the set through the
+same handle. Pass one batch per affected home. A move pairs the departure
+with the arrival. For an exchange each home carries both its departure and
+its arrival. Keep public subject IDs and include the fact, service and
+identity changes required by each home's native binding path.
+
+```go
+proposal, err := publisher.Stage(ctx, departure, arrival)
+if err != nil {
+    return err
+}
+if err := validateApplicationChange(proposal.Snapshots()); err != nil {
+    return err // The proposal is private and can be dropped.
+}
+return proposal.Commit(ctx)
+```
+
+`Snapshots` returns detached previews of the touched homes in asset order.
+The application can inspect a one-home proposal the same way, including a
+first subject and its initial observations. Commit rechecks the handle,
+the inspected home revisions and the final placement. A successful commit
+is one durable decision and one cut cursor step.
+
+If Commit returns `ErrOwnedCommitUncertain`, use the same proposal to
+query the result after durable readback. A repeat of that Commit reports
+the resolved outcome without submitting the set again. After restart the
+host restores the durable decision. The embedding application owns the
+ordering and recovery of writes to any store it manages.
+
 Call `Withdraw` to revoke the handle and retire its source in the granted
 homes. Withdrawal commits per home. If it is interrupted, retry it on the
 same handle before reopening the source. When changing a grant, withdraw

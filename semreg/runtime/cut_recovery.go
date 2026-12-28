@@ -72,6 +72,7 @@ type ambiguousWrite struct {
 	payload []byte
 	prev    []byte
 	intent  bool
+	owned   *ownedAcceptance
 }
 
 type obligation struct {
@@ -123,6 +124,7 @@ type journalRecord struct {
 	Source      v1.SourceID                      `json:"source"`
 	Epoch       v1.SourceEpochID                 `json:"epoch"`
 	Retirement  *journalRetirement               `json:"retirement,omitempty"`
+	Related     bool                             `json:"related,omitempty"`
 }
 
 // journalRetirement identifies an accepted declared retirement: the issuing
@@ -276,7 +278,24 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	if env.State != nil {
 		r.svc.passPosition(env.State.Position)
 	}
-	for _, item := range items {
+	for len(items) != 0 {
+		item := items[0]
+		if item.record.Related {
+			n := 1
+			for n < len(items) && items[n].record.Related && items[n].record.Position == item.record.Position {
+				n++
+			}
+			group := items[:n]
+			items = items[n:]
+			if skip[item.owner] {
+				continue
+			}
+			if err := r.replayOwned(ctx, group, applied, unrestored, gapped); err != nil {
+				fail(item.owner, err)
+			}
+			continue
+		}
+		items = items[1:]
 		if skip[item.owner] || unrestored[item.record.Asset] {
 			continue
 		}
@@ -471,11 +490,16 @@ func (s *Service) replayRecord(ctx context.Context, spec SessionSpec, record jou
 // batch whose stored digest does not verify is returned as it is, for the
 // kernel to refuse.
 func (s *Service) atCurrentRevision(batch v1.PublicationBatch) (v1.PublicationBatch, error) {
+	current, _ := s.committed(batch.AssetID)
+	return restampReplay(batch, current)
+}
+
+func restampReplay(batch v1.PublicationBatch, current v1.Snapshot) (v1.PublicationBatch, error) {
 	if digest, err := batch.ComputedDigest(); err != nil || digest != batch.BatchDigest {
 		return batch, nil
 	}
 	revision := v1.Uint64("0")
-	if current, ok := s.committed(batch.AssetID); ok {
+	if current.SnapshotID != "" {
 		revision = current.Revisions.Semantic
 	}
 	batch.ExpectedSemanticRevision = revision
@@ -604,20 +628,27 @@ func (r *Recovery) Applies() int {
 	return r.applies
 }
 
-// ReadbackResolved adopts a committed intent without applying it, or adopts a
-// committed outcome without applying it again. A contradictory readback
-// changes nothing that was already in memory.
+// ReadbackResolved adopts a committed intent or an ordinary outcome without
+// applying it again. A related outcome still awaits its visibility point.
+// A contradictory readback changes nothing that was already in memory.
 func (r *Recovery) ReadbackResolved() {
 	committed := r.store.Recovery()
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.amb == nil {
+		r.mu.Unlock()
 		return
 	}
 	var payload []byte
 	if committed != nil {
 		payload = committed.Payload
 	}
+	if r.amb.owned != nil {
+		write := r.amb
+		r.mu.Unlock()
+		r.resolveOwnedReadback(write, payload)
+		return
+	}
+	defer r.mu.Unlock()
 	switch {
 	case bytes.Equal(payload, r.amb.payload) && r.amb.intent:
 		// The intent reached the store and the publisher was not called.
@@ -773,7 +804,7 @@ func (s *Service) positionUnsafe() uint64 {
 func (r *Recovery) hold(w *ambiguousWrite, err error) error {
 	r.mu.Lock()
 	r.amb = w
-	if !w.intent {
+	if !w.intent && w.owned == nil {
 		r.pending = append([]byte(nil), w.payload...)
 	}
 	arm := r.arm

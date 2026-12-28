@@ -20,7 +20,7 @@ var errResumedCutExpired = errors.New("runtime: resumed cut expired")
 // older than the kept commits is answered with a resync.
 const maxReplayHistory = 1024
 
-// commitMark dates a commit whose snapshots have left the replay history.
+// commitMark dates the change to one asset whose commit left the replay history.
 type commitMark struct {
 	position uint64
 	changed  v1.AssetID
@@ -38,7 +38,9 @@ func (s *Service) trimHistoryLocked() {
 	now := s.history[len(s.history)-1].CommittedAt
 	for len(s.history) > s.historyBudget {
 		rec := s.history[0]
-		s.trimmed = append(s.trimmed, commitMark{position: rec.Position, changed: rec.Changed, at: rec.CommittedAt})
+		for _, asset := range rec.ChangedAssets {
+			s.trimmed = append(s.trimmed, commitMark{position: rec.Position, changed: asset, at: rec.CommittedAt})
+		}
 		s.history[0] = histRec{}
 		s.history = s.history[1:]
 	}

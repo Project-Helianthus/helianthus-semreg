@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -856,6 +857,9 @@ func (r *Recovery) foldInto(ctx context.Context, asset v1.AssetID, raw json.RawM
 		cached = cachedReplica{replica: p}
 	}
 	cached.replica.apply(ctx, spec, record, gapped, ignore)
+	if record.Related && cached.replica.failed[record.Instance] {
+		return nil, nil, errors.New("runtime: related publication could not be folded")
+	}
 	next, err := cached.replica.write(asset)
 	if err != nil {
 		return nil, nil, err
@@ -1246,7 +1250,18 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 	// The publication was accepted; a caller that gives up does not change what
 	// its entries build.
 	ctx = context.WithoutCancel(ctx)
-	for _, entry := range live[:max(len(live)-recoveryTail, 0)] {
+	for len(live) > recoveryTail {
+		entry := live[0]
+		if entry.record.Related {
+			n := 1
+			for n < len(live) && live[n].record.Related && live[n].record.Position == entry.record.Position {
+				n++
+			}
+			r.foldRelated(ctx, &env, live[:n], stuck)
+			live = live[n:]
+			continue
+		}
+		live = live[1:]
 		asset := entry.record.Asset
 		if stuck[asset] {
 			continue
@@ -1263,6 +1278,36 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 		return nil, err
 	}
 	return json.Marshal(env)
+}
+
+// foldRelated moves the whole accepted set from the tail to the checkpoint.
+// If one home cannot fold, the existing checkpoint and the set stay intact.
+func (r *Recovery) foldRelated(ctx context.Context, env *diskEnv, entries []*tailEntry, stuck map[v1.AssetID]bool) {
+	fold := func() (*recoveryState, error) {
+		next, err := cloneValue(*env.State)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			if stuck[entry.record.Asset] {
+				return nil, errors.New("runtime: cannot fold related publication after an unreadable entry")
+			}
+			if err := r.fold(ctx, &next, entry.record); err != nil {
+				return nil, err
+			}
+		}
+		return &next, nil
+	}
+	if next, err := fold(); err == nil {
+		env.State = next
+		for _, entry := range entries {
+			entry.gone = true
+		}
+	} else {
+		for _, entry := range entries {
+			stuck[entry.record.Asset] = true
+		}
+	}
 }
 
 // scopeSpec is specFor for a stored observation scope.

@@ -117,14 +117,18 @@ func (p *OwnedPublication) Publish(ctx context.Context, batch v1.PublicationBatc
 }
 
 func (p *OwnedPublication) session(asset v1.AssetID) (*Session, v1.Snapshot) {
+	p.rt.svc.mu.Lock()
+	defer p.rt.svc.mu.Unlock()
+	return p.sessionLocked(asset)
+}
+
+func (p *OwnedPublication) sessionLocked(asset v1.AssetID) (*Session, v1.Snapshot) {
 	s := p.rt.svc
 	id := life.InstanceID(ownedPublisherPrefix + string(p.source))
 	spec := SessionSpec{
 		Asset: asset, Source: p.source, Epoch: p.epoch, Generation: "1",
 		Graph: true, Validators: hostValidators(),
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	current := s.heldLocked(asset).snapshot()
 	if s.ownedRecords[asset][sourceRecord(p.source)] == p.source {
 		for _, cursor := range current.Cursors {
@@ -441,24 +445,32 @@ func publicationRecords(b v1.PublicationBatch) map[string]bool {
 	return keys
 }
 
-// heldPublicationRecords enumerates the corresponding identities of an
-// accepted snapshot, including retained observations and kernel tombstones.
+// heldPublicationRecords marks which identities occupy a current home. It
+// includes retained observations and tombstones for ownership checks.
 func heldPublicationRecords(snapshot v1.Snapshot) map[string]bool {
 	keys := publicationRecords(v1.PublicationBatch{
-		BindingUpserts: snapshot.Bindings, ServiceUpserts: snapshot.Services, CapabilityUpserts: snapshot.Capabilities,
 		ResourceUpserts: snapshot.Resources, RelationUpserts: snapshot.Relations, AbsenceUpserts: snapshot.RelationAbsences,
 	})
 	delete(keys, sourceRecord(""))
 	for _, source := range snapshot.Sources {
 		keys[sourceRecord(source.SourceID)] = true
 	}
+	for _, binding := range snapshot.Bindings {
+		keys["binding:"+string(binding.BindingID)] = binding.State == v1.BindingCurrent
+	}
+	for _, service := range snapshot.Services {
+		keys["service:"+string(service.InstanceID)] = service.Availability != v1.AvailabilityWithdrawn
+	}
+	for _, capability := range snapshot.Capabilities {
+		keys["capability:"+string(capability.InstanceID)] = capability.Availability != v1.AvailabilityWithdrawn
+	}
+	for _, record := range snapshot.Retained {
+		keys["candidate:"+string(record.Candidate.CandidateID)] = false
+	}
 	for _, envelope := range snapshot.Facts {
 		for _, candidate := range envelope.Candidates {
 			keys["candidate:"+string(candidate.CandidateID)] = true
 		}
-	}
-	for _, record := range snapshot.Retained {
-		keys["candidate:"+string(record.Candidate.CandidateID)] = true
 	}
 	return keys
 }
@@ -485,11 +497,12 @@ func (s *Service) checkOwnedPublication(batch v1.PublicationBatch, before v1.Sna
 			if home == asset {
 				continue
 			}
-			for key, current := range heldPublicationRecords(s.heldLocked(home).snapshot()) {
-				if !current || !keys[key] {
+			snapshot := s.heldLocked(home).snapshot()
+			for key, current := range heldPublicationRecords(snapshot) {
+				if !keys[key] || key == sourceRecord(source) && s.ownedRecords[home][key] == source {
 					continue
 				}
-				if key != sourceRecord(source) || s.ownedRecords[home][key] != source {
+				if current || (s.ownedRecords[home][key] != source && !isWithdrawnResource(key, snapshot)) {
 					return collision()
 				}
 			}

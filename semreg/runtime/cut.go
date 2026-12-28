@@ -195,13 +195,13 @@ type routeRec struct {
 }
 
 type histRec struct {
-	Position    uint64
-	Changed     v1.AssetID
-	Snapshots   []*heldSnapshot
-	Routes      []routeRec
-	Omissions   []graph.NotIncludedAsset
-	Evaluation  v1.EvaluationContext
-	CommittedAt time.Time
+	Position      uint64
+	ChangedAssets []v1.AssetID
+	Snapshots     []*heldSnapshot
+	Routes        []routeRec
+	Omissions     []graph.NotIncludedAsset
+	Evaluation    v1.EvaluationContext
+	CommittedAt   time.Time
 }
 
 // demotion is one time a cut stopped being the newest. The queue is in the
@@ -1653,14 +1653,8 @@ func (s *Service) collect(cursor driver.Cursor, filter driver.Filter, replay cut
 }
 
 func historyMatches(rec histRec, filter driver.Filter) bool {
-	if len(filter.Assets) == 0 {
-		return true
-	}
-	if rec.Changed != "" {
-		return containsAsset(filter.Assets, rec.Changed)
-	}
-	for _, held := range rec.Snapshots {
-		if containsAsset(filter.Assets, held.rest.AssetID) {
+	for _, asset := range rec.ChangedAssets {
+		if inFilter(filter, asset) {
 			return true
 		}
 	}
@@ -1695,7 +1689,7 @@ func (s *Service) removeWaiter(ch chan struct{}) {
 	s.waiters = out
 }
 
-func (s *Service) advance(changed v1.AssetID, evaluate v1.MonotonicPoint) {
+func (s *Service) advance(evaluate v1.MonotonicPoint, changed ...v1.AssetID) {
 	s.position++
 	held := s.heldAssets()
 	assets := make([]v1.Snapshot, len(held))
@@ -1704,7 +1698,7 @@ func (s *Service) advance(changed v1.AssetID, evaluate v1.MonotonicPoint) {
 	}
 	wall := s.wall()
 	s.history = append(s.history, histRec{
-		Position: s.position, Changed: changed, Snapshots: held,
+		Position: s.position, ChangedAssets: changed, Snapshots: held,
 		Routes: append([]routeRec(nil), s.routes...), Omissions: omissionsFor(s.known, assets, driver.Filter{}),
 		Evaluation:  v1.EvaluationContext{EvaluatedAt: wall, EvaluateMonotonic: evaluate},
 		CommittedAt: s.clock.Now(),
