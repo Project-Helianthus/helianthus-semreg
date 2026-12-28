@@ -1468,10 +1468,11 @@ func TestOwnedSuccessorAfterUnreadableOwner(t *testing.T) {
 // The stored state has the room from the earlier source and from its successor.
 // When the later entries of the successor cannot be read, what it published
 // leaves, and the earlier source, which withdrew the room, does not keep it
-// current.
+// current. That includes a relation and an absence statement that both sources
+// published under one key, and the resources they name.
 func TestOwnedSuccessorUnreadableAfterFoldedRestoration(t *testing.T) {
-	for _, observed := range []bool{false, true} {
-		t.Run("observed by the earlier source="+strconv.FormatBool(observed), func(t *testing.T) {
+	run := func(observed, related bool) {
+		t.Run("observed by the earlier source="+strconv.FormatBool(observed)+" related="+strconv.FormatBool(related), func(t *testing.T) {
 			ctx, options := context.Background(), successionOptions()
 			rt := openOwnedRuntime(t, t.TempDir(), options)
 			earlier := openOwned(t, rt, ownedSource)
@@ -1479,10 +1480,20 @@ func TestOwnedSuccessorUnreadableAfterFoldedRestoration(t *testing.T) {
 			if !observed {
 				room = withoutFacts(room)
 			}
+			peerZone := zoneOf(ownedPeer, "zone.peer", "room.peer", "1")
+			if related {
+				room = withZones(room, zoneOf(ownedSource, "zone.shared", successorRoom, "1"))
+				peerZone = withResources(peerZone, namedRoom("room.peer"))
+				mustSend(t, ctx, openOwned(t, rt, ownedPeer), false, peerZone)
+			}
 			mustSend(t, ctx, earlier, false, withExtra(room))
 			mustWithdraw(t, ctx, earlier)
 			successor := openOwned(t, rt, ownedSuccessor)
-			mustSend(t, ctx, successor, false, nativeRoom(rt, ownedHomeA, ownedSuccessor, "3", "29315"))
+			restoration := nativeRoom(rt, ownedHomeA, ownedSuccessor, "3", "29315")
+			if related {
+				restoration = withZones(restoration, zoneOf(ownedSuccessor, "zone.shared", successorRoom, "3"))
+			}
+			mustSend(t, ctx, successor, false, restoration)
 			for range recoveryTail {
 				mustSend(t, ctx, successor, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedSuccessor})
 			}
@@ -1498,6 +1509,12 @@ func TestOwnedSuccessorUnreadableAfterFoldedRestoration(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertServedBy(t, mustCaptureOwned(t, intact), ownedHomeA, ownedSuccessor, "3")
+			if related {
+				member := assetSnap(t, intact.svc, ownedHomeA)
+				if len(member.Relations) != 2 || len(member.RelationAbsences) != 2 || resourceIn(t, member, "zone.shared").State != v1.ResourceCurrent {
+					t.Fatalf("the readable state has relations %+v and absences %+v", member.Relations, member.RelationAbsences)
+				}
+			}
 
 			env.Owners[0].Records = json.RawMessage(`"unreadable"`)
 			raw, err := json.Marshal(env)
@@ -1513,6 +1530,21 @@ func TestOwnedSuccessorUnreadableAfterFoldedRestoration(t *testing.T) {
 				member := assetSnap(t, host.svc, ownedHomeA)
 				if got := resourceIn(t, member, successorRoom); got.State != v1.ResourceWithdrawn || got.Revision != "4" {
 					t.Fatalf("the room of the unreadable successor is %s at %s", got.State, got.Revision)
+				}
+				if related {
+					for _, id := range []v1.ResourceID{"zone.shared", "zone.shared.empty"} {
+						if got := resourceIn(t, member, id); got.State != v1.ResourceWithdrawn || got.Revision != "4" {
+							t.Fatalf("%s of the unreadable successor is %s at %s", id, got.State, got.Revision)
+						}
+					}
+					if !reflect.DeepEqual(member.Relations, peerZone.RelationUpserts) || !reflect.DeepEqual(member.RelationAbsences, peerZone.AbsenceUpserts) {
+						t.Fatalf("relations %+v and absences %+v, want those of the peer", member.Relations, member.RelationAbsences)
+					}
+					for _, want := range peerZone.ResourceUpserts {
+						if got := resourceIn(t, member, want.ResourceID); !reflect.DeepEqual(got, want) {
+							t.Fatalf("the peer's %s is %+v", want.ResourceID, got)
+						}
+					}
 				}
 				if slices.ContainsFunc(member.Sources, func(d v1.SourceDescriptor) bool { return d.SourceID == ownedSuccessor }) {
 					t.Fatal("the unreadable successor is still a source")
@@ -1559,6 +1591,149 @@ func TestOwnedSuccessorUnreadableAfterFoldedRestoration(t *testing.T) {
 				}
 			}
 		})
+	}
+	for _, observed := range []bool{false, true} {
+		run(observed, false)
+		run(observed, true)
+	}
+}
+
+// zoneOf is a zone with a configured relation to the room, and a zone that is
+// stated to have none.
+func zoneOf(source v1.SourceID, zone, room v1.ResourceID, revision v1.Uint64) v1.PublicationBatch {
+	batch := ownedVehicle(ownedHomeA, source, string(zone))
+	batch.ResourceUpserts = append(batch.ResourceUpserts, ownedVehicle(ownedHomeA, source, string(zone)+".empty").ResourceUpserts...)
+	for i := range batch.ResourceUpserts {
+		resource := &batch.ResourceUpserts[i]
+		resource.Kind, resource.Anchor.Class, resource.Revision = "resource.zone", v1.AnchorFunction, revision
+	}
+	definition := v1.PackElement(v1.DefinitionRef{Pack: labPack, ID: "thermal.relation.zone_room", Version: "1.0.0"})
+	origin, basis := batch.ResourceUpserts[0].Origin, []v1.EvidenceRef{testEvidence("relation")}
+	batch.RelationUpserts = []v1.RelationInstance{{Definition: definition, From: zone, To: room,
+		State: v1.LinkQualified, BasisClass: v1.RelationConfiguration, Basis: basis, Origin: origin, Revision: "1"}}
+	batch.AbsenceUpserts = []v1.RelationAbsence{{Definition: definition, Resource: zone + ".empty", Side: v1.AbsenceFrom,
+		State: v1.LinkQualified, BasisClass: v1.RelationConfiguration, Basis: basis, Origin: origin, Revision: "1"}}
+	return batch
+}
+
+// withZones adds the records of zones to the batch.
+func withZones(batch, zones v1.PublicationBatch) v1.PublicationBatch {
+	batch.RelationUpserts, batch.AbsenceUpserts = zones.RelationUpserts, zones.AbsenceUpserts
+	return withResources(batch, zones.ResourceUpserts...)
+}
+
+// withResources adds the resources to the batch in canonical order.
+func withResources(batch v1.PublicationBatch, resources ...v1.Resource) v1.PublicationBatch {
+	batch.ResourceUpserts = append(batch.ResourceUpserts, resources...)
+	slices.SortFunc(batch.ResourceUpserts, func(a, b v1.Resource) int { return cmp.Compare(a.ResourceID, b.ResourceID) })
+	return batch
+}
+
+// namedRoom is a room on an operator slot.
+func namedRoom(id v1.ResourceID) v1.Resource {
+	room := ownedVehicle(ownedHomeA, ownedPeer, string(id)).ResourceUpserts[0]
+	room.Kind, room.Anchor.Class = "resource.room", v1.AnchorFunction
+	return room
+}
+
+// Two sources published one relation key in turn, between resources that the
+// earlier source has current all along. When the later entries of the second one
+// cannot be read, the relation leaves only if the second one was the last to
+// publish it.
+func TestOwnedRelationOfUnreadableSourceFollowsItsLastPublisher(t *testing.T) {
+	for _, returned := range []bool{false, true} {
+		t.Run("taken back by the earlier source="+strconv.FormatBool(returned), func(t *testing.T) {
+			ctx, options := context.Background(), successionOptions()
+			rt := openOwnedRuntime(t, t.TempDir(), options)
+			earlier, second := openOwned(t, rt, ownedSource), openOwned(t, rt, ownedSuccessor)
+			first, other := zoneOf(ownedSource, "zone.shared", successorRoom, "1"), zoneOf(ownedSource, "zone.other", "room.other", "1")
+			mustSend(t, ctx, earlier, false, withResources(first, namedRoom(successorRoom)), withResources(other, namedRoom("room.other")))
+			relation := first.RelationUpserts[0]
+			move := func(from, to *OwnedPublication) {
+				t.Helper()
+				mustSend(t, ctx, from, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: from.source,
+					RelationWithdrawals: []v1.RelationKey{{Definition: relation.Definition, From: relation.From, To: relation.To}}})
+				mustSend(t, ctx, to, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: to.source,
+					SourceUpserts:   []v1.SourceDescriptor{descriptorOf(SessionSpec{Source: to.source}, "owned")},
+					RelationUpserts: []v1.RelationInstance{relation}})
+			}
+			move(earlier, second)
+			want := other.RelationUpserts
+			if returned {
+				move(second, earlier)
+				want = assetSnap(t, rt.svc, ownedHomeA).Relations
+			}
+			for range recoveryTail {
+				mustSend(t, ctx, second, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedSuccessor})
+			}
+			before := assetSnap(t, rt.svc, ownedHomeA)
+			if len(before.Relations) != 2 {
+				t.Fatalf("relations %+v", before.Relations)
+			}
+			env := decodeEnv(rt.recovery.store.Recovery().Payload)
+			if len(env.Owners) != 1 || env.Owners[0].Instance != life.InstanceID(ownedPublisherPrefix+string(ownedSuccessor)) {
+				t.Fatal("the tail has more than the later entries of the second source")
+			}
+			env.Owners[0].Records = json.RawMessage(`"unreadable"`)
+			raw, err := json.Marshal(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			damaged, err := restoredFrom(t, raw, options)
+			if err == nil {
+				t.Fatal("the damaged entries were restored")
+			}
+			after := assetSnap(t, damaged.svc, ownedHomeA)
+			if !reflect.DeepEqual(after.Relations, want) {
+				t.Fatalf("relations %+v, want %+v", after.Relations, want)
+			}
+			if !reflect.DeepEqual(after.Resources, before.Resources) || !reflect.DeepEqual(after.RelationAbsences, before.RelationAbsences) {
+				t.Fatalf("the records of the earlier source changed: %+v %+v", after.Resources, after.RelationAbsences)
+			}
+		})
+	}
+}
+
+// One successor restored the room, and another one the zones and the relation
+// that names the room. When the later entries of both cannot be read, the
+// relation of the one does not keep the room of the other current.
+func TestOwnedSuccessorsUnreadableTogether(t *testing.T) {
+	ctx, options := context.Background(), successionOptions()
+	rt := openOwnedRuntime(t, t.TempDir(), options)
+	earlier := openOwned(t, rt, ownedSource)
+	mustSend(t, ctx, earlier, false, withZones(withoutFacts(nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115")),
+		zoneOf(ownedSource, "zone.shared", successorRoom, "1")))
+	mustWithdraw(t, ctx, earlier)
+	ofRoom, ofZones := openOwned(t, rt, ownedCompetitor), openOwned(t, rt, ownedSuccessor)
+	mustSend(t, ctx, ofRoom, false, nativeRoom(rt, ownedHomeA, ownedCompetitor, "3", "29515"))
+	mustSend(t, ctx, ofZones, false, zoneOf(ownedSuccessor, "zone.shared", successorRoom, "3"))
+	for range recoveryTail {
+		mustSend(t, ctx, ofRoom, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedCompetitor})
+		mustSend(t, ctx, ofZones, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedSuccessor})
+	}
+	env := decodeEnv(rt.recovery.store.Recovery().Payload)
+	if len(env.Owners) != 2 {
+		t.Fatalf("the tail has the entries of %d sources", len(env.Owners))
+	}
+	for i := range env.Owners {
+		env.Owners[i].Records = json.RawMessage(`"unreadable"`)
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged, err := restoredFrom(t, raw, options)
+	if err == nil {
+		t.Fatal("the damaged entries were restored")
+	}
+	member := assetSnap(t, damaged.svc, ownedHomeA)
+	if len(member.Relations)+len(member.RelationAbsences) != 0 {
+		t.Fatalf("relations %+v and absences %+v", member.Relations, member.RelationAbsences)
+	}
+	for _, id := range []v1.ResourceID{successorRoom, "zone.shared", "zone.shared.empty"} {
+		if got := resourceIn(t, member, id); got.State != v1.ResourceWithdrawn || got.Revision != "4" {
+			t.Fatalf("%s is %s at %s", id, got.State, got.Revision)
+		}
 	}
 }
 

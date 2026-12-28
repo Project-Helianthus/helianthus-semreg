@@ -1030,11 +1030,15 @@ func (p *replica) withdraw(asset *assetRecovery, left map[life.InstanceID]bool, 
 	}
 
 	if kernel != nil {
-		for _, owner := range sortedKeys(left) {
-			if ownedPublisher(owner) {
-				source := v1.SourceID(strings.TrimPrefix(string(owner), ownedPublisherPrefix))
-				if err := withdrawLeftResources(kernel, source, prior, s.ownedRecords[asset.Asset]); err != nil {
-					return nil, err
+		// The relations and absence statements of every source that left end
+		// first, because they keep the resources they name.
+		for _, steps := range []func(v1.PublicationBatch) []v1.PublicationBatch{leftRelations, leftResources} {
+			for _, owner := range sortedKeys(left) {
+				if ownedPublisher(owner) {
+					source := v1.SourceID(strings.TrimPrefix(string(owner), ownedPublisherPrefix))
+					if err := withdrawLeftRecords(kernel, source, prior, s.ownedRecords[asset.Asset], steps); err != nil {
+						return nil, err
+					}
 				}
 			}
 		}
@@ -1099,13 +1103,30 @@ func (p *replica) withdraw(asset *assetRecovery, left map[life.InstanceID]bool, 
 	return gone, nil
 }
 
-// withdrawLeftResources ends each resource that stayed current after its
+// leftRelations takes the relations and absence statements out of a withdrawal.
+func leftRelations(withdrawal v1.PublicationBatch) []v1.PublicationBatch {
+	if len(withdrawal.RelationWithdrawals)+len(withdrawal.AbsenceWithdrawals) == 0 {
+		return nil
+	}
+	return []v1.PublicationBatch{{RelationWithdrawals: withdrawal.RelationWithdrawals, AbsenceWithdrawals: withdrawal.AbsenceWithdrawals}}
+}
+
+// leftResources takes the resources out of a withdrawal, each on its own.
+func leftResources(withdrawal v1.PublicationBatch) []v1.PublicationBatch {
+	var steps []v1.PublicationBatch
+	for _, resource := range withdrawal.ResourceUpserts {
+		steps = append(steps, v1.PublicationBatch{ResourceUpserts: []v1.Resource{resource}})
+	}
+	return steps
+}
+
+// withdrawLeftRecords ends the records in steps that stayed current after their
 // recorded host-owned source left the kernel. An earlier publisher of the
-// resource, or a record that is no longer current, still names it, and neither
-// of them publishes it. The source's own withdrawal is made under an epoch that
+// record, or a record that is no longer current, still names it, and neither of
+// them publishes it. The source's own withdrawal is made under an epoch that
 // leaves with it. A resource that a current record of another source names stays
 // as it is, as in a live withdrawal.
-func withdrawLeftResources(kernel *v1.PublicationKernel, source v1.SourceID, prior v1.Snapshot, records map[string]v1.SourceID) error {
+func withdrawLeftRecords(kernel *v1.PublicationKernel, source v1.SourceID, prior v1.Snapshot, records map[string]v1.SourceID, steps func(v1.PublicationBatch) []v1.PublicationBatch) error {
 	at := slices.IndexFunc(prior.Sources, func(d v1.SourceDescriptor) bool { return d.SourceID == source })
 	if at < 0 {
 		return nil
@@ -1115,19 +1136,20 @@ func withdrawLeftResources(kernel *v1.PublicationKernel, source v1.SourceID, pri
 	descriptor := prior.Sources[at]
 	descriptor.SourceEpochID, descriptor.State, descriptor.Revision = spec.Epoch, v1.SourceCurrent, "1"
 	withdrawn := false
-	for _, resource := range ownedWithdrawal(current, spec, records).ResourceUpserts {
+	for _, step := range steps(ownedWithdrawal(current, spec, records)) {
 		sequence := cursorSequence(current, spec) + 1
 		batch := blankBatch(spec, sequence, current.Revisions.Semantic, current.EvaluatedAt)
 		if sequence == 1 {
 			batch.SourceUpserts = []v1.SourceDescriptor{descriptor}
 		}
-		batch.ResourceUpserts = []v1.Resource{resource}
+		batch.RelationWithdrawals, batch.AbsenceWithdrawals = step.RelationWithdrawals, step.AbsenceWithdrawals
+		batch.ResourceUpserts = step.ResourceUpserts
 		var err error
 		if batch.BatchDigest, err = batch.ComputedDigest(); err != nil {
 			return err
 		}
 		next, _, err := kernel.ReplayAccepted(v1.AcceptedPublication{Batch: batch, PublicationMonotonic: current.EvaluateMonotonic})
-		if v1.ErrorIdentifier(err) == v1.DanglingReference {
+		if len(step.ResourceUpserts) != 0 && v1.ErrorIdentifier(err) == v1.DanglingReference {
 			continue
 		}
 		if err != nil {
