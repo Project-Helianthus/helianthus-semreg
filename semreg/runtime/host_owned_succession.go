@@ -56,6 +56,17 @@ func (r *Recovery) lastHome(id v1.ResourceID) resourceHome {
 	return r.homes[id]
 }
 
+// lastPublisher is who most recently made the resource current, also when the
+// restore was incomplete.
+func (r *Recovery) lastPublisher(id v1.ResourceID) life.InstanceID {
+	if r == nil {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.homes[id].Publisher
+}
+
 // commitSuccession takes a direct publication that writes a resource of another
 // source through the related commit, which is durable before it is visible. It
 // keeps the rules of a direct publication between homes, and prepares the batch
@@ -90,13 +101,19 @@ func (r *Recovery) commitSuccession(ctx context.Context, session *Session, batch
 // accepted state alone decides whether that owner released them and whether
 // they are the same subject. Any other upsert of a foreign resource is refused,
 // and so is a native origin that is not on a binding of the successor, which
-// the kernel would report as a dangling reference.
+// the kernel would report as a dangling reference. A resource whose last
+// publisher failed to restore is refused in every home, except to its recorded
+// owner there: the snapshot can lack it, and nothing tells that the publisher
+// released it.
 // The caller holds the service lock.
 func (s *Service) succeededResources(batch v1.PublicationBatch, before v1.Snapshot) (map[string]v1.Resource, error) {
 	restored := map[string]v1.Resource{}
 	for _, next := range batch.ResourceUpserts {
 		key := "resource:" + string(next.ResourceID)
 		owner := s.ownedRecords[batch.AssetID][key]
+		if owner != batch.SourceID && s.failed[s.recovery.lastPublisher(next.ResourceID)] {
+			return nil, ownedCollision()
+		}
 		at := slices.IndexFunc(before.Resources, func(r v1.Resource) bool { return r.ResourceID == next.ResourceID })
 		if owner == "" || owner == batch.SourceID || at < 0 {
 			continue

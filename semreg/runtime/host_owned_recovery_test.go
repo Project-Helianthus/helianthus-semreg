@@ -1299,6 +1299,73 @@ func TestOwnedSuccessorAfterIncompleteRecovery(t *testing.T) {
 	mustSend(t, ctx, openOwned(t, intact, ownedSuccessor), false, room)
 }
 
+// The restore takes a publisher with unreadable entries out of the stored state,
+// so no snapshot has its resource. The resource still has no new owner.
+func TestOwnedSuccessorAfterUnreadableOwner(t *testing.T) {
+	options := successionOptions()
+	options.HostPublicationGrants[2].Assets = []v1.AssetID{ownedHomeB} // The competitor claims it in another home.
+	for _, withdrawn := range []bool{false, true} {
+		t.Run("withdrawn="+strconv.FormatBool(withdrawn), func(t *testing.T) {
+			ctx := context.Background()
+			rt := openOwnedRuntime(t, t.TempDir(), options)
+			owner := openOwned(t, rt, ownedSource)
+			mustSend(t, ctx, owner, false, nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115"))
+			if withdrawn {
+				mustWithdraw(t, ctx, owner)
+				owner = openOwned(t, rt, ownedSource)
+			}
+			// Later entries of the owner in its other home fold the room.
+			mustSend(t, ctx, owner, false, ownedVehicle(ownedHomeB, ownedSource, "vehicle.owner"))
+			for range recoveryTail {
+				mustSend(t, ctx, owner, false, v1.PublicationBatch{AssetID: ownedHomeB, SourceID: ownedSource})
+			}
+			env := decodeEnv(rt.recovery.store.Recovery().Payload)
+			publisher := life.InstanceID(ownedPublisherPrefix + string(ownedSource))
+			if len(env.Owners) != 1 || env.Owners[0].Instance != publisher || env.State == nil || env.State.Homes[successorRoom].Publisher != publisher {
+				t.Fatal("the room is not folded under its only publisher")
+			}
+			entries, _ := readTail(env)
+			if slices.ContainsFunc(entries, func(e *tailEntry) bool { return len(e.record.Batch.ResourceUpserts) != 0 }) {
+				t.Fatal("a publication of a resource is still in the tail")
+			}
+			env.Owners[0].Records = json.RawMessage(`"unreadable"`)
+			raw, err := json.Marshal(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			damaged, err := restoredFrom(t, raw, options)
+			if err == nil {
+				t.Fatal("the damaged entries were restored")
+			}
+			refused := func(host *Runtime) {
+				t.Helper()
+				for source, home := range map[v1.SourceID]v1.AssetID{ownedSuccessor: ownedHomeA, ownedCompetitor: ownedHomeB} {
+					claim := nativeRoom(rt, home, source, "1", "29315")
+					for _, staged := range []bool{false, true} {
+						if err := send(ctx, openOwned(t, host, source), staged, claim); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+							t.Fatalf("%s claimed the room in %s, staged=%t: %v", source, home, staged, err)
+						}
+					}
+				}
+			}
+			refused(damaged)
+			// Another source still publishes its own subject, and the refusal
+			// survives what it stores.
+			peer := openOwned(t, damaged, ownedPeer)
+			mustSend(t, ctx, peer, false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
+			for range recoveryTail {
+				mustSend(t, ctx, peer, true, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
+			}
+			refused(damaged)
+			reopened, err := restoredFrom(t, damaged.recovery.store.Recovery().Payload, options)
+			if err == nil {
+				t.Fatal("the damaged entries were restored after a reopen")
+			}
+			refused(reopened)
+		})
+	}
+}
+
 // The kernel's replacement of an epoch by the same source changes no resource.
 func TestKernelEpochReplacementKeepsResources(t *testing.T) {
 	ctx := context.Background()
