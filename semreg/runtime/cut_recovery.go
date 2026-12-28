@@ -268,6 +268,12 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	}
 	// Before restoreState, which takes publishers out of the decoded state.
 	homes := env.State.reservedHomes()
+	env.State.markRepeated(items)
+	for _, owner := range env.Owners {
+		if corrupt[owner.Instance] {
+			homes.noteUnreadable(env.State, owner)
+		}
+	}
 	var refused resourceHomes
 	movedOff, gapped := r.assetHistory(items)
 	if env.State != nil {

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/life"
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
@@ -65,8 +66,115 @@ func (h *resourceHomes) note(record journalRecord) {
 // noteVerified is note for a stored entry. One whose batch does not have its
 // digest is not what the host accepted.
 func (h *resourceHomes) noteVerified(record journalRecord) {
-	if digest, err := record.Batch.ComputedDigest(); err == nil && digest == record.Batch.BatchDigest {
+	if verified(record) {
 		h.note(record)
+	}
+}
+
+func verified(record journalRecord) bool {
+	digest, err := record.Batch.ComputedDigest()
+	return err == nil && digest == record.Batch.BatchDigest
+}
+
+// batchCursor names one accepted batch of a source in its home.
+type batchCursor struct {
+	publisherSource
+	epoch      v1.SourceEpochID
+	generation v1.Uint64
+	sequence   v1.Uint64
+}
+
+// markRepeated marks the retries among the entries. The writer before the
+// last-home index stored a retry without a mark, at the position the host had
+// reached by then. The batch was published at the lowest position that an entry
+// has it at, or before all of them if the cursor of the stored state has passed
+// it. The kernel takes only an exact retry at a sequence it has accepted.
+func (s *recoveryState) markRepeated(items []replayItem) {
+	published := map[batchCursor]uint64{}
+	cursorOf := func(record journalRecord) batchCursor {
+		return batchCursor{sourceOfRecord(record), record.Batch.SourceEpochID, record.Batch.DriverGeneration, record.Batch.Sequence}
+	}
+	tail := map[v1.AssetID]bool{}
+	for _, item := range items {
+		if item.stored {
+			continue
+		}
+		tail[item.record.Batch.AssetID] = true
+		if !verified(item.record) {
+			continue
+		}
+		cursor := cursorOf(item.record)
+		if first, ok := published[cursor]; !ok || item.record.Position < first {
+			published[cursor] = item.record.Position
+		}
+	}
+	folded := map[v1.AssetID]v1.Snapshot{}
+	if s != nil {
+		for _, asset := range s.Assets {
+			if tail[asset.Asset] {
+				_, folded[asset.Asset], _ = asset.current()
+			}
+		}
+	}
+	for i := range items {
+		record := &items[i].record
+		if items[i].stored {
+			continue
+		}
+		spec := SessionSpec{Source: record.Batch.SourceID, Epoch: record.Batch.SourceEpochID, Generation: record.Batch.DriverGeneration}
+		sequence, err := strconv.ParseUint(string(record.Batch.Sequence), 10, 64)
+		first, known := published[cursorOf(*record)]
+		if err == nil && sequence <= cursorSequence(folded[record.Batch.AssetID], spec) || known && record.Position > first {
+			record.Repeated = true
+		}
+	}
+}
+
+// noteUnreadable keeps who published the resources that the entries of a
+// publisher name, when not all of them decode. An entry that decodes counts as
+// it is. Of another one only the resource IDs are taken: it cannot be verified,
+// so it tells neither a last home nor a retirement.
+func (h *resourceHomes) noteUnreadable(state *recoveryState, owner ownerBlob) {
+	var raws []json.RawMessage
+	if json.Unmarshal(owner.Records, &raws) != nil {
+		return
+	}
+	var readable []replayItem
+	for _, raw := range raws {
+		var record journalRecord
+		if json.Unmarshal(raw, &record) == nil {
+			if record.Outcome == "accepted" && record.Applied {
+				readable = append(readable, replayItem{owner: owner.Instance, record: record})
+			}
+			continue
+		}
+		var named struct {
+			Asset    v1.AssetID `json:"asset"`
+			Outcome  string     `json:"outcome"`
+			Applied  bool       `json:"applied"`
+			Position uint64     `json:"position"`
+			Batch    struct {
+				ResourceUpserts []struct {
+					ResourceID v1.ResourceID `json:"resource_id"`
+				} `json:"resource_upserts"`
+			} `json:"batch"`
+		}
+		// A member of another type is left out, and the others are decoded.
+		_ = json.Unmarshal(raw, &named)
+		if named.Outcome != "accepted" && !named.Applied {
+			continue
+		}
+		record = journalRecord{Asset: named.Asset, Instance: owner.Instance, Position: named.Position}
+		for _, resource := range named.Batch.ResourceUpserts {
+			if resource.ResourceID != "" {
+				record.Batch.ResourceUpserts = append(record.Batch.ResourceUpserts, v1.Resource{ResourceID: resource.ResourceID})
+			}
+		}
+		h.note(record)
+	}
+	state.markRepeated(readable)
+	for _, item := range readable {
+		h.noteVerified(item.record)
 	}
 }
 
@@ -125,11 +233,15 @@ func (s *recoveryState) reservedHomes() resourceHomes {
 // holders names who published each resource of the asset, and those that are
 // retired. A host-owned resource has a recorded owner. Any other one has the
 // driver that brought it, the latest one of several. Of a state that cannot be
-// read, only what each publisher brought is known.
+// read, only what each publisher brought is known, and of a publisher without
+// that, nothing.
 func (a *assetRecovery) holders() (map[v1.ResourceID]resourceHolder, map[v1.ResourceID]bool) {
 	brought, drivers := map[v1.ResourceID]resourceHolder{}, map[v1.ResourceID]resourceHolder{}
 	for _, owner := range sortedKeys(a.Published) {
 		published := a.Published[owner]
+		if published == nil {
+			continue
+		}
 		for _, id := range published.Resources {
 			holder := resourceHolder{Publisher: owner, Position: published.Position}
 			if holder.Position >= brought[id].Position {
@@ -140,12 +252,8 @@ func (a *assetRecovery) holders() (map[v1.ResourceID]resourceHolder, map[v1.Reso
 			}
 		}
 	}
-	var stored replayedState
-	if json.Unmarshal(a.State, &stored) != nil || stored.Current == nil {
-		return brought, nil
-	}
-	current, err := stored.snapshot(*stored.Current)
-	if err != nil {
+	stored, current, ok := a.current()
+	if !ok {
 		return brought, nil
 	}
 	holders, retired := map[v1.ResourceID]resourceHolder{}, map[v1.ResourceID]bool{}
@@ -162,6 +270,16 @@ func (a *assetRecovery) holders() (map[v1.ResourceID]resourceHolder, map[v1.Reso
 		holders[id], retired[id] = holder, resource.State == v1.ResourceRetired
 	}
 	return holders, retired
+}
+
+// current decodes the stored state and its current snapshot. It reports false
+// when there is none that can be read.
+func (a *assetRecovery) current() (stored replayedState, current v1.Snapshot, ok bool) {
+	if json.Unmarshal(a.State, &stored) != nil || stored.Current == nil {
+		return stored, current, false
+	}
+	current, err := stored.snapshot(*stored.Current)
+	return stored, current, err == nil
 }
 
 // lastHome is the zero home while the host has not restored every accepted

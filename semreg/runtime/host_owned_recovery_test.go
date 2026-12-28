@@ -1,11 +1,16 @@
 package runtime
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -942,6 +947,12 @@ func TestOwnedSuccessorAfterRetryInTheFormerHome(t *testing.T) {
 			before := acceptedOwned(t, ctx, rt)
 			commit(sessions[0], batches[0])
 			assertAcceptedOwned(t, ctx, rt, before)
+			// Without a stored cursor the entry at the lower position published it,
+			// in whichever order the entries are read.
+			items := []replayItem{{record: journalRecord{Batch: batches[0], Position: 4}}, {record: journalRecord{Batch: batches[0], Position: 2}}}
+			if (*recoveryState)(nil).markRepeated(items); !items[0].record.Repeated || items[1].record.Repeated {
+				t.Fatalf("the entries at 4 and 2 are repeated=%t and %t", items[0].record.Repeated, items[1].record.Repeated)
+			}
 			mustWithdraw(t, ctx, earlier)
 			if folded {
 				peer := openOwned(t, rt, ownedPeer)
@@ -950,13 +961,38 @@ func TestOwnedSuccessorAfterRetryInTheFormerHome(t *testing.T) {
 					mustSend(t, ctx, peer, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
 				}
 			}
-			reopened, err := restoredFrom(t, rt.recovery.store.Recovery().Payload, options)
+			payload := rt.recovery.store.Recovery().Payload
+			reopened, err := restoredFrom(t, payload, options)
 			if err != nil {
 				t.Fatal(err)
 			}
+			hosts := []*Runtime{rt, reopened}
+			if !folded {
+				// The writer before the last-home index did not mark the retry. A
+				// folded publication there leaves no last home.
+				former := beforeHomes(t, payload)
+				entries, _ := readTail(decodeEnv(former))
+				if !slices.ContainsFunc(entries, func(e *tailEntry) bool {
+					return e.record.Asset == ownedHomeA && !e.record.Repeated && e.record.Batch.BatchDigest == batches[0].BatchDigest
+				}) {
+					t.Fatal("the tail does not have the unmarked retry")
+				}
+				host, err := restoredFrom(t, former, options)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The index it completes is stored, with the retry still in the tail.
+				peer := openOwned(t, host, ownedPeer)
+				mustSend(t, ctx, peer, false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
+				again, err := restoredFrom(t, host.recovery.store.Recovery().Payload, options)
+				if err != nil {
+					t.Fatal(err)
+				}
+				hosts = append(hosts, host, again)
+			}
 			claim := ownedVehicle(ownedHomeB, ownedCompetitor, "vehicle.owned")
 			claim.ResourceUpserts[0].Revision = "3"
-			for _, host := range []*Runtime{rt, reopened} {
+			for _, host := range hosts {
 				mustSend(t, ctx, openOwned(t, host, ownedCompetitor), folded, claim)
 				if got := resourceIn(t, assetSnap(t, host.svc, ownedHomeB), "vehicle.owned"); got.State != v1.ResourceCurrent || got.Revision != "3" {
 					t.Fatalf("the vehicle is %s at %s", got.State, got.Revision)
@@ -2079,6 +2115,275 @@ func TestOwnedRefusedEntryLeavesRecordsOfAnotherSource(t *testing.T) {
 				}
 				host = mustFail(t, host.recovery.store.Recovery().Payload, options)
 				update("3")
+			})
+		}
+	}
+}
+
+// beforeHomes is the payload as the writer before the last-home index stored it:
+// without the index, without the mark of a retry, and without a state as long as
+// no entry was folded.
+func beforeHomes(t *testing.T, payload []byte) []byte {
+	t.Helper()
+	env := decodeEnv(payload)
+	if env.State != nil {
+		if env.State.Homes = nil; env.State.Position == 0 && len(env.State.Assets) == 0 {
+			env.State = nil
+		}
+	}
+	for i := range env.Owners {
+		var records []map[string]json.RawMessage
+		if err := json.Unmarshal(env.Owners[i].Records, &records); err != nil {
+			t.Fatal(err)
+		}
+		for _, record := range records {
+			delete(record, "repeated")
+		}
+		env.Owners[i].Records, _ = json.Marshal(records)
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// damagedRecord changes the first stored entry of the source, so that this host
+// cannot decode it.
+func damagedRecord(t *testing.T, payload []byte, source v1.SourceID, damage func(record map[string]json.RawMessage)) []byte {
+	t.Helper()
+	env := decodeEnv(payload)
+	for i := range env.Owners {
+		if env.Owners[i].Instance != life.InstanceID(ownedPublisherPrefix+string(source)) {
+			continue
+		}
+		var records []map[string]json.RawMessage
+		if err := json.Unmarshal(env.Owners[i].Records, &records); err != nil {
+			t.Fatal(err)
+		}
+		damage(records[0])
+		env.Owners[i].Records, _ = json.Marshal(records)
+		if json.Unmarshal(env.Owners[i].Records, new([]journalRecord)) == nil {
+			t.Fatal("the damaged entries still decode")
+		}
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// The only record of the room is an entry that cannot be decoded, of a host that
+// stored no last homes. The entry still names the room, so no other source
+// claims it, while a peer goes on with its own subject.
+func TestOwnedReservationInUnreadableEntryWithoutStoredHomes(t *testing.T) {
+	ctx, options := context.Background(), successionOptions()
+	options.HostPublicationGrants[2].Assets = []v1.AssetID{ownedHomeB}
+	rt := inMemory(t, options)
+	mustSend(t, ctx, openOwned(t, rt, ownedPeer), false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
+	mustSend(t, ctx, openOwned(t, rt, ownedSource), false, nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115"))
+	payload := beforeHomes(t, rt.recovery.store.Recovery().Payload)
+	if env := decodeEnv(payload); env.State != nil {
+		t.Fatal("an entry was folded")
+	}
+	intact, err := restoredFrom(t, payload, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWithdraw(t, ctx, openOwned(t, intact, ownedSource))
+	mustSend(t, ctx, openOwned(t, intact, ownedSuccessor), false, nativeRoom(rt, ownedHomeA, ownedSuccessor, "3", "29315"))
+
+	inBatch := func(change func(batch map[string]json.RawMessage)) func(map[string]json.RawMessage) {
+		return func(record map[string]json.RawMessage) {
+			var batch map[string]json.RawMessage
+			if err := json.Unmarshal(record["batch"], &batch); err != nil {
+				t.Fatal(err)
+			}
+			change(batch)
+			record["batch"], _ = json.Marshal(batch)
+		}
+	}
+	for name, damage := range map[string]func(map[string]json.RawMessage){
+		"entry": func(record map[string]json.RawMessage) { record["receipt"] = json.RawMessage(`7`) },
+		"batch": inBatch(func(batch map[string]json.RawMessage) { batch["binding_upserts"] = json.RawMessage(`7`) }),
+		"resource": inBatch(func(batch map[string]json.RawMessage) {
+			var resources []map[string]json.RawMessage
+			if err := json.Unmarshal(batch["resource_upserts"], &resources); err != nil {
+				t.Fatal(err)
+			}
+			resources[0]["anchor"] = json.RawMessage(`7`)
+			batch["resource_upserts"], _ = json.Marshal(resources)
+		}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			host := mustFail(t, damagedRecord(t, payload, ownedSource, damage), options)
+			for _, reopened := range []bool{false, true} {
+				if reopened {
+					host = mustFail(t, host.recovery.store.Recovery().Payload, options)
+				}
+				for _, claim := range []v1.PublicationBatch{
+					nativeRoom(rt, ownedHomeA, ownedSuccessor, "1", "29315"), nativeRoom(rt, ownedHomeB, ownedCompetitor, "1", "29315"),
+				} {
+					before := mustCaptureOwned(t, host)
+					for _, staged := range []bool{false, true} {
+						if err := send(ctx, openOwned(t, host, claim.SourceID), staged, claim); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+							t.Fatalf("%s claimed the room in %s, reopened=%t staged=%t: %v", claim.SourceID, claim.AssetID, reopened, staged, err)
+						}
+					}
+					if got := mustCaptureOwned(t, host); !reflect.DeepEqual(got.Members, before.Members) {
+						t.Fatal("a refused claim changed the host")
+					}
+				}
+				if got := host.recovery.recordedHome(successorRoom); got.Asset != "" || got.Retired {
+					t.Fatalf("the unverified entry set the last home %+v", got)
+				}
+				peer := openOwned(t, host, ownedPeer)
+				mustSend(t, ctx, peer, reopened, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.new."+strconv.FormatBool(reopened)))
+				for range recoveryTail {
+					mustSend(t, ctx, peer, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
+				}
+				if got := resourceIn(t, assetSnap(t, host.svc, ownedHomeA), "vehicle.peer"); got.State != v1.ResourceCurrent {
+					t.Fatalf("the peer's vehicle is %s", got.State)
+				}
+			}
+		})
+	}
+}
+
+// An entry the writer never got accepted published nothing, so the unreadable
+// intent of a resource reserves nothing.
+func TestOwnedUnreadableIntentReservesNothing(t *testing.T) {
+	ctx, options := context.Background(), successionOptions()
+	rt := inMemory(t, options)
+	mustSend(t, ctx, openOwned(t, rt, ownedSource), false, nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115"))
+	host := mustFail(t, damagedRecord(t, beforeHomes(t, rt.recovery.store.Recovery().Payload), ownedSource, func(record map[string]json.RawMessage) {
+		record["receipt"], record["outcome"], record["applied"] = json.RawMessage(`7`), json.RawMessage(`""`), json.RawMessage(`false`)
+	}), options)
+	mustSend(t, ctx, openOwned(t, host, ownedSuccessor), false, nativeRoom(rt, ownedHomeA, ownedSuccessor, "1", "29315"))
+}
+
+// The control store has a digest of the payload. Bytes that changed after the
+// writer stored them reach no recovery, and the host publishes nothing.
+func TestOwnedChangedPayloadStartsNoPublication(t *testing.T) {
+	ctx, state := context.Background(), t.TempDir()
+	rt := openOwnedRuntime(t, state, successionOptions())
+	mustSend(t, ctx, openOwned(t, rt, ownedSource), false, nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115"))
+	payload := rt.recovery.store.Recovery().Payload
+	if err := rt.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	changed := decodeEnv(payload)
+	changed.Owners[0].Records = json.RawMessage(`"unreadable"`)
+	raw, err := json.Marshal(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced := 0
+	if err := filepath.WalkDir(state, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		before, after := base64.StdEncoding.EncodeToString(payload), base64.StdEncoding.EncodeToString(raw)
+		if !bytes.Contains(content, []byte(before)) {
+			return nil
+		}
+		replaced++
+		return os.WriteFile(path, bytes.ReplaceAll(content, []byte(before), []byte(after)), 0o600)
+	}); err != nil || replaced == 0 {
+		t.Fatalf("%d files changed, %v", replaced, err)
+	}
+	host, err := OpenHost(ctx, life.Installation{
+		Key: "installation.owned", Bridge: "bridge.owned", StateDir: state, Clock: newTestClock(),
+	}, successionOptions())
+	if err == nil {
+		defer func() { _ = host.Close(ctx) }()
+		if err = host.Start(ctx); err == nil {
+			var p *OwnedPublication
+			if p, err = host.OpenOwnedPublication(ctx, ownedSuccessor); err == nil {
+				err = p.Publish(ctx, nativeRoom(host, ownedHomeA, ownedSuccessor, "1", "29315"))
+			}
+		}
+	}
+	if err == nil {
+		t.Fatal("the host published over a payload without its digest")
+	}
+	t.Log(err)
+}
+
+// The checkpoint names a publisher without what it brought. The host starts, the
+// other home stays readable, and nobody takes the resource of that publisher.
+func TestOwnedNullPublisherMetadata(t *testing.T) {
+	publisher := life.InstanceID(ownedPublisherPrefix + string(ownedSource))
+	for _, indexed := range []bool{false, true} {
+		for _, damaged := range []bool{false, true} {
+			t.Run("stored homes="+strconv.FormatBool(indexed)+" unreadable tail="+strconv.FormatBool(damaged), func(t *testing.T) {
+				ctx, options := context.Background(), successionOptions()
+				options.HostPublicationGrants[3].Assets = []v1.AssetID{ownedHomeA, ownedHomeB}
+				rt := inMemory(t, options)
+				peer := openOwned(t, rt, ownedPeer)
+				mustSend(t, ctx, peer, false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"), ownedVehicle(ownedHomeB, ownedPeer, "vehicle.other"))
+				owner := openOwned(t, rt, ownedSource)
+				mustSend(t, ctx, owner, false, nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115"))
+				for range recoveryTail {
+					mustSend(t, ctx, owner, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedSource})
+				}
+				payload := rt.recovery.store.Recovery().Payload
+				if !indexed {
+					payload = beforeHomes(t, payload)
+				}
+				env := decodeEnv(payload)
+				at := slices.IndexFunc(env.State.Assets, func(a *assetRecovery) bool { return a.Asset == ownedHomeA })
+				if env.State.Assets[at].Published[publisher] == nil {
+					t.Fatal("the checkpoint does not have the publisher")
+				}
+				env.State.Assets[at].Published[publisher] = nil
+				if damaged {
+					unreadable(t, ownedSource)(&env)
+				}
+				raw, err := json.Marshal(env)
+				if err != nil {
+					t.Fatal(err)
+				}
+				host, err := restoredFrom(t, raw, options)
+				if damaged != (err != nil) {
+					t.Fatalf("restore: %v", err)
+				}
+				for _, reopened := range []bool{false, true} {
+					if reopened {
+						host, err = restoredFrom(t, host.recovery.store.Recovery().Payload, options)
+						if damaged != (err != nil) {
+							t.Fatalf("restore after a reopen: %v", err)
+						}
+					}
+					for home, id := range map[v1.AssetID]v1.ResourceID{ownedHomeA: "vehicle.peer", ownedHomeB: "vehicle.other"} {
+						if got := resourceIn(t, assetSnap(t, host.svc, home), id); got.State != v1.ResourceCurrent {
+							t.Fatalf("%s is %s", id, got.State)
+						}
+					}
+					room, want := resourceIn(t, assetSnap(t, host.svc, ownedHomeA), successorRoom), v1.ResourceCurrent
+					if damaged {
+						want = v1.ResourceWithdrawn
+					}
+					if room.State != want {
+						t.Fatalf("the room is %s, want %s", room.State, want)
+					}
+					claim := nativeRoom(rt, ownedHomeA, ownedSuccessor, successorRevision(room.Revision), "29315")
+					for _, staged := range []bool{false, true} {
+						if err := send(ctx, openOwned(t, host, ownedSuccessor), staged, claim); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+							t.Fatalf("a claim of the room, reopened=%t staged=%t: %v", reopened, staged, err)
+						}
+					}
+					peer := openOwned(t, host, ownedPeer)
+					for range recoveryTail + 1 {
+						mustSend(t, ctx, peer, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
+						mustSend(t, ctx, peer, true, v1.PublicationBatch{AssetID: ownedHomeB, SourceID: ownedPeer})
+					}
+				}
 			})
 		}
 	}

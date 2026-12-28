@@ -896,6 +896,16 @@ func (r *Recovery) withdraw(asset *assetRecovery, leaving []life.InstanceID) err
 	if len(left) == 0 {
 		return nil
 	}
+	// A checkpoint can lack what a host-owned publisher brought. Its ID still
+	// names its source, and the state the records of that source.
+	for owner := range left {
+		if source, owned := strings.CutPrefix(string(owner), ownedPublisherPrefix); owned && asset.Published[owner] == nil {
+			if asset.Published == nil {
+				asset.Published = map[life.InstanceID]*publishedState{}
+			}
+			asset.Published[owner] = &publishedState{Sources: []v1.SourceID{v1.SourceID(source)}}
+		}
+	}
 	var next json.RawMessage
 	observed := maps.Clone(asset.Observed)
 	for source, owner := range observed {
@@ -940,7 +950,7 @@ func (r *Recovery) withdraw(asset *assetRecovery, leaving []life.InstanceID) err
 func without[T comparable](asset *assetRecovery, left map[life.InstanceID]bool, values func(*publishedState) []T) []T {
 	kept := map[T]bool{}
 	for owner, published := range asset.Published {
-		if !left[owner] {
+		if !left[owner] && published != nil {
 			for _, value := range values(published) {
 				kept[value] = true
 			}
