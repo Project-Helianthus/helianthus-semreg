@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"maps"
 	"reflect"
 	"slices"
 
@@ -12,18 +13,26 @@ import (
 // resourceHome is the asset in which an accepted publication most recently made
 // a resource current, and who published it. Retired is set once any home has
 // retired the resource, and stays set when the publisher leaves that home.
+// Asset and Publisher are empty for a resource that was never current. Holders
+// has the latest publisher of the resource in each home, in any state.
 type resourceHome struct {
-	Asset     v1.AssetID      `json:"asset"`
+	Asset     v1.AssetID                    `json:"asset"`
+	Publisher life.InstanceID               `json:"publisher"`
+	Position  uint64                        `json:"position"`
+	Retired   bool                          `json:"retired,omitempty"`
+	Holders   map[v1.AssetID]resourceHolder `json:"holders,omitempty"`
+}
+
+type resourceHolder struct {
 	Publisher life.InstanceID `json:"publisher"`
 	Position  uint64          `json:"position"`
-	Retired   bool            `json:"retired,omitempty"`
 }
 
 type resourceHomes map[v1.ResourceID]resourceHome
 
-// note keeps the last home of each resource the accepted record made current,
-// and that the record retired it. Records can come in any order. A retry of an
-// accepted batch published nothing.
+// note keeps the holder of each resource the accepted record wrote, the last
+// home of each one it made current, and that it retired one. Records can come in
+// any order. A retry of an accepted batch published nothing.
 func (h *resourceHomes) note(record journalRecord) {
 	if record.Repeated {
 		return
@@ -35,8 +44,15 @@ func (h *resourceHomes) note(record journalRecord) {
 			home.Retired = true
 		case resource.State == v1.ResourceCurrent && record.Position >= home.Position:
 			home.Asset, home.Publisher, home.Position = record.Asset, record.Instance, record.Position
-		default:
-			continue
+		}
+		if record.Position >= home.Holders[record.Asset].Position {
+			// Copies of the home share the map.
+			holders := maps.Clone(home.Holders)
+			if holders == nil {
+				holders = map[v1.AssetID]resourceHolder{}
+			}
+			holders[record.Asset] = resourceHolder{Publisher: record.Instance, Position: record.Position}
+			home.Holders = holders
 		}
 		if *h == nil {
 			*h = resourceHomes{}
@@ -106,19 +122,19 @@ func (r *Recovery) commitSuccession(ctx context.Context, session *Session, batch
 // accepted state alone decides whether that owner released them and whether
 // they are the same subject. Any other upsert of a foreign resource is refused,
 // and so is a native origin that is not on a binding of the successor, which
-// the kernel would report as a dangling reference. A resource whose last
-// publisher failed to restore is refused in every home, except to its recorded
-// owner there: the snapshot can lack it, and nothing tells that the publisher
-// released it. A resource that any home has retired is current again for no
-// source, its recorded owner included, also when no snapshot has the retirement.
-// The caller holds the service lock.
+// the kernel would report as a dangling reference. A resource with a publisher
+// that failed to restore is refused in every home, except to its recorded owner
+// there: the snapshot can lack it, and nothing tells that the publisher released
+// it. That includes a resource that was never current. A resource that any home
+// has retired is current again for no source, its recorded owner included, also
+// when no snapshot has the retirement. The caller holds the service lock.
 func (s *Service) succeededResources(batch v1.PublicationBatch, before v1.Snapshot) (map[string]v1.Resource, error) {
 	restored := map[string]v1.Resource{}
 	for _, next := range batch.ResourceUpserts {
 		key := "resource:" + string(next.ResourceID)
 		owner := s.ownedRecords[batch.AssetID][key]
 		recorded := s.recovery.recordedHome(next.ResourceID)
-		if next.State == v1.ResourceCurrent && recorded.Retired || owner != batch.SourceID && s.failed[recorded.Publisher] {
+		if next.State == v1.ResourceCurrent && recorded.Retired || owner != batch.SourceID && s.failedPublisher(recorded) {
 			return nil, ownedCollision()
 		}
 		at := slices.IndexFunc(before.Resources, func(r v1.Resource) bool { return r.ResourceID == next.ResourceID })
@@ -138,6 +154,20 @@ func (s *Service) succeededResources(batch v1.PublicationBatch, before v1.Snapsh
 		restored[key] = next
 	}
 	return restored, nil
+}
+
+// failedPublisher reports that the last publisher of the resource, or its holder
+// in any home, failed to restore. The caller holds the service lock.
+func (s *Service) failedPublisher(home resourceHome) bool {
+	if s.failed[home.Publisher] {
+		return true
+	}
+	for _, holder := range home.Holders {
+		if s.failed[holder.Publisher] {
+			return true
+		}
+	}
+	return false
 }
 
 // onOwnBinding reports that the origin names a binding the batch's source has

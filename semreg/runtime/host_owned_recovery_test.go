@@ -1381,18 +1381,31 @@ func TestOwnedSuccessorAfterIncompleteRecovery(t *testing.T) {
 
 // The restore takes a publisher with unreadable entries out of the stored state,
 // so no snapshot has its resource. The resource still has no new owner, also
-// when its only publication is one of those entries.
+// when its only publication is one of those entries, and when it was never
+// current.
 func TestOwnedSuccessorAfterUnreadableOwner(t *testing.T) {
 	options := successionOptions()
 	options.HostPublicationGrants[2].Assets = []v1.AssetID{ownedHomeB} // The competitor claims it in another home.
-	run := func(t *testing.T, withdrawn, folded bool) {
+	run := func(t *testing.T, state string, folded bool) {
 		ctx := context.Background()
 		rt := openOwnedRuntime(t, t.TempDir(), options)
 		owner := openOwned(t, rt, ownedSource)
-		mustSend(t, ctx, owner, false, nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115"))
-		if withdrawn {
+		room := nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115")
+		if state == "first published as withdrawn" {
+			room = withoutFacts(room)
+			room.ResourceUpserts[0].State, room.IdentityLinkUpserts = v1.ResourceWithdrawn, nil
+		}
+		mustSend(t, ctx, owner, false, room)
+		switch state {
+		case "withdrawn":
 			mustWithdraw(t, ctx, owner)
 			owner = openOwned(t, rt, ownedSource)
+		case "first published as withdrawn":
+			// The readable state reserves it too, and names no last home.
+			refuseBoth(t, ctx, rt, openOwned(t, rt, ownedSuccessor), nativeRoom(rt, ownedHomeA, ownedSuccessor, "2", "29315"), v1.DuplicateIdentity)
+			if home := rt.recovery.lastHome(successorRoom); home.Asset != "" || home.Publisher != "" {
+				t.Fatalf("a resource that was never current has the last home %+v", home)
+			}
 		}
 		if folded {
 			// Later entries of the owner in its other home fold the room.
@@ -1403,7 +1416,7 @@ func TestOwnedSuccessorAfterUnreadableOwner(t *testing.T) {
 		}
 		env := decodeEnv(rt.recovery.store.Recovery().Payload)
 		publisher := life.InstanceID(ownedPublisherPrefix + string(ownedSource))
-		if len(env.Owners) != 1 || env.Owners[0].Instance != publisher || env.State == nil || env.State.Homes[successorRoom].Publisher != publisher {
+		if len(env.Owners) != 1 || env.Owners[0].Instance != publisher || env.State == nil || env.State.Homes[successorRoom].Holders[ownedHomeA].Publisher != publisher {
 			t.Fatal("the stored state does not name the only publisher of the room")
 		}
 		entries, _ := readTail(env)
@@ -1445,9 +1458,46 @@ func TestOwnedSuccessorAfterUnreadableOwner(t *testing.T) {
 		}
 		refused(reopened)
 	}
-	for _, withdrawn := range []bool{false, true} {
+	for _, state := range []string{"current", "withdrawn", "first published as withdrawn"} {
 		for _, folded := range []bool{false, true} {
-			t.Run("withdrawn="+strconv.FormatBool(withdrawn)+" folded="+strconv.FormatBool(folded), func(t *testing.T) { run(t, withdrawn, folded) })
+			t.Run(state+" folded="+strconv.FormatBool(folded), func(t *testing.T) { run(t, state, folded) })
+		}
+	}
+}
+
+// The unreadable owner still holds the resource in its home after another source
+// made it current, and withdrew it, in a second home.
+func TestOwnedSuccessorAfterUnreadableEarlierHolder(t *testing.T) {
+	ctx := context.Background()
+	options := successionOptions()
+	options.HostPublicationGrants[2].Assets = []v1.AssetID{ownedHomeB}
+	rt := openOwnedRuntime(t, t.TempDir(), options)
+	owner, mover := openOwned(t, rt, ownedSource), openOwned(t, rt, ownedCompetitor)
+	mustSend(t, ctx, owner, false, nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115"))
+	mustWithdraw(t, ctx, owner)
+	mustSend(t, ctx, mover, false, nativeRoom(rt, ownedHomeB, ownedCompetitor, "1", "29515"))
+	mustWithdraw(t, ctx, mover)
+	refuseBoth(t, ctx, rt, openOwned(t, rt, ownedSuccessor), nativeRoom(rt, ownedHomeA, ownedSuccessor, "3", "29315"), v1.DuplicateIdentity)
+
+	env := decodeEnv(rt.recovery.store.Recovery().Payload)
+	publisher := life.InstanceID(ownedPublisherPrefix + string(ownedSource))
+	at := slices.IndexFunc(env.Owners, func(o ownerBlob) bool { return o.Instance == publisher })
+	if at < 0 {
+		t.Fatal("the stored state has no entries of the owner")
+	}
+	env.Owners[at].Records = json.RawMessage(`"unreadable"`)
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged, err := restoredFrom(t, raw, options)
+	if err == nil {
+		t.Fatal("the damaged entries were restored")
+	}
+	claim := nativeRoom(rt, ownedHomeA, ownedSuccessor, "1", "29315")
+	for _, staged := range []bool{false, true} {
+		if err := send(ctx, openOwned(t, damaged, ownedSuccessor), staged, claim); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+			t.Fatalf("staged=%t: %v", staged, err)
 		}
 	}
 }
