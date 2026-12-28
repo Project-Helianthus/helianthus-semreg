@@ -61,6 +61,90 @@ func hostedRecords(t *testing.T, asset v1.AssetID, source v1.SourceID, name stri
 	}
 }
 
+func TestSiteOwnedCommitRejectsNonCurrentForeignService(t *testing.T) {
+	ctx := context.Background()
+	const heating, infrastructure v1.AssetID = "asset:heating", "asset:infrastructure"
+	const source, peer v1.SourceID = "source:stored", "source:peer"
+	site, err := Open(ctx, Config{
+		InstallationKey: "installation.owned", BridgeID: "bridge.owned", StateDir: t.TempDir(), Clock: newFixedClock(baseTime),
+		HostPublicationGrants: []HostPublicationGrant{
+			{Source: source, Assets: []v1.AssetID{heating}}, {Source: peer, Assets: []v1.AssetID{infrastructure}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = site.Close(ctx) })
+	if err := site.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := site.OpenOwnedPublication(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := site.OpenOwnedPublication(ctx, peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := hostedRecords(t, infrastructure, peer, "loop")
+	withdrawn := hostedRecords(t, heating, source, "room")
+	withdrawn.ServiceUpserts[0].InstanceID = accepted.ServiceUpserts[0].InstanceID
+	withdrawn.ServiceUpserts[0].Availability = v1.AvailabilityWithdrawn
+	withdrawn.FactUpserts = nil
+	staged, err := pub.Stage(ctx, withdrawn)
+	if err != nil {
+		t.Fatalf("stage before owner publishes: %v", err)
+	}
+	if err := owner.Publish(ctx, accepted); err != nil {
+		t.Fatal(err)
+	}
+	filter := driver.Filter{Assets: []v1.AssetID{heating, infrastructure}}
+	capture := func() driver.SemanticCut {
+		t.Helper()
+		cut, err := site.Tree().SemanticInput(driver.Filter{}).Capture(ctx, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cut
+	}
+	before := capture()
+	if err := pub.Publish(ctx, withdrawn); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+		t.Fatalf("publish withdrawn foreign service: got %v, want duplicate_identity", err)
+	}
+	if _, err := pub.Stage(ctx, withdrawn); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+		t.Errorf("stage withdrawn foreign service: got %v, want duplicate_identity", err)
+	}
+	if err := staged.Commit(ctx); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+		t.Errorf("commit after owner publishes: got %v, want duplicate_identity", err)
+	}
+	if got := capture(); !reflect.DeepEqual(got, before) {
+		t.Fatal("refusal changed the accepted cut")
+	}
+
+	value := kelvin("29415")
+	accepted.FactUpserts[0].Value, accepted.FactUpserts[0].Revision = &value, "2"
+	refresh := v1.PublicationBatch{AssetID: infrastructure, SourceID: peer,
+		ServiceUpserts: accepted.ServiceUpserts, FactUpserts: accepted.FactUpserts}
+	if err := owner.Publish(ctx, refresh); err != nil {
+		t.Fatalf("owner refresh: %v", err)
+	}
+	assertOwnedPlacement(t, capture(), accepted)
+
+	if err := owner.Publish(ctx, v1.PublicationBatch{AssetID: infrastructure, SourceID: peer,
+		ServiceWithdrawals: []v1.ServiceInstanceID{accepted.ServiceUpserts[0].InstanceID},
+		FactWithdrawals:    []v1.CandidateID{accepted.FactUpserts[0].CandidateID},
+	}); err != nil {
+		t.Fatalf("owner withdrawal: %v", err)
+	}
+	before = capture()
+	if _, err := pub.Stage(ctx, withdrawn); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+		t.Fatalf("stage against a foreign service tombstone: got %v, want duplicate_identity", err)
+	}
+	if got := capture(); !reflect.DeepEqual(got, before) {
+		t.Fatal("refusal changed the accepted cut after withdrawal")
+	}
+}
+
 func TestSiteOwnedCommitMoveAndExchange(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -137,6 +221,9 @@ func TestSiteOwnedCommitMoveAndExchange(t *testing.T) {
 	// the same resource, service and candidate IDs.
 	roomInB := ownedArrival(t, b, source, "room")
 	roomOut := ownedDeparture(left)
+	withdrawnService := left.ServiceUpserts[0]
+	withdrawnService.Availability, withdrawnService.Revision = v1.AvailabilityWithdrawn, "2"
+	roomOut.ServiceUpserts, roomOut.ServiceWithdrawals = []v1.ServiceInstance{withdrawnService}, nil
 	if _, err := pub.Stage(ctx, roomInB); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
 		t.Fatalf("move without departure: %v", err)
 	}

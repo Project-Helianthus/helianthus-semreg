@@ -180,35 +180,37 @@ func ownedCollision() error {
 	return &v1.Error{ID: v1.DuplicateIdentity, Detail: "publication identity already has an owner or home"}
 }
 
-// checkOwnedPlacement checks arrivals against every home's final state. A
-// former home can yield a current identity only to its own source. Its
-// non-current records remain in that kernel under their ordinary lifecycle.
+// checkOwnedPlacement checks current placement and ownership of upserts
+// separately. Non-current records still reserve identities against other
+// sources, subject to the existing exception for withdrawn resources.
 func (s *Service) checkOwnedPlacement(members []ownedCommitMember) error {
 	final := make(map[v1.AssetID]map[string]bool, len(s.kernels)+len(members))
-	proposed := make(map[v1.AssetID]v1.SourceID, len(members))
+	writes := make(map[v1.AssetID]map[string]bool, len(members))
 	for asset := range s.kernels {
 		final[asset] = heldPublicationRecords(s.heldLocked(asset).snapshot())
 	}
 	for _, member := range members {
 		final[member.batch.AssetID] = heldPublicationRecords(member.after.snapshot())
-		proposed[member.batch.AssetID] = member.batch.SourceID
+		writes[member.batch.AssetID] = publicationRecords(member.batch)
 	}
 	for _, member := range members {
 		batch := member.batch
-		for key, arrives := range publicationRecords(batch) {
-			if !arrives || !final[batch.AssetID][key] {
+		for key, upserts := range writes[batch.AssetID] {
+			if !upserts {
 				continue
 			}
 			for asset, current := range final {
 				if asset == batch.AssetID {
 					continue
 				}
-				if key == sourceRecord(batch.SourceID) &&
-					(s.ownedRecords[asset][key] == batch.SourceID || proposed[asset] == batch.SourceID) {
+				// Member writes share a source and have passed local ownership checks.
+				_, written := writes[asset][key]
+				sameOwner := written || s.ownedRecords[asset][key] == batch.SourceID
+				if key == sourceRecord(batch.SourceID) && sameOwner {
 					continue
 				}
 				active, held := current[key]
-				if active || (held && s.ownedRecords[asset][key] != batch.SourceID &&
+				if (active && final[batch.AssetID][key]) || (held && !sameOwner &&
 					!isWithdrawnResource(key, s.heldLocked(asset).snapshot())) {
 					return ownedCollision()
 				}
