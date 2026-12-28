@@ -16,13 +16,15 @@ import (
 // a resource current, and who published it. Retired is set once any home has
 // retired the resource, and stays set when the publisher leaves that home.
 // Asset and Publisher are empty for a resource that was never current. Holders
-// has the latest publisher of the resource in each home, in any state.
+// has the latest publisher of the resource in each home, in any state. Left has
+// a later publisher in a home whose publication there was not replayed.
 type resourceHome struct {
 	Asset     v1.AssetID                    `json:"asset"`
 	Publisher life.InstanceID               `json:"publisher"`
 	Position  uint64                        `json:"position"`
 	Retired   bool                          `json:"retired,omitempty"`
 	Holders   map[v1.AssetID]resourceHolder `json:"holders,omitempty"`
+	Left      map[v1.AssetID]resourceHolder `json:"left,omitempty"`
 }
 
 type resourceHolder struct {
@@ -56,6 +58,10 @@ func (h *resourceHomes) note(record journalRecord) {
 			holders[record.Asset] = resourceHolder{Publisher: record.Instance, Position: record.Position}
 			home.Holders = holders
 		}
+		if left, ok := home.Left[record.Asset]; ok && record.Position >= left.Position {
+			home.Left = maps.Clone(home.Left)
+			delete(home.Left, record.Asset)
+		}
 		if *h == nil {
 			*h = resourceHomes{}
 		}
@@ -69,6 +75,19 @@ func (h *resourceHomes) noteVerified(record journalRecord) {
 	if verified(record) {
 		h.note(record)
 	}
+}
+
+// noteLeft is note for an entry that was not replayed. Of one that is not what
+// the host accepted, only the resource IDs are taken.
+func (h *resourceHomes) noteLeft(record journalRecord) {
+	if !verified(record) {
+		named := make([]v1.Resource, 0, len(record.Batch.ResourceUpserts))
+		for _, resource := range record.Batch.ResourceUpserts {
+			named = append(named, v1.Resource{ResourceID: resource.ResourceID})
+		}
+		record.Batch.ResourceUpserts = named
+	}
+	h.note(record)
 }
 
 func verified(record journalRecord) bool {
@@ -131,8 +150,8 @@ func (s *recoveryState) markRepeated(items []replayItem) {
 }
 
 // noteUnreadable keeps who published the resources that the entries of a
-// publisher name, when not all of them decode. An entry that decodes counts as
-// it is. Of another one only the resource IDs are taken: it cannot be verified,
+// publisher name, when not all of them decode. An entry that decodes and has its
+// digest counts as it is. Of another one only the resource IDs are taken: it cannot be verified,
 // so it tells neither a last home nor a retirement.
 func (h *resourceHomes) noteUnreadable(state *recoveryState, owner ownerBlob) {
 	var raws []json.RawMessage
@@ -174,16 +193,29 @@ func (h *resourceHomes) noteUnreadable(state *recoveryState, owner ownerBlob) {
 	}
 	state.markRepeated(readable)
 	for _, item := range readable {
-		h.noteVerified(item.record)
+		h.noteLeft(item.record)
 	}
 }
 
-// reserve adds the resources that only entries a restore refused have. Such an
-// entry changes nothing of a resource that the restored entries or the stored
-// state name.
+// reserve adds the resources that only entries a restore refused have. Of a
+// resource that the restored entries or the stored state name, such an entry
+// tells only that its publisher can hold it in that home. A later publication
+// there shows that it no longer did.
 func (h *resourceHomes) reserve(refused resourceHomes) {
 	for id, home := range refused {
-		if _, known := (*h)[id]; known {
+		if known, ok := (*h)[id]; ok {
+			for asset, holder := range home.Holders {
+				held, published := known.Holders[asset]
+				if published && (held.Publisher == holder.Publisher || held.Position >= holder.Position) {
+					continue
+				}
+				known.Left = maps.Clone(known.Left)
+				if known.Left == nil {
+					known.Left = map[v1.AssetID]resourceHolder{}
+				}
+				known.Left[asset] = holder
+			}
+			(*h)[id] = known
 			continue
 		}
 		if *h == nil {
@@ -383,9 +415,11 @@ func (s *Service) failedPublisher(home resourceHome) bool {
 	if s.failed[home.Publisher] {
 		return true
 	}
-	for _, holder := range home.Holders {
-		if s.failed[holder.Publisher] {
-			return true
+	for _, holders := range []map[v1.AssetID]resourceHolder{home.Holders, home.Left} {
+		for _, holder := range holders {
+			if s.failed[holder.Publisher] {
+				return true
+			}
 		}
 	}
 	return false

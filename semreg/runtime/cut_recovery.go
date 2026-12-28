@@ -53,6 +53,10 @@ type Recovery struct {
 	// homesAhead reports that the latest restore found more in homes than the
 	// store has in its index. A commit then stores homes.
 	homesAhead bool
+	// unavailable are the publishers the latest restore took out, and leftOut the
+	// entries of host-owned ones it did not replay.
+	unavailable map[life.InstanceID]bool
+	leftOut     map[entryKey]bool
 	// replicas holds the runtimes the stored state is built in. seqMu covers
 	// it.
 	replicas map[v1.AssetID]cachedReplica
@@ -251,16 +255,44 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 		r.svc.markFailed(owner)
 	}
 	corrupt := map[life.InstanceID]bool{}
+	for _, owner := range env.Owners {
+		if err := json.Unmarshal(owner.Records, new([]journalRecord)); err != nil {
+			corrupt[owner.Instance] = true
+			fail(owner.Instance, err)
+		}
+	}
+	unreadable := maps.Clone(corrupt)
+	// What was kept aside comes back after the entries of the other publishers,
+	// which the host accepted without it.
+	late, out := env.waitingOwners(unreadable)
+	for _, owner := range sortedKeys(out) {
+		corrupt[owner] = true
+		fail(owner, errStaysOut)
+	}
+	r.returnKept(env.State, corrupt)
+	if _, err := env.returnLeftOut(func(record journalRecord) bool { return corrupt[record.Instance] }); err != nil {
+		return err
+	}
+	var refused resourceHomes
+	leftOut := map[entryKey]bool{}
+	leave := func(item replayItem) {
+		refused.noteLeft(item.record)
+		if ownedPublisher(item.owner) {
+			leftOut[entryOf(item.record)] = true
+		}
+	}
 	items := env.State.history()
 	for _, owner := range env.Owners {
 		var records []journalRecord
-		if err := json.Unmarshal(owner.Records, &records); err != nil {
-			corrupt[owner.Instance] = true
-			fail(owner.Instance, err)
+		if unreadable[owner.Instance] || json.Unmarshal(owner.Records, &records) != nil {
 			continue
 		}
 		for _, record := range records {
 			if record.Outcome != "accepted" || !record.Applied {
+				continue
+			}
+			if corrupt[owner.Instance] {
+				refused.noteLeft(record)
 				continue
 			}
 			items = append(items, replayItem{owner: owner.Instance, record: record})
@@ -270,11 +302,10 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	homes := env.State.reservedHomes()
 	env.State.markRepeated(items)
 	for _, owner := range env.Owners {
-		if corrupt[owner.Instance] {
+		if unreadable[owner.Instance] {
 			homes.noteUnreadable(env.State, owner)
 		}
 	}
-	var refused resourceHomes
 	movedOff, gapped := r.assetHistory(items)
 	if env.State != nil {
 		for _, asset := range env.State.Assets {
@@ -292,6 +323,9 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	items, passed := r.dropSuperseded(items)
 	items = slices.DeleteFunc(items, func(item replayItem) bool { return item.stored })
 	sort.SliceStable(items, func(i, j int) bool {
+		if late[items[i].owner] != late[items[j].owner] {
+			return late[items[j].owner]
+		}
 		if items[i].record.Position != items[j].record.Position {
 			return items[i].record.Position < items[j].record.Position
 		}
@@ -315,21 +349,25 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			}
 			group := items[:n]
 			items = items[n:]
-			result := &homes
-			if skip[item.owner] {
-				result = &refused
-			} else if err := r.replayOwned(ctx, group, applied, unrestored, gapped); err != nil {
-				fail(item.owner, err)
-				result = &refused
+			left := skip[item.owner]
+			if !left {
+				if err := r.replayOwned(ctx, group, applied, unrestored, gapped); err != nil {
+					fail(item.owner, err)
+					left = true
+				}
 			}
 			for _, member := range group {
-				result.noteVerified(member.record)
+				if left {
+					leave(member)
+				} else {
+					homes.noteVerified(member.record)
+				}
 			}
 			continue
 		}
 		items = items[1:]
 		if skip[item.owner] || unrestored[item.record.Asset] {
-			refused.noteVerified(item.record)
+			leave(item)
 			continue
 		}
 		if position := item.record.Position; position != 0 && position <= applied[sourceOfRecord(item.record)] {
@@ -337,7 +375,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			continue
 		}
 		if err := r.replay(ctx, item.record, gapped[item.record.Asset]); err != nil {
-			refused.noteVerified(item.record)
+			leave(item)
 			// An observation of what an instance took with it to another
 			// asset has nothing left to observe here.
 			if item.record.Delegated && movedOff[item.record.Asset] {
@@ -356,6 +394,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	homes.reserve(refused)
 	r.mu.Lock()
 	r.homes = homes
+	r.unavailable, r.leftOut = corrupt, leftOut
 	r.homesAhead = !reflect.DeepEqual(homes, env.State.storedHomes())
 	r.memory = append([]byte(nil), material.Payload...)
 	r.incomplete = len(failed) != 0

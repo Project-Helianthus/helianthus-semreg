@@ -37,6 +37,9 @@ type recoveryState struct {
 	// resource there last. It includes the entries of the tail, so that it
 	// names their publisher when they cannot be read.
 	Homes resourceHomes `json:"homes,omitempty"`
+	// Waiting names the host-owned publishers that were unavailable while the
+	// host stored later entries of others.
+	Waiting []life.InstanceID `json:"waiting,omitempty"`
 }
 
 // assetRecovery is the state of one asset, kept once however many instances
@@ -55,6 +58,10 @@ type assetRecovery struct {
 	// Withdrawn is set once a publisher has left the asset. The entries kept
 	// after it were stamped against revisions a replay does not reach again.
 	Withdrawn bool `json:"withdrawn,omitempty"`
+	// LeftOut has the entries of host-owned publishers that were not replayed,
+	// and Kept the asset as it was with those whose entries cannot be read.
+	LeftOut []journalRecord   `json:"left_out,omitempty"`
+	Kept    []*keptCheckpoint `json:"kept,omitempty"`
 }
 
 // publishedState is what one publisher's accepted entries brought to an asset.
@@ -127,6 +134,14 @@ func (s *recoveryState) history() []replayItem {
 		}
 		for _, owner := range asset.Observers {
 			add(owner, asset.Asset, true)
+		}
+		for _, record := range asset.LeftOut {
+			add(record.Instance, asset.Asset, false)
+		}
+		for _, kept := range asset.Kept {
+			for _, owner := range kept.Owners {
+				add(owner, asset.Asset, false)
+			}
 		}
 	}
 	return items
@@ -818,6 +833,28 @@ func (r *Recovery) foldValidators(id life.InstanceID) []v1.PackValidator {
 // caller holds seqMu. On an error nothing of the entry is in the state.
 func (r *Recovery) fold(ctx context.Context, state *recoveryState, record journalRecord) error {
 	asset := state.asset(record)
+	refused, err := r.foldAsset(ctx, asset, record)
+	if err != nil {
+		return err
+	}
+	state.Position = max(state.Position, record.Position)
+	if kept := asset.keeping(); kept != nil {
+		if next := r.followed(ctx, kept.Asset, record, refused); next != nil {
+			kept.Asset = next
+		} else {
+			kept.Stopped = true
+		}
+	}
+	return nil
+}
+
+// errRefused reports that the stored state does not take an accepted entry of a
+// host-owned publisher.
+var errRefused = errors.New("runtime: host-owned publication could not be folded")
+
+// foldAsset is fold for the entry's asset alone. It reports whether the entry
+// was refused there.
+func (r *Recovery) foldAsset(ctx context.Context, asset *assetRecovery, record journalRecord) (bool, error) {
 	spec := SessionSpec{
 		Driver: record.Driver, Instance: record.Owner, Asset: record.Asset, Source: record.Source,
 		Epoch: record.Epoch, Generation: record.Generation, Graph: record.Graph,
@@ -832,16 +869,16 @@ func (r *Recovery) fold(ctx context.Context, state *recoveryState, record journa
 	next, p, err := r.foldInto(ctx, asset.Asset, asset.State, spec, record,
 		asset.Withdrawn || len(publishers) > 1, record.Delegated && asset.Withdrawn)
 	if err != nil {
-		return err
+		return false, err
 	}
-	state.Position = max(state.Position, record.Position)
+	refused := p.failed[record.Instance]
 	asset.State, asset.Publishers = next, publishers
 	if !record.Delegated {
 		// A refused entry brought nothing.
-		if !p.failed[record.Instance] {
+		if !refused {
 			asset.add(record)
 		}
-		return nil
+		return refused, nil
 	}
 	asset.Observers = addOnce(asset.Observers, record.Instance)
 	if owner := p.svc.ownerOf[asset.Asset]; owner != "" {
@@ -850,7 +887,7 @@ func (r *Recovery) fold(ctx context.Context, state *recoveryState, record journa
 		}
 		asset.Observed[record.Batch.SourceID] = owner
 	}
-	return nil
+	return refused, nil
 }
 
 func (r *Recovery) foldInto(ctx context.Context, asset v1.AssetID, raw json.RawMessage, spec SessionSpec, record journalRecord, gapped, ignore bool) (json.RawMessage, *replica, error) {
@@ -864,8 +901,8 @@ func (r *Recovery) foldInto(ctx context.Context, asset v1.AssetID, raw json.RawM
 		cached = cachedReplica{replica: p}
 	}
 	cached.replica.apply(ctx, spec, record, gapped, ignore)
-	if record.Related && cached.replica.failed[record.Instance] {
-		return nil, nil, errors.New("runtime: related publication could not be folded")
+	if ownedPublisher(record.Instance) && cached.replica.failed[record.Instance] {
+		return nil, nil, errRefused
 	}
 	next, err := cached.replica.write(asset)
 	if err != nil {
@@ -1277,20 +1314,41 @@ func (r *Recovery) movedOff(owner life.InstanceID, asset v1.AssetID, hosted map[
 }
 
 // shorten withdraws the publishers that have moved from the stored state of the
-// assets they left, and those whose entries cannot be read, as a restore does.
-// The host accepted the later entries on a state without them. It then folds the
+// assets they left, and those that are unavailable, as a restore does. The host
+// accepted the later entries on a state without them. What the restore left out
+// of a host-owned publisher stays beside the state. It then folds the
 // oldest entries, in the order a restore replays them, until the tail is left. An
 // entry that cannot be folded stays, with the later ones of its asset. The caller
 // holds seqMu.
 func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) {
 	env := decodeEnv(payload)
+	r.mu.Lock()
+	unavailable, leftOut := maps.Clone(r.unavailable), r.leftOut
+	r.mu.Unlock()
+	if unavailable == nil {
+		unavailable = map[life.InstanceID]bool{}
+	}
+	_, decoded := readTail(env)
+	for i, owner := range env.Owners {
+		if !decoded[i] {
+			unavailable[owner.Instance] = true
+		}
+	}
+	// The restore has these in the host again.
+	changed := r.returnKept(env.State, unavailable)
+	returned, err := env.returnLeftOut(func(record journalRecord) bool {
+		return unavailable[record.Instance] || leftOut[entryOf(record)]
+	})
+	if err != nil {
+		return nil, err
+	}
+	changed = changed || returned
 	entries, decoded := readTail(env)
-	changed := false
 	stuck := map[v1.AssetID]bool{}
 	hosted := map[v1.AssetID]bool{}
 	if env.State != nil {
 		for _, asset := range env.State.Assets {
-			hosted[asset.Asset] = slices.ContainsFunc(asset.Publishers, ownedPublisher)
+			hosted[asset.Asset] = slices.ContainsFunc(asset.Publishers, ownedPublisher) || len(asset.LeftOut)+len(asset.Kept) != 0
 		}
 	}
 	for _, entry := range entries {
@@ -1298,22 +1356,20 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 			hosted[entry.record.Asset] = true
 		}
 	}
-	unreadable := map[life.InstanceID]bool{}
-	for i, owner := range env.Owners {
-		unreadable[owner.Instance] = !decoded[i]
-	}
 	if env.State != nil {
 		for _, asset := range env.State.Assets {
-			var leaving []life.InstanceID
+			var moved, lost []life.InstanceID
 			for _, owner := range asset.Publishers {
-				if unreadable[owner] || r.movedOff(owner, asset.Asset, hosted) {
-					leaving = append(leaving, owner)
+				if unavailable[owner] {
+					lost = append(lost, owner)
+				} else if r.movedOff(owner, asset.Asset, hosted) {
+					moved = append(moved, owner)
 				}
 			}
-			if len(leaving) == 0 {
+			if len(moved)+len(lost) == 0 {
 				continue
 			}
-			if err := r.withdraw(asset, leaving); err != nil {
+			if err := r.takeOut(asset, moved, lost); err != nil {
 				stuck[asset.Asset] = true
 				continue
 			}
@@ -1323,6 +1379,17 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 	var live []*tailEntry
 	for _, entry := range entries {
 		record := entry.record
+		if unavailable[env.Owners[entry.owner].Instance] {
+			continue
+		}
+		if leftOut[entryOf(record)] {
+			if env.State == nil {
+				env.State = &recoveryState{}
+			}
+			env.State.asset(record).holdBack(record)
+			entry.gone, changed = true, true
+			continue
+		}
 		if record.Delegated || stuck[record.Asset] || !r.movedOff(env.Owners[entry.owner].Instance, record.Asset, hosted) {
 			live = append(live, entry)
 			continue
@@ -1335,7 +1402,8 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 		env.State.Position = max(env.State.Position, record.Position)
 		entry.gone, changed = true, true
 	}
-	if !changed && len(live) <= recoveryTail {
+	changed = env.noteWaiting(unavailable) || changed
+	if !changed && len(live) <= recoveryTail && !env.State.keeps() {
 		return payload, nil
 	}
 	sort.SliceStable(live, func(i, j int) bool {
@@ -1366,7 +1434,14 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 		if stuck[asset] {
 			continue
 		}
-		if err := r.fold(ctx, env.State, entry.record); err != nil {
+		if held := env.State.asset(entry.record); held.holdsBack(entry.record.Instance) {
+			held.holdBack(entry.record)
+			entry.gone = true
+			continue
+		}
+		if err := r.fold(ctx, env.State, entry.record); errors.Is(err, errRefused) {
+			env.State.asset(entry.record).holdBack(entry.record)
+		} else if err != nil {
 			// The stored state of this asset cannot be read or written. Its
 			// accepted entries stay, and the other assets go on.
 			stuck[asset] = true
@@ -1374,6 +1449,7 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 		}
 		entry.gone = true
 	}
+	r.checkKept(ctx, env.State, live)
 	if err := writeTail(&env, entries, decoded); err != nil {
 		return nil, err
 	}

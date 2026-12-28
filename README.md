@@ -108,6 +108,14 @@ a restoration visible only with its durable outcome. If it returns
 restoration was accepted. A host that could not restore every stored entry
 admits no successor until a complete restore.
 
+A source whose stored entries cannot be restored is unavailable, which is not a
+withdrawal. Its resources stay reserved, and the host keeps its last readable
+state and its entries while other sources go on. Once the entries can be restored
+again, the next start brings the source back beside what the others have
+published since. If one of those publications does not fit beside it, or another
+home has taken one of its resources, that publication stays and the source remains
+unavailable.
+
 Stored state from before the host recorded last homes does not say where a
 resource was last current. For a resource in such a state the withdrawal alone
 is not enough, and the new source gets `duplicate_identity`. First publish the

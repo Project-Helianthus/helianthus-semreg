@@ -1,0 +1,358 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/life"
+	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
+)
+
+// A host-owned publisher whose entries a restore cannot replay is unavailable.
+// That is no withdrawal: what the file has of it stays there, beside the state
+// the host goes on with, and comes back once its entries can be replayed.
+
+// keptCheckpoint is an asset as it was before its Owners were taken out, with
+// what the other publishers have published since. Stopped is set once one of
+// those publications does not fit beside the owners. The checkpoint then stays
+// as it is, and the owners do not come back by themselves.
+type keptCheckpoint struct {
+	Owners  []life.InstanceID `json:"owners"`
+	Asset   *assetRecovery    `json:"asset"`
+	Stopped bool              `json:"stopped,omitempty"`
+}
+
+// keeping is the kept checkpoint that still follows the asset.
+func (a *assetRecovery) keeping() *keptCheckpoint {
+	if n := len(a.Kept); n != 0 && !a.Kept[n-1].Stopped {
+		return a.Kept[n-1]
+	}
+	return nil
+}
+
+func (s *recoveryState) keeps() bool {
+	return s != nil && slices.ContainsFunc(s.Assets, func(a *assetRecovery) bool { return a.keeping() != nil })
+}
+
+// entryKey names one accepted entry, also after it was stored again.
+type entryKey struct {
+	instance life.InstanceID
+	asset    v1.AssetID
+	position uint64
+	digest   v1.Digest
+}
+
+func entryOf(record journalRecord) entryKey {
+	return entryKey{record.Instance, record.Asset, record.Position, record.Batch.BatchDigest}
+}
+
+// holdBack keeps an entry that was not replayed beside the state.
+func (a *assetRecovery) holdBack(record journalRecord) {
+	if !slices.ContainsFunc(a.LeftOut, func(held journalRecord) bool { return entryOf(held) == entryOf(record) }) {
+		a.LeftOut = append(a.LeftOut, record)
+	}
+}
+
+// noteWaiting stores which host-owned publishers are unavailable, or have entries
+// held back. It reports whether that changed.
+func (env *diskEnv) noteWaiting(unavailable map[life.InstanceID]bool) bool {
+	waiting := map[life.InstanceID]bool{}
+	for owner := range unavailable {
+		if ownedPublisher(owner) {
+			waiting[owner] = true
+		}
+	}
+	if env.State != nil {
+		for _, asset := range env.State.Assets {
+			for _, record := range asset.LeftOut {
+				waiting[record.Instance] = true
+			}
+		}
+	}
+	if env.State == nil && len(waiting) == 0 || env.State != nil && slices.Equal(env.State.Waiting, sortedKeys(waiting)) {
+		return false
+	}
+	if env.State == nil {
+		env.State = &recoveryState{}
+	}
+	env.State.Waiting = sortedKeys(waiting)
+	return true
+}
+
+func (a *assetRecovery) holdsBack(owner life.InstanceID) bool {
+	return slices.ContainsFunc(a.LeftOut, func(record journalRecord) bool { return record.Instance == owner })
+}
+
+// returnLeftOut puts the entries held back into the tail again, except those
+// that stay. It reports whether there were any.
+func (env *diskEnv) returnLeftOut(stay func(journalRecord) bool) (returned bool, err error) {
+	if env.State == nil {
+		return returned, nil
+	}
+	for _, asset := range env.State.Assets {
+		var held []journalRecord
+		for _, record := range asset.LeftOut {
+			if stay(record) {
+				held = append(held, record)
+				continue
+			}
+			if err := env.putBack(record); err != nil {
+				return false, err
+			}
+			returned = true
+		}
+		asset.LeftOut = held
+	}
+	return returned, nil
+}
+
+// putBack adds the entry to those of its publisher, unless they have it. The
+// entries of that publisher can be read.
+func (env *diskEnv) putBack(record journalRecord) error {
+	at, found := slices.BinarySearchFunc(env.Owners, record.Instance, func(owner ownerBlob, id life.InstanceID) int {
+		return strings.Compare(string(owner.Instance), string(id))
+	})
+	var records []journalRecord
+	if found {
+		if err := json.Unmarshal(env.Owners[at].Records, &records); err != nil {
+			return err
+		}
+	} else {
+		env.Owners = slices.Insert(env.Owners, at, ownerBlob{Instance: record.Instance})
+	}
+	if slices.ContainsFunc(records, func(have journalRecord) bool { return entryOf(have) == entryOf(record) }) {
+		return nil
+	}
+	raw, err := json.Marshal(append(records, record))
+	env.Owners[at].Records = raw
+	return err
+}
+
+// takeOut withdraws publishers from the asset. A host-owned one that is lost
+// has not withdrawn, so the asset is kept as it was with it.
+func (r *Recovery) takeOut(asset *assetRecovery, moved, lost []life.InstanceID) error {
+	var owned []life.InstanceID
+	for _, owner := range lost {
+		if ownedPublisher(owner) {
+			owned = append(owned, owner)
+		} else {
+			moved = append(moved, owner)
+		}
+	}
+	if err := r.withdraw(asset, moved); err != nil {
+		return err
+	}
+	if kept := asset.keeping(); kept != nil && r.withdraw(kept.Asset, moved) != nil {
+		kept.Stopped = true
+	}
+	if len(owned) == 0 {
+		return nil
+	}
+	before, err := cloneValue(*asset)
+	if err != nil {
+		return err
+	}
+	if err := r.withdraw(asset, owned); err != nil {
+		return err
+	}
+	if kept := asset.keeping(); kept != nil {
+		for _, owner := range owned {
+			kept.Owners = addOnce(kept.Owners, owner)
+		}
+		return nil
+	}
+	before.Kept, before.LeftOut = nil, nil
+	asset.Kept = append(asset.Kept, &keptCheckpoint{Owners: owned, Asset: &before})
+	return nil
+}
+
+// followed is the kept checkpoint with one more entry of another publisher. It
+// is nil when the entry does not fit there, although the asset itself took it.
+func (r *Recovery) followed(ctx context.Context, kept *assetRecovery, record journalRecord, refused bool) *assetRecovery {
+	next, err := cloneValue(*kept)
+	if err != nil {
+		return nil
+	}
+	next.Withdrawn = true // The entry was stamped without the owners.
+	also, err := r.foldAsset(ctx, &next, record)
+	if err != nil || also && !refused {
+		return nil
+	}
+	return &next
+}
+
+// checkKept stops the kept checkpoints that do not fit beside the entries the
+// tail still has, which come before those of a returning owner.
+func (r *Recovery) checkKept(ctx context.Context, state *recoveryState, live []*tailEntry) {
+	for _, asset := range state.Assets {
+		kept := asset.keeping()
+		if kept == nil {
+			continue
+		}
+		trial := kept.Asset
+		for _, entry := range live {
+			if entry.gone || entry.record.Asset != asset.Asset || r.svc.failedInstance(entry.record.Instance) {
+				continue
+			}
+			if trial = r.followed(ctx, trial, entry.record, false); trial == nil {
+				kept.Stopped = true
+				break
+			}
+		}
+	}
+}
+
+func (s *Service) failedInstance(id life.InstanceID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failed[id]
+}
+
+// returnKept puts each asset back to its kept checkpoint as far as the owners
+// are available again. It reports whether any asset changed.
+func (r *Recovery) returnKept(state *recoveryState, unavailable map[life.InstanceID]bool) bool {
+	if state == nil {
+		return false
+	}
+	returned := false
+	for _, asset := range state.Assets {
+		kept := asset.keeping()
+		if kept == nil {
+			continue
+		}
+		var out []life.InstanceID
+		for _, owner := range kept.Owners {
+			if unavailable[owner] {
+				out = append(out, owner)
+			}
+		}
+		if len(out) == len(kept.Owners) {
+			continue
+		}
+		next, err := cloneValue(*kept.Asset)
+		if err != nil || r.withdraw(&next, out) != nil {
+			continue
+		}
+		next.Withdrawn, next.LeftOut = true, asset.LeftOut
+		next.Kept = asset.Kept[:len(asset.Kept)-1]
+		if len(out) != 0 {
+			next.Kept = append(slices.Clone(next.Kept), &keptCheckpoint{Owners: out, Asset: kept.Asset})
+		}
+		*asset, returned = next, true
+	}
+	return returned
+}
+
+var errStaysOut = errors.New("runtime: other publications took the place of a publisher that was unavailable")
+
+// waitingOwners sorts the publishers that were unavailable and whose entries can
+// be read now. One stays out if a later publication does not fit beside its
+// checkpoint, or if another home has taken a resource of it since. The others
+// come back.
+func (env *diskEnv) waitingOwners(unreadable map[life.InstanceID]bool) (back, out map[life.InstanceID]bool) {
+	out, waiting := map[life.InstanceID]bool{}, map[life.InstanceID]bool{}
+	if env.State == nil {
+		return waiting, out
+	}
+	for _, owner := range env.State.Waiting {
+		waiting[owner] = true
+	}
+	for _, asset := range env.State.Assets {
+		for _, kept := range asset.Kept {
+			for _, owner := range kept.Owners {
+				if _, _, ok := kept.Asset.current(); kept.Stopped || !ok && len(kept.Asset.State) != 0 {
+					out[owner] = true
+				}
+			}
+		}
+	}
+	maps.DeleteFunc(out, func(owner life.InstanceID, _ bool) bool { return unreadable[owner] })
+	maps.DeleteFunc(waiting, func(owner life.InstanceID, _ bool) bool { return unreadable[owner] || out[owner] })
+	if len(waiting) == 0 {
+		return waiting, out
+	}
+	taken := env.placed(func(owner life.InstanceID) bool { return !waiting[owner] && !unreadable[owner] && !out[owner] })
+	for _, owner := range sortedKeys(waiting) {
+		own := env.placed(func(id life.InstanceID) bool { return id == owner })
+		if own.conflicts(taken) {
+			out[owner] = true
+			continue
+		}
+		maps.Copy(taken, own)
+	}
+	maps.DeleteFunc(waiting, func(owner life.InstanceID, _ bool) bool { return out[owner] })
+	return waiting, out
+}
+
+type resourcePlace struct {
+	resource v1.ResourceID
+	asset    v1.AssetID
+}
+
+type resourcePlaces map[resourcePlace]bool
+
+func (p resourcePlaces) conflicts(taken resourcePlaces) bool {
+	for own := range p {
+		for other := range taken {
+			if own.resource == other.resource && own.asset != other.asset {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// placed are the resources that the stored state and the readable entries of
+// some publishers leave in a home, other than withdrawn. A resource without a
+// recorded owner has the empty publisher.
+func (env *diskEnv) placed(by func(life.InstanceID) bool) resourcePlaces {
+	places := resourcePlaces{}
+	var records []journalRecord
+	for _, asset := range env.State.Assets {
+		for _, record := range asset.LeftOut {
+			if by(record.Instance) {
+				records = append(records, record)
+			}
+		}
+		add := func(from *assetRecovery, has func(life.InstanceID) bool) {
+			stored, current, ok := from.current()
+			if !ok {
+				return
+			}
+			for _, resource := range current.Resources {
+				var owner life.InstanceID
+				if source := stored.OwnedRecords["resource:"+string(resource.ResourceID)]; source != "" {
+					owner = life.InstanceID(ownedPublisherPrefix + string(source))
+				}
+				if resource.State != v1.ResourceWithdrawn && has(owner) {
+					places[resourcePlace{resource.ResourceID, asset.Asset}] = true
+				}
+			}
+		}
+		add(asset, by)
+		if kept := asset.keeping(); kept != nil {
+			add(kept.Asset, func(owner life.InstanceID) bool { return by(owner) && slices.Contains(kept.Owners, owner) })
+		}
+	}
+	entries, _ := readTail(*env)
+	for _, entry := range entries {
+		if entry.record.Outcome == "accepted" && entry.record.Applied && by(env.Owners[entry.owner].Instance) {
+			records = append(records, entry.record)
+		}
+	}
+	sort.SliceStable(records, func(i, j int) bool { return records[i].Position < records[j].Position })
+	for _, record := range records {
+		for _, resource := range record.Batch.ResourceUpserts {
+			place := resourcePlace{resource.ResourceID, record.Asset}
+			if delete(places, place); resource.State != v1.ResourceWithdrawn {
+				places[place] = true
+			}
+		}
+	}
+	return places
+}
