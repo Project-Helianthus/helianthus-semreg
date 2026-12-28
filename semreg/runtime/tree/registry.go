@@ -209,16 +209,9 @@ func (r *Registry) Bind(ns driver.NamespaceID, instance driver.InstanceKey, gene
 // Fence is the generation-fence callback: it withdraws every registration the
 // instance made at or before the generation, and ends the contexts of its running
 // stream and typed method callbacks. The descriptors stay listed. A registration
-// from a fenced generation that arrives later is discarded.
+// from a fenced generation that arrives later is discarded. The contexts end
+// under the lock, so no fence of the generation returns while one is still live.
 func (r *Registry) Fence(f Fence) {
-	// Canceling a typed callback can call methods of its caller's context, so it
-	// follows the release of the lock.
-	var ended []context.CancelFunc
-	defer func() {
-		for _, cancel := range ended {
-			cancel()
-		}
-	}()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	record := r.instances[f.Instance]
@@ -244,7 +237,7 @@ func (r *Registry) Fence(f Fence) {
 			m.withdrawn, m.call, changed = true, nil, true
 			m.typed.Call = nil
 			for cancel := range m.runningTyped {
-				ended = append(ended, *cancel)
+				(*cancel)()
 			}
 			m.runningTyped = nil
 		}

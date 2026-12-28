@@ -165,7 +165,12 @@ func (t *Tree) callNative(ctx context.Context, prepared *preparedCall, expected 
 	var cancel context.CancelFunc
 	if prepared.native.typed {
 		callerErr = ctx.Err()
-		ctx, cancel = context.WithCancel(ctx)
+		// A fence cancels under the registry lock. Canceling a context calls
+		// methods of its parent, so the parent of the canceled one is a context
+		// of our own and not the caller's.
+		parent, release := context.WithCancel(ctx)
+		defer release()
+		ctx, cancel = context.WithCancel(parent)
 		defer cancel()
 	}
 	admitted, err := t.admitNative(prepared, expected, callerErr, end, cancel)

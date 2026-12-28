@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
@@ -567,6 +568,77 @@ func TestConditionalNativeCallUsesTheCallerContextOutsideLocks(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Two typed callbacks run when a first fence arrives, and every method of their
+// callers' contexts blocks from then on. A second fence of the same generation
+// returns only when no callback has a live context.
+func TestRepeatedFenceLeavesNoTypedCallbackLive(t *testing.T) {
+	w := newAdmissionWorld(t)
+	w.reserve("kind_a", "ns_a", "inst.2")
+	peer := w.bind("ns_a", "inst.2", 1)
+	running := make(chan context.Context, 2)
+	finish := make(chan struct{})
+	call := func(callCtx context.Context, _ []byte) ([]byte, error) {
+		running <- callCtx
+		<-finish
+		return nil, callCtx.Err()
+	}
+	if err := peer.MethodWithTypedBinding(peer.Root(), w.spec, call, driver.TypedCallBinding{Schema: typedSchema, Call: call}); err != nil {
+		t.Fatal(err)
+	}
+	method := nativeRef(t, "ns_a", mustPath(t, peer.Root()), tree.KeywordMethods, string(w.spec.Local))
+	typed := bindTyped(t, w.tree, method, w.spec.Scope, typedSchema)
+	cut := w.capture()
+
+	var fencing atomic.Bool
+	var once sync.Once
+	paused, resume := make(chan struct{}), make(chan struct{})
+	inner, cancel := context.WithCancel(ctx)
+	defer cancel()
+	caller := reentrantContext{Context: inner, use: func() {
+		if fencing.Load() {
+			once.Do(func() { close(paused) })
+			<-resume
+		}
+	}}
+	var calls sync.WaitGroup
+	for range 2 {
+		calls.Add(1)
+		go func() {
+			defer calls.Done()
+			outcome, err := typed.Invoke(caller, cut, nil)
+			if err != nil || outcome.Error != context.Canceled.Error() {
+				t.Errorf("fenced call = %+v, %v", outcome, err)
+			}
+		}()
+	}
+	callbacks := []context.Context{<-running, <-running}
+
+	fencing.Store(true)
+	fence := tree.Fence{Instance: tree.InstanceRef{Driver: "kind_a", Instance: "inst.2"}, Generation: 1}
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		w.tree.Registry.Fence(fence)
+	}()
+	select {
+	case <-paused:
+		t.Error("the fence called a method of a caller's context")
+	case <-first:
+	}
+	w.tree.Registry.Fence(fence)
+	for i, callCtx := range callbacks {
+		select {
+		case <-callCtx.Done():
+		default:
+			t.Errorf("callback %d has a live context after the second fence returned", i)
+		}
+	}
+	close(resume)
+	<-first
+	close(finish)
+	calls.Wait()
 }
 
 // The callback fails with the caller's own errors after it was admitted. That is
