@@ -689,7 +689,7 @@ func (s *Service) remember(view *View) (View, error) {
 		s.lastByID[id] = prior
 		return serveView(&pin), nil
 	}
-	if grouped, ok := s.groupedViewLocked(key); ok {
+	if grouped, ok := s.groupedViewLocked(key, indexed); ok {
 		view.seq = grouped.seq
 	} else {
 		view.seq = s.takeSeq()
@@ -1319,7 +1319,8 @@ func (s *Service) Lookup(ctx context.Context, ref graph.CutRef) (View, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pruneExpiredLocked(s.clock.Now())
+	now := s.clock.Now()
+	s.pruneExpiredLocked(now)
 	if ref.CutID == "" {
 		if s.newest == "" {
 			return View{}, &v1.Error{ID: v1.RevisionConflict, Detail: "pinned revision "}
@@ -1349,7 +1350,7 @@ func (s *Service) Lookup(ctx context.Context, ref graph.CutRef) (View, error) {
 		s.dropCutLocked(ref.CutID)
 	}
 	if !byID {
-		if grouped, ok := s.groupedViewLocked(key); ok {
+		if grouped, ok := s.groupedViewLocked(key, now); ok {
 			return grouped, nil
 		}
 	}

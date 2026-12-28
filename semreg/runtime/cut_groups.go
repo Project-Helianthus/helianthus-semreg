@@ -1,15 +1,20 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
+	"slices"
+	"time"
 
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/graph"
 )
 
 type groupedView struct {
 	view  View
 	order uint64
+	until time.Time
 }
 
 // captureGroupViews assembles already authorized selections independently.
@@ -63,7 +68,8 @@ func (s *Service) captureGroupViews(ctx context.Context, filters []driver.Filter
 
 // retainGroupedViews gives the other selections the first cut's retention
 // slot. Full references still name individual cuts, even when two selections
-// have the same digest and different omissions.
+// have the same digest and different omissions. Selections superseded under
+// the same anchor age independently of the anchor.
 func (s *Service) retainGroupedViews(views []View) error {
 	first := views[0]
 	anchor := first.Ref.CutID
@@ -72,17 +78,18 @@ func (s *Service) retainGroupedViews(views []View) error {
 	if stored := s.views[viewKey(first.Ref)]; stored == nil || stored.seq != first.seq || !s.retained(anchor) {
 		return s.conflict(anchor)
 	}
-	if len(views) == 1 {
+	held := s.groupedViews[anchor]
+	if len(views) == 1 && len(held) == 0 {
 		return nil
 	}
 	if s.groupedViews == nil {
 		s.groupedViews = make(map[v1.Digest]map[string]groupedView)
 	}
-	held := s.groupedViews[anchor]
 	if held == nil {
 		held = make(map[string]groupedView)
 		s.groupedViews[anchor] = held
 	}
+	now := s.clock.Now()
 	order := s.takeSeq()
 	for i := 1; i < len(views); i++ {
 		view := &views[i]
@@ -90,20 +97,57 @@ func (s *Service) retainGroupedViews(views []View) error {
 		key := viewKey(view.Ref)
 		if stored := s.views[key]; stored != nil && s.retained(view.Ref.CutID) {
 			view.seq = stored.seq
-		} else if prior, ok := s.groupedViewLocked(key); ok {
+		} else if prior, ok := s.groupedViewLocked(key, now); ok {
 			view.seq = prior.seq
 		} else {
 			view.seq = order
 		}
 		held[key] = groupedView{view: *view, order: order}
 	}
+	pruneSupersededGroups(held, order, now)
 	return nil
 }
 
-func (s *Service) groupedViewLocked(key string) (View, bool) {
+// The newest selection set shares one slot. Keep up to the remaining cut
+// slots for superseded selections, evicting the oldest captures first.
+func pruneSupersededGroups(held map[string]groupedView, order uint64, now time.Time) {
+	var superseded []string
+	for key, candidate := range held {
+		if candidate.order == order {
+			continue
+		}
+		if candidate.until.IsZero() {
+			candidate.until = now.Add(graph.CutRetention)
+			held[key] = candidate
+		}
+		if !now.Before(candidate.until) {
+			delete(held, key)
+			continue
+		}
+		superseded = append(superseded, key)
+	}
+	if excess := len(superseded) - (graph.MaxRetainedCuts - 1); excess > 0 {
+		slices.SortFunc(superseded, func(a, b string) int {
+			if order := cmp.Compare(held[a].order, held[b].order); order != 0 {
+				return order
+			}
+			return cmp.Compare(a, b)
+		})
+		for _, key := range superseded[:excess] {
+			delete(held, key)
+		}
+	}
+}
+
+func (s *Service) groupedViewLocked(key string, now time.Time) (View, bool) {
 	var newest groupedView
 	for anchor, views := range s.groupedViews {
-		if candidate := views[key]; candidate.order > newest.order && s.retained(anchor) {
+		candidate := views[key]
+		if !candidate.until.IsZero() && !now.Before(candidate.until) {
+			delete(views, key)
+			continue
+		}
+		if candidate.order > newest.order && s.retained(anchor) {
 			newest = candidate
 		}
 	}

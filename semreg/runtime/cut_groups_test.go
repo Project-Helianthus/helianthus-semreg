@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -208,5 +209,76 @@ func TestGroupedCaptureCancellationAndEmptySelections(t *testing.T) {
 	}
 	if views, err := svc.captureGroupViews(cancelled, filters); !errors.Is(err, context.Canceled) || len(views) != 0 || retained != 1 {
 		t.Fatalf("cancellation during grouping returned %d views after %d retentions, %v", len(views), retained, err)
+	}
+}
+
+func TestGroupedCaptureExpiresSupersededSelections(t *testing.T) {
+	ctx := context.Background()
+	for _, limit := range []string{"time", "capacity"} {
+		t.Run(limit, func(t *testing.T) {
+			clock := newTestClock()
+			svc, session, device := factService(t, clock)
+			filters := []driver.Filter{{Assets: []v1.AssetID{installationAsset}}, {Assets: []v1.AssetID{session.spec.Asset}}}
+			publishRevision(t, session, device, "1", "32001", clock.Now())
+			capture := func() []View {
+				t.Helper()
+				views, err := svc.captureGroupViews(ctx, filters)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, view := range views {
+					if _, err := svc.Lookup(ctx, view.Ref); err != nil {
+						t.Fatalf("fresh group %v: %v", view.Ref, err)
+					}
+				}
+				return views
+			}
+			var ordinary View
+			if limit == "time" {
+				var err error
+				ordinary, err = svc.CaptureView(ctx, filters[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			first := capture()
+			if limit == "time" && !reflect.DeepEqual(first[1].Ref, ordinary.Ref) {
+				t.Fatalf("fixture did not capture the same reference: %v and %v", first[1].Ref, ordinary.Ref)
+			}
+			latest := first
+			lastRevision := 2
+			if limit == "capacity" {
+				lastRevision = graph.MaxRetainedCuts + 1
+			}
+			for i := 2; i <= lastRevision; i++ {
+				if limit == "capacity" {
+					clock.advance(time.Millisecond)
+				}
+				publishRevision(t, session, device, strconv.Itoa(i), strconv.Itoa(32000+i), clock.Now())
+				previous := latest
+				latest = capture()
+				if !reflect.DeepEqual(latest[0].Ref, first[0].Ref) || latest[1].Ref.CutID == previous[1].Ref.CutID {
+					t.Fatalf("expected an unchanged first group and a new second cut: %v and %v", latest[0].Ref, latest[1].Ref)
+				}
+				if _, err := svc.Lookup(ctx, previous[1].Ref); err != nil {
+					t.Fatalf("previous group was dropped before its retention limit: %v", err)
+				}
+			}
+			if limit == "time" {
+				clock.advance(graph.CutRetention - time.Nanosecond)
+				latest = capture()
+				if _, err := svc.Lookup(ctx, first[1].Ref); err != nil {
+					t.Fatalf("previous group was dropped before its deadline: %v", err)
+				}
+				clock.advance(time.Nanosecond)
+			}
+			_, err := svc.Lookup(ctx, first[1].Ref)
+			requireIdent(t, err, v1.RevisionConflict)
+			for _, view := range latest {
+				if _, err := svc.Lookup(ctx, view.Ref); err != nil {
+					t.Fatalf("retention removed fresh group %v: %v", view.Ref, err)
+				}
+			}
+		})
 	}
 }
