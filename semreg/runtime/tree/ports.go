@@ -70,6 +70,26 @@ type CutSource interface {
 	Resume(context.Context, driver.Cursor, driver.Filter) (driver.Changes, error)
 }
 
+// CutCondition is the graph cut a native call expects at its admission. The call
+// is admitted only while the committed snapshots of Scope still have this
+// identity: sha256 over the graph cut contract and the members sorted by asset.
+// The commit position, completeness and omissions are not part of it.
+type CutCondition struct {
+	CutID semreg.Digest
+	// Scope is the filter the expected cut was captured with. An empty filter
+	// is every asset, as in Capture.
+	Scope driver.Filter
+}
+
+// CutHolder is an optional extension of CutSource for conditional native calls.
+// HoldCut compares the condition with the snapshots committed at that moment,
+// not with a retained capture. On success no commit takes effect until release
+// is called. The tree calls release once, before it invokes a driver, and calls
+// nothing else of the source in between. On error nothing is held.
+type CutHolder interface {
+	HoldCut(CutCondition) (release func(), err error)
+}
+
 // ExpiredError is what Lookup returns for a pinned cut it no longer retains.
 type ExpiredError struct {
 	CutID     semreg.Digest
@@ -121,9 +141,13 @@ type Input struct {
 }
 
 // CallOptions are the options of Call. Timeout is the finite authority of a
-// semantic call that its request does not carry.
+// semantic call that its request does not carry. ExpectedCut makes a native call
+// conditional on that cut; nil leaves the call unconditional. A semantic call
+// states its expected revisions in its request and is refused with a cut
+// condition.
 type CallOptions struct {
-	Timeout time.Duration
+	Timeout     time.Duration
+	ExpectedCut *CutCondition
 }
 
 // PortPrepared is what the dispatcher returns from Prepare.
