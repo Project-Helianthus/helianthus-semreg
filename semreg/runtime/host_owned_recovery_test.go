@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"reflect"
 	"slices"
@@ -367,7 +368,7 @@ func TestOwnedSuccessorRefusals(t *testing.T) {
 		{"origin on the earlier binding", func(b *v1.PublicationBatch) {
 			id := v1.NativeBindingID("binding:" + string(ownedSource))
 			b.ResourceUpserts[0].Origin.BindingID = &id
-		}, v1.DanglingReference},
+		}, v1.IdentityNotQualified},
 		{"earlier binding", func(b *v1.PublicationBatch) {
 			id := v1.NativeBindingID("binding:" + string(ownedSource))
 			b.FactUpserts = nil
@@ -952,9 +953,27 @@ func mustCaptureOwned(t *testing.T, rt *Runtime) View {
 	return view
 }
 
+// outcomeStore runs onOutcome before the first write that has an accepted entry
+// of the successor, however many writes a publication takes.
+type outcomeStore struct {
+	*gateStore
+	onOutcome func()
+}
+
+func (s *outcomeStore) CommitRecovery(ctx context.Context, material *life.RecoveryMaterial) error {
+	entries, _ := readTail(decodeEnv(material.Payload))
+	if s.onOutcome != nil && slices.ContainsFunc(entries, func(e *tailEntry) bool {
+		return e.record.Source == ownedSuccessor && e.record.Applied
+	}) {
+		s.onOutcome()
+		s.onOutcome = nil
+	}
+	return s.gateStore.CommitRecovery(ctx, material)
+}
+
 func TestOwnedSuccessorPersistence(t *testing.T) {
 	eachPath(t, func(t *testing.T, staged bool) {
-		for _, mode := range []string{"refused", "uncertain, not stored", "uncertain, stored"} {
+		for _, mode := range []string{"refused", "outcome refused", "uncertain, not stored", "uncertain, stored"} {
 			t.Run(mode, func(t *testing.T) {
 				ctx := context.Background()
 				rt := openOwnedRuntime(t, t.TempDir(), successionOptions())
@@ -965,22 +984,21 @@ func TestOwnedSuccessorPersistence(t *testing.T) {
 				store := useGate(t, ctx, rt)
 				room := nativeRoom(rt, ownedHomeA, ownedSuccessor, "3", "29315")
 				store.persist = mode == "uncertain, stored"
-				switch {
-				case mode == "refused":
+				uncertain := false
+				switch mode {
+				case "refused":
 					store.failOpen = true
-				case staged:
-					store.fail = true
+				case "outcome refused":
+					rt.recovery.store = &outcomeStore{store, func() { store.openFail = 1 }}
 				default:
-					// A direct publication writes its outcome after its intent.
-					rt.recovery.beforeApply = func() { store.fail = true }
+					uncertain = true
+					rt.recovery.store = &outcomeStore{store, func() { store.fail = true }}
 				}
-				if err := send(ctx, successor, staged, room); err == nil {
-					t.Fatal("the failed write reported success")
+				if err := send(ctx, successor, staged, room); err == nil || errors.Is(err, ErrOwnedCommitUncertain) != uncertain {
+					t.Fatalf("the failed write: %v", err)
 				}
-				rt.recovery.beforeApply, store.failOpen = nil, false
-				if staged || mode == "refused" {
-					assertAcceptedOwned(t, ctx, rt, before)
-				}
+				store.failOpen = false
+				assertAcceptedOwned(t, ctx, rt, before)
 				if err := store.ResolveReadback(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -1005,7 +1023,7 @@ func TestOwnedSuccessorPersistence(t *testing.T) {
 
 				// The running host settles to one decision too.
 				rt.recovery.ReadbackResolved()
-				if mode == "refused" || staged && mode != "uncertain, stored" {
+				if mode != "uncertain, stored" {
 					assertAcceptedOwned(t, ctx, rt, before)
 					mustSend(t, ctx, successor, staged, room)
 				}
@@ -1111,6 +1129,31 @@ func TestOwnedSuccessorAfterIncompleteRecovery(t *testing.T) {
 			for _, staged := range []bool{false, true} {
 				if err := send(ctx, openOwned(t, damaged, ownedSuccessor), staged, room); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
 					t.Fatalf("staged=%t: %v", staged, err)
+				}
+			}
+			if name == "refused entry of the owner" {
+				return // The failed owner cannot publish.
+			}
+			// What the owner publishes now does not tell where the lost entry
+			// has the resource.
+			again := nativeRoom(rt, ownedHomeA, ownedSource, "3", "29115")
+			onBinding(&again, "binding:again")
+			owner := openOwned(t, damaged, ownedSource)
+			mustSend(t, ctx, owner, false, again)
+			mustWithdraw(t, ctx, owner)
+			reopened, err := restoredFrom(t, damaged.recovery.store.Recovery().Payload, successionOptions())
+			if err == nil {
+				t.Fatal("the damaged entry was restored after a reopen")
+			}
+			for _, host := range []*Runtime{damaged, reopened} {
+				if got := resourceIn(t, assetSnap(t, host.svc, ownedHomeA), successorRoom); got.State != v1.ResourceWithdrawn || got.Revision != "4" {
+					t.Fatalf("the room is %s at %s", got.State, got.Revision)
+				}
+				claim := nativeRoom(rt, ownedHomeA, ownedSuccessor, "5", "29315")
+				for _, staged := range []bool{false, true} {
+					if err := send(ctx, openOwned(t, host, ownedSuccessor), staged, claim); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+						t.Fatalf("after the owner's second withdrawal, staged=%t: %v", staged, err)
+					}
 				}
 			}
 		})

@@ -46,6 +46,9 @@ type Recovery struct {
 	applied map[publisherSource]uint64
 	// homes holds the last home of each resource an accepted entry published.
 	homes resourceHomes
+	// incomplete reports that the latest restore left accepted entries out
+	// because they failed. Any of them can have moved a resource.
+	incomplete bool
 	// replicas holds the runtimes the stored state is built in. seqMu covers
 	// it.
 	replicas map[v1.AssetID]cachedReplica
@@ -221,6 +224,9 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	if material == nil {
 		return nil
 	}
+	r.mu.Lock()
+	r.incomplete = true
+	r.mu.Unlock()
 	var env diskEnv
 	if err := json.Unmarshal(material.Payload, &env); err != nil {
 		return err
@@ -254,7 +260,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			items = append(items, replayItem{owner: owner.Instance, record: record})
 		}
 	}
-	r.restoreHomes(env.State, items, len(corrupt) == 0)
+	r.restoreHomes(env.State, items)
 	movedOff, gapped := r.assetHistory(items)
 	if env.State != nil {
 		for _, asset := range env.State.Assets {
@@ -322,6 +328,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	r.noteContinuity(env)
 	r.mu.Lock()
 	r.memory = append([]byte(nil), material.Payload...)
+	r.incomplete = len(failed) != 0
 	r.obligations = map[life.InstanceID]*obligation{}
 	for i := range env.Obligations {
 		ob := env.Obligations[i]
@@ -338,15 +345,11 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 }
 
 // restoreHomes takes the last homes from the accepted entries, those a restore
-// leaves out included. An entry that cannot be read may have made any resource
-// current, so no home is then known.
-func (r *Recovery) restoreHomes(state *recoveryState, items []replayItem, complete bool) {
+// leaves out included.
+func (r *Recovery) restoreHomes(state *recoveryState, items []replayItem) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.homes = nil
-	if !complete {
-		return
-	}
 	if state != nil {
 		r.homes = maps.Clone(state.Homes)
 	}
@@ -725,6 +728,9 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 	}
 	if ownedPublisher(session.id) {
 		if err := r.svc.restampOwnedBatch(&staged.batch); err != nil {
+			return err
+		}
+		if taken, err := r.commitSuccession(ctx, session, staged.batch); taken {
 			return err
 		}
 	}

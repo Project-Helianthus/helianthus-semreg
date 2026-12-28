@@ -101,7 +101,10 @@ Give the bindings, services, capabilities and candidates new IDs: those of the
 earlier source stay reserved while the snapshot holds them. The restoration is
 accepted only in the last home where the resource was current. A source that has
 not withdrawn keeps its subject, and a restoration that is refused changes
-nothing. The
+nothing. `Publish` also makes a restoration visible only with its durable
+outcome. If it returns `ErrOwnedCommitUncertain`, read the home after the
+readback to see whether the restoration was accepted. A host that could not
+restore every stored entry admits no successor until a complete restore. The
 [succession contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/driver-contract.md#25-restoring-a-withdrawn-subject-under-a-successor-source)
 states the conditions and the error of each refusal.
 

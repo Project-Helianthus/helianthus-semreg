@@ -96,6 +96,9 @@ func (p *OwnedPublication) active(ctx context.Context) error {
 
 // Publish applies one home's records to the normal host cut. The batch names
 // its exact source and home. SemReg supplies the publication lifecycle fields.
+// A batch that restores a resource of an earlier source becomes visible only
+// with its durable outcome. After ErrOwnedCommitUncertain the home shows that
+// outcome once readback has settled it.
 func (p *OwnedPublication) Publish(ctx context.Context, batch v1.PublicationBatch) error {
 	p.rt.ownedMu.Lock()
 	defer p.rt.ownedMu.Unlock()
@@ -492,6 +495,9 @@ func (s *Service) checkOwnedPublication(batch v1.PublicationBatch, before v1.Sna
 		if err != nil {
 			return err
 		}
+		if len(restored) != 0 {
+			return collision() // Only commitSuccession and a staged commit restore.
+		}
 		for home := range s.kernels {
 			if home == asset {
 				continue
@@ -506,10 +512,7 @@ func (s *Service) checkOwnedPublication(batch v1.PublicationBatch, before v1.Sna
 				}
 			}
 		}
-		if len(restored) == 0 {
-			return nil
-		}
-		return s.previewSuccession(batch, restored)
+		return nil
 	}
 	for home, records := range s.ownedRecords {
 		var held map[string]bool
@@ -533,24 +536,6 @@ func (s *Service) checkOwnedPublication(batch v1.PublicationBatch, before v1.Sna
 		}
 	}
 	return nil
-}
-
-// previewSuccession checks the successor's identity basis on a detached kernel,
-// before the batch reaches the live one. The caller holds the service lock.
-func (s *Service) previewSuccession(batch v1.PublicationBatch, restored map[string]v1.Resource) error {
-	mono, err := s.publicationMono()
-	if err != nil {
-		return err
-	}
-	kernel, err := s.kernels[batch.AssetID].Fork()
-	if err != nil {
-		return err
-	}
-	after, _, err := kernel.Apply(batch, mono)
-	if err != nil {
-		return err
-	}
-	return checkSuccessorIdentity(restored, after, batch.SourceID)
 }
 
 // rememberOwnedPublication records only authority metadata. The existing

@@ -14,6 +14,7 @@ import (
 
 // ErrOwnedCommitUncertain means the store is resolving whether it accepted
 // the whole commit. Consult Commit on the same handle for the resolved result.
+// After a direct Publish, read the home once the store has resolved it.
 var ErrOwnedCommitUncertain = errors.New("runtime: host-owned commit outcome uncertain")
 
 // OwnedCommit holds a validated, private publication for one or more homes.

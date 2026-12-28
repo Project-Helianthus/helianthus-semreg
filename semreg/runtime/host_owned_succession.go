@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"reflect"
 	"slices"
 
@@ -31,19 +32,51 @@ func (h *resourceHomes) note(record journalRecord) {
 	}
 }
 
+// lastHome is the zero home while the host has not restored every accepted
+// entry. One it left out can have the resource current in another home, and a
+// later publication here does not settle that.
 func (r *Recovery) lastHome(id v1.ResourceID) resourceHome {
 	if r == nil {
 		return resourceHome{}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.incomplete {
+		return resourceHome{}
+	}
 	return r.homes[id]
+}
+
+// commitSuccession takes a direct publication that writes a resource of another
+// source through the related commit, which is durable before it is visible. It
+// reports false for any other batch. The caller holds seqMu.
+func (r *Recovery) commitSuccession(ctx context.Context, session *Session, batch v1.PublicationBatch) (bool, error) {
+	s := r.svc
+	s.mu.Lock()
+	restored, err := s.succeededResources(batch, s.heldLocked(batch.AssetID).snapshot())
+	if err == nil && len(restored) == 0 {
+		s.mu.Unlock()
+		return false, nil
+	}
+	// prepareOwnedMember refuses again, in its own order, what was refused here.
+	mono, err := s.liveMono()
+	var member ownedCommitMember
+	if err == nil {
+		member, err = s.prepareOwnedMember(session, batch, mono, livePublication)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return true, err
+	}
+	return true, r.commitOwned(ctx, &OwnedCommit{members: []ownedCommitMember{member}})
 }
 
 // succeededResources are the withdrawn resources of the home that the batch
 // restores although another host-owned source is their recorded owner. The
 // accepted state alone decides whether that owner released them and whether
-// they are the same subject. Any other upsert of a foreign resource is refused.
+// they are the same subject. Any other upsert of a foreign resource is refused,
+// and so is a native origin that is not on a binding of the successor, which
+// the kernel would report as a dangling reference.
 // The caller holds the service lock.
 func (s *Service) succeededResources(batch v1.PublicationBatch, before v1.Snapshot) (map[string]v1.Resource, error) {
 	restored := map[string]v1.Resource{}
@@ -61,19 +94,40 @@ func (s *Service) succeededResources(batch v1.PublicationBatch, before v1.Snapsh
 		if previous.Kind != next.Kind || !sameAnchorBesideEvidence(previous.Anchor, next.Anchor) || !reflect.DeepEqual(previous.Supersedes, next.Supersedes) {
 			return nil, &v1.Error{ID: v1.IdentityDrift, Detail: "host publication successor changed resource identity"}
 		}
+		if next.Anchor.Basis != v1.AnchorOperatorSlot && !onOwnBinding(next.Origin, batch, before) {
+			return nil, unidentifiedSuccessor()
+		}
 		restored[key] = next
 	}
 	return restored, nil
 }
 
+// onOwnBinding reports that the origin names a binding the batch's source has
+// current once the batch is applied.
+func onOwnBinding(origin v1.OriginRef, batch v1.PublicationBatch, before v1.Snapshot) bool {
+	if origin.BindingID == nil {
+		return false
+	}
+	for _, bindings := range [][]v1.NativeBinding{batch.BindingUpserts, before.Bindings} {
+		at := slices.IndexFunc(bindings, func(b v1.NativeBinding) bool { return b.BindingID == *origin.BindingID })
+		if at >= 0 {
+			return bindings[at].SourceID == batch.SourceID && bindings[at].State == v1.BindingCurrent
+		}
+	}
+	return false
+}
+
+func unidentifiedSuccessor() error {
+	return &v1.Error{ID: v1.IdentityNotQualified, Detail: "host publication successor does not identify the resource"}
+}
+
 // releasedResource reports that the recorded owner has withdrawn from the home,
-// and that the home is the last one of the resource. An owner whose recovery
-// failed has accepted publications this service does not hold. The placement
-// checks refuse a resource that another home has current or retired.
+// and that the home is the last one of the resource. The placement checks
+// refuse a resource that another home has current or retired.
 func (s *Service) releasedResource(id v1.ResourceID, before v1.Snapshot, owner v1.SourceID) bool {
 	publisher := life.InstanceID(ownedPublisherPrefix + string(owner))
 	last := s.recovery.lastHome(id)
-	if last.Asset != before.AssetID || last.Publisher != publisher || s.failed[publisher] {
+	if last.Asset != before.AssetID || last.Publisher != publisher {
 		return false
 	}
 	return !slices.ContainsFunc(before.Sources, func(source v1.SourceDescriptor) bool {
@@ -92,7 +146,7 @@ func sameAnchorBesideEvidence(a, b v1.ResourceAnchor) bool {
 func checkSuccessorIdentity(restored map[string]v1.Resource, after v1.Snapshot, successor v1.SourceID) error {
 	for _, resource := range restored {
 		if resource.Anchor.Basis != v1.AnchorOperatorSlot && !observedBySuccessor(resource, after, successor) {
-			return &v1.Error{ID: v1.IdentityNotQualified, Detail: "host publication successor does not identify the resource"}
+			return unidentifiedSuccessor()
 		}
 	}
 	return nil
