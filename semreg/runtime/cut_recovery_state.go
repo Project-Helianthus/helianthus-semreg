@@ -34,7 +34,8 @@ type recoveryState struct {
 	Position uint64           `json:"position"`
 	Assets   []*assetRecovery `json:"assets,omitempty"`
 	// Homes outlives the assets: a publisher that left one still had the
-	// resource there last.
+	// resource there last. It includes the entries of the tail, so that it
+	// names their publisher when they cannot be read.
 	Homes resourceHomes `json:"homes,omitempty"`
 }
 

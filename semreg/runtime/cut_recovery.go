@@ -130,6 +130,8 @@ type journalRecord struct {
 	Epoch       v1.SourceEpochID                 `json:"epoch"`
 	Retirement  *journalRetirement               `json:"retirement,omitempty"`
 	Related     bool                             `json:"related,omitempty"`
+	// Repeated marks a retry of a batch the home had already accepted.
+	Repeated bool `json:"repeated,omitempty"`
 }
 
 // journalRetirement identifies an accepted declared retirement: the issuing
@@ -734,6 +736,8 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 			return err
 		}
 	}
+	// Outside r.mu: a succession takes it under the service lock.
+	repeated := r.svc.repeats(staged.batch)
 	r.mu.Lock()
 	if r.amb != nil {
 		r.mu.Unlock()
@@ -761,7 +765,7 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 		Instance: session.id, Generation: session.spec.Generation, Asset: session.spec.Asset, Outcome: "",
 		Graph: session.spec.Graph, Driver: session.spec.Driver, Owner: session.spec.Instance, Delegated: session.delegated,
 		Source: session.spec.Source, Epoch: session.spec.Epoch, Publication: mono,
-		Retirement: journalRetirementOf(staged.declaredReplay),
+		Retirement: journalRetirementOf(staged.declaredReplay), Repeated: repeated,
 	}
 	intent, err := r.finish(appendRecord(base, record))
 	if err != nil {
@@ -823,6 +827,15 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 	return nil
 }
 
+// repeats reports that the batch has the sequence its source's cursor is at.
+// The kernel takes only an exact retry there, and the cut stays as it is.
+func (s *Service) repeats(batch v1.PublicationBatch) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held := s.heldLocked(batch.AssetID)
+	return held != nil && publicationCursor(held.rest, batch).LastSequence == batch.Sequence
+}
+
 func (s *Service) positionUnsafe() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -874,6 +887,9 @@ func (s *Service) markFailed(id life.InstanceID) {
 
 func appendRecord(prev []byte, record journalRecord) ([]byte, error) {
 	env := decodeEnv(prev)
+	if record.Outcome == "accepted" && record.Applied {
+		env.noteHomes(record)
+	}
 	raw, err := json.Marshal(record)
 	if err != nil {
 		return nil, err
@@ -903,6 +919,22 @@ func appendRecord(prev []byte, record journalRecord) ([]byte, error) {
 	env.Owners = append(env.Owners, ownerBlob{Instance: record.Instance, Records: encoded})
 	sort.Slice(env.Owners, func(i, j int) bool { return env.Owners[i].Instance < env.Owners[j].Instance })
 	return stamp(env)
+}
+
+// noteHomes keeps the last homes of an accepted entry beside the entries.
+func (env *diskEnv) noteHomes(record journalRecord) {
+	var homes resourceHomes
+	if env.State != nil {
+		homes = env.State.Homes
+	}
+	homes.note(record)
+	if len(homes) == 0 {
+		return
+	}
+	if env.State == nil {
+		env.State = &recoveryState{}
+	}
+	env.State.Homes = homes
 }
 
 func stamp(env diskEnv) ([]byte, error) {

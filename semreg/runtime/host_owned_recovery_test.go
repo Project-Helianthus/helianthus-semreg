@@ -885,6 +885,79 @@ func TestOwnedSuccessorAfterManagedDriverLeftTheLastHome(t *testing.T) {
 	}
 }
 
+// An exact retry of the latest batch of a runtime session changes no cut, so it
+// does not make the resource current there again.
+func TestOwnedSuccessorAfterRetryInTheFormerHome(t *testing.T) {
+	for _, folded := range []bool{false, true} {
+		t.Run("folded="+strconv.FormatBool(folded), func(t *testing.T) {
+			ctx, options := context.Background(), successionOptions()
+			options.HostPublicationGrants[2].Assets = []v1.AssetID{ownedHomeB} // The competitor has the last home.
+			rt := openOwnedRuntime(t, t.TempDir(), options)
+			commit := func(session *Session, batch v1.PublicationBatch) {
+				t.Helper()
+				tx, err := session.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := tx.Stage(batch); err != nil {
+					t.Fatal(err)
+				}
+				if err := tx.Commit(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Two sessions share the former home. The second withdraws what the
+			// first published, whose latest batch stays the publication.
+			var sessions []*Session
+			var batches []v1.PublicationBatch
+			for i, state := range []v1.ResourceState{v1.ResourceCurrent, v1.ResourceWithdrawn} {
+				name := strconv.Itoa(i + 1)
+				session, err := rt.svc.OpenSession(SessionSpec{Driver: binderKind, Instance: driver.InstanceKey("retry." + name), Asset: ownedHomeA,
+					Source: v1.SourceID("source:retry-" + name), Epoch: v1.SourceEpochID("epoch:retry-" + name), Generation: "1", Graph: true, Validators: hostValidators()})
+				if err != nil {
+					t.Fatal(err)
+				}
+				batch, err := session.Prepare(func(b *v1.PublicationBatch) {
+					b.SourceUpserts = []v1.SourceDescriptor{descriptorOf(session.spec, "retry")}
+					b.ResourceUpserts = ownedVehicle(ownedHomeA, session.spec.Source, "vehicle.owned").ResourceUpserts
+					b.ResourceUpserts[0].State, b.ResourceUpserts[0].Revision = state, v1.Uint64(name)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				commit(session, batch)
+				sessions, batches = append(sessions, session), append(batches, batch)
+			}
+			earlier := openOwned(t, rt, ownedSource)
+			mustSend(t, ctx, earlier, false, ownedVehicle(ownedHomeB, ownedSource, "vehicle.owned"))
+
+			before := acceptedOwned(t, ctx, rt)
+			commit(sessions[0], batches[0])
+			assertAcceptedOwned(t, ctx, rt, before)
+			mustWithdraw(t, ctx, earlier)
+			if folded {
+				peer := openOwned(t, rt, ownedPeer)
+				mustSend(t, ctx, peer, false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
+				for range recoveryTail {
+					mustSend(t, ctx, peer, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
+				}
+			}
+			reopened, err := restoredFrom(t, rt.recovery.store.Recovery().Payload, options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim := ownedVehicle(ownedHomeB, ownedCompetitor, "vehicle.owned")
+			claim.ResourceUpserts[0].Revision = "3"
+			for _, host := range []*Runtime{rt, reopened} {
+				mustSend(t, ctx, openOwned(t, host, ownedCompetitor), folded, claim)
+				if got := resourceIn(t, assetSnap(t, host.svc, ownedHomeB), "vehicle.owned"); got.State != v1.ResourceCurrent || got.Revision != "3" {
+					t.Fatalf("the vehicle is %s at %s", got.State, got.Revision)
+				}
+			}
+		})
+	}
+}
+
 // sampledClock runs onSample before each reading of the monotonic clock.
 type sampledClock struct {
 	*testClock
@@ -1300,69 +1373,75 @@ func TestOwnedSuccessorAfterIncompleteRecovery(t *testing.T) {
 }
 
 // The restore takes a publisher with unreadable entries out of the stored state,
-// so no snapshot has its resource. The resource still has no new owner.
+// so no snapshot has its resource. The resource still has no new owner, also
+// when its only publication is one of those entries.
 func TestOwnedSuccessorAfterUnreadableOwner(t *testing.T) {
 	options := successionOptions()
 	options.HostPublicationGrants[2].Assets = []v1.AssetID{ownedHomeB} // The competitor claims it in another home.
-	for _, withdrawn := range []bool{false, true} {
-		t.Run("withdrawn="+strconv.FormatBool(withdrawn), func(t *testing.T) {
-			ctx := context.Background()
-			rt := openOwnedRuntime(t, t.TempDir(), options)
-			owner := openOwned(t, rt, ownedSource)
-			mustSend(t, ctx, owner, false, nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115"))
-			if withdrawn {
-				mustWithdraw(t, ctx, owner)
-				owner = openOwned(t, rt, ownedSource)
-			}
+	run := func(t *testing.T, withdrawn, folded bool) {
+		ctx := context.Background()
+		rt := openOwnedRuntime(t, t.TempDir(), options)
+		owner := openOwned(t, rt, ownedSource)
+		mustSend(t, ctx, owner, false, nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115"))
+		if withdrawn {
+			mustWithdraw(t, ctx, owner)
+			owner = openOwned(t, rt, ownedSource)
+		}
+		if folded {
 			// Later entries of the owner in its other home fold the room.
 			mustSend(t, ctx, owner, false, ownedVehicle(ownedHomeB, ownedSource, "vehicle.owner"))
 			for range recoveryTail {
 				mustSend(t, ctx, owner, false, v1.PublicationBatch{AssetID: ownedHomeB, SourceID: ownedSource})
 			}
-			env := decodeEnv(rt.recovery.store.Recovery().Payload)
-			publisher := life.InstanceID(ownedPublisherPrefix + string(ownedSource))
-			if len(env.Owners) != 1 || env.Owners[0].Instance != publisher || env.State == nil || env.State.Homes[successorRoom].Publisher != publisher {
-				t.Fatal("the room is not folded under its only publisher")
-			}
-			entries, _ := readTail(env)
-			if slices.ContainsFunc(entries, func(e *tailEntry) bool { return len(e.record.Batch.ResourceUpserts) != 0 }) {
-				t.Fatal("a publication of a resource is still in the tail")
-			}
-			env.Owners[0].Records = json.RawMessage(`"unreadable"`)
-			raw, err := json.Marshal(env)
-			if err != nil {
-				t.Fatal(err)
-			}
-			damaged, err := restoredFrom(t, raw, options)
-			if err == nil {
-				t.Fatal("the damaged entries were restored")
-			}
-			refused := func(host *Runtime) {
-				t.Helper()
-				for source, home := range map[v1.SourceID]v1.AssetID{ownedSuccessor: ownedHomeA, ownedCompetitor: ownedHomeB} {
-					claim := nativeRoom(rt, home, source, "1", "29315")
-					for _, staged := range []bool{false, true} {
-						if err := send(ctx, openOwned(t, host, source), staged, claim); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
-							t.Fatalf("%s claimed the room in %s, staged=%t: %v", source, home, staged, err)
-						}
+		}
+		env := decodeEnv(rt.recovery.store.Recovery().Payload)
+		publisher := life.InstanceID(ownedPublisherPrefix + string(ownedSource))
+		if len(env.Owners) != 1 || env.Owners[0].Instance != publisher || env.State == nil || env.State.Homes[successorRoom].Publisher != publisher {
+			t.Fatal("the stored state does not name the only publisher of the room")
+		}
+		entries, _ := readTail(env)
+		if inTail := slices.ContainsFunc(entries, func(e *tailEntry) bool { return len(e.record.Batch.ResourceUpserts) != 0 }); inTail == folded {
+			t.Fatalf("a publication of a resource in the tail: %t", inTail)
+		}
+		env.Owners[0].Records = json.RawMessage(`"unreadable"`)
+		raw, err := json.Marshal(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		damaged, err := restoredFrom(t, raw, options)
+		if err == nil {
+			t.Fatal("the damaged entries were restored")
+		}
+		refused := func(host *Runtime) {
+			t.Helper()
+			for source, home := range map[v1.SourceID]v1.AssetID{ownedSuccessor: ownedHomeA, ownedCompetitor: ownedHomeB} {
+				claim := nativeRoom(rt, home, source, "1", "29315")
+				for _, staged := range []bool{false, true} {
+					if err := send(ctx, openOwned(t, host, source), staged, claim); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+						t.Fatalf("%s claimed the room in %s, staged=%t: %v", source, home, staged, err)
 					}
 				}
 			}
-			refused(damaged)
-			// Another source still publishes its own subject, and the refusal
-			// survives what it stores.
-			peer := openOwned(t, damaged, ownedPeer)
-			mustSend(t, ctx, peer, false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
-			for range recoveryTail {
-				mustSend(t, ctx, peer, true, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
-			}
-			refused(damaged)
-			reopened, err := restoredFrom(t, damaged.recovery.store.Recovery().Payload, options)
-			if err == nil {
-				t.Fatal("the damaged entries were restored after a reopen")
-			}
-			refused(reopened)
-		})
+		}
+		refused(damaged)
+		// Another source still publishes its own subject, and the refusal
+		// survives what it stores.
+		peer := openOwned(t, damaged, ownedPeer)
+		mustSend(t, ctx, peer, false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
+		for range recoveryTail {
+			mustSend(t, ctx, peer, true, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
+		}
+		refused(damaged)
+		reopened, err := restoredFrom(t, damaged.recovery.store.Recovery().Payload, options)
+		if err == nil {
+			t.Fatal("the damaged entries were restored after a reopen")
+		}
+		refused(reopened)
+	}
+	for _, withdrawn := range []bool{false, true} {
+		for _, folded := range []bool{false, true} {
+			t.Run("withdrawn="+strconv.FormatBool(withdrawn)+" folded="+strconv.FormatBool(folded), func(t *testing.T) { run(t, withdrawn, folded) })
+		}
 	}
 }
 

@@ -22,8 +22,12 @@ type resourceHome struct {
 type resourceHomes map[v1.ResourceID]resourceHome
 
 // note keeps the last home of each resource the accepted record made current,
-// and that the record retired it. Records can come in any order.
+// and that the record retired it. Records can come in any order. A retry of an
+// accepted batch published nothing.
 func (h *resourceHomes) note(record journalRecord) {
+	if record.Repeated {
+		return
+	}
 	for _, resource := range record.Batch.ResourceUpserts {
 		home := (*h)[resource.ResourceID]
 		switch {
