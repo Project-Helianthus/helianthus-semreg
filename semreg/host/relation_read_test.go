@@ -17,6 +17,7 @@ import (
 func TestSiteRelationReadAcrossAssetsBeyondCaptureLimit(t *testing.T) {
 	ctx := context.Background()
 	const localAsset, remoteAsset v1.AssetID = "asset:local", "asset:remote"
+	const backgroundSource v1.SourceID = "source:background"
 	factory := &relationFactory{sessions: map[string]driver.Session{}}
 	clock := newFixedClock(baseTime)
 	cfg := Config{InstallationKey: "installation.relation-read", BridgeID: "bridge.relation-read", StateDir: t.TempDir(), Clock: clock}
@@ -24,10 +25,11 @@ func TestSiteRelationReadAcrossAssetsBeyondCaptureLimit(t *testing.T) {
 		{Kind: relationPeerKind, Instance: "local", AssetID: localAsset, Enabled: true},
 		{Kind: relationPeerKind, Instance: "remote", AssetID: remoteAsset, Enabled: true},
 	}
-	for i := 0; i < graph.MaxCutMembers-1; i++ {
-		id := fmt.Sprintf("other%d", i)
-		cfg.Instances = append(cfg.Instances, InstanceConfig{Kind: relationPeerKind, Instance: driver.InstanceKey(id), AssetID: v1.AssetID("asset:" + id), Enabled: true})
+	backgroundAssets := make([]v1.AssetID, graph.MaxCutMembers-1)
+	for i := range backgroundAssets {
+		backgroundAssets[i] = v1.AssetID(fmt.Sprintf("asset:other%d", i))
 	}
+	cfg.HostPublicationGrants = []HostPublicationGrant{{Source: backgroundSource, Assets: backgroundAssets}}
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -40,7 +42,19 @@ func TestSiteRelationReadAcrossAssetsBeyondCaptureLimit(t *testing.T) {
 	must(site.Start(ctx))
 	must(site.WaitInitial(ctx))
 
-	local, remote := factory.sessions["local"], factory.sessions["remote"]
+	sessionFor := func(name driver.InstanceKey) driver.Session {
+		t.Helper()
+		status, err := site.Snapshot(life.Ref{Driver: relationPeerKind, Instance: name})
+		must(err)
+		factory.mu.Lock()
+		session := factory.sessions[string(name)]
+		factory.mu.Unlock()
+		if status.ObservedState != life.ObservedRunning || session == nil {
+			t.Fatalf("%s startup: state %s, reason %s, session present %t", name, status.ObservedState, status.Reason, session != nil)
+		}
+		return session
+	}
+	local, remote := sessionFor("local"), sessionFor("remote")
 	zone := hostedRecords(t, remoteAsset, "source:unused", "remote").ResourceUpserts[0]
 	detector := cutEquipment("local")
 	detector.Kind = "resource.detector"
@@ -48,8 +62,12 @@ func TestSiteRelationReadAcrossAssetsBeyondCaptureLimit(t *testing.T) {
 		RegistryEvidence: evidenceOf("relation source"), StartedAt: timePoint(clock.Now()), State: v1.SourceCurrent, Revision: "1"}
 	publishCutResources(t, ctx, local, []v1.SourceDescriptor{source}, detector)
 	publishCutResources(t, ctx, remote, []v1.SourceDescriptor{source}, zone)
-	for _, instance := range cfg.Instances[2:] {
-		publishCutResources(t, ctx, factory.sessions[string(instance.Instance)], []v1.SourceDescriptor{source})
+	// Commit the unrelated homes without starting a driver for each one.
+	background, err := site.OpenOwnedPublication(ctx, backgroundSource)
+	must(err)
+	source.SourceID = backgroundSource
+	for _, asset := range backgroundAssets {
+		must(background.Publish(ctx, v1.PublicationBatch{AssetID: asset, SourceID: backgroundSource, SourceUpserts: []v1.SourceDescriptor{source}}))
 	}
 
 	input := local.SemanticInput()
@@ -132,11 +150,7 @@ func TestSiteRelationReadAcrossAssetsBeyondCaptureLimit(t *testing.T) {
 	}
 	scoped := site.Tree().SemanticInput(localFilter)
 	reject(ctx, scoped, v1.DanglingReference, nil)
-	assets := make([]v1.AssetID, 0, len(cfg.Instances)+1)
-	assets = append(assets, "asset:installation")
-	for _, instance := range cfg.Instances {
-		assets = append(assets, instance.AssetID)
-	}
+	assets := append([]v1.AssetID{"asset:installation", localAsset, remoteAsset}, backgroundAssets...)
 	complete := site.Tree().SemanticInput(driver.Filter{Assets: assets})
 	explicit, err := complete.ReadRelations(ctx, query)
 	must(err)
