@@ -84,6 +84,48 @@ publishers consistent with those rules when withdrawing shared graph
 subjects. The next publication after retirement opens a new epoch with the
 kernel's existing identity rules for retired bindings and services.
 
+A host that changes its source identity can keep a subject it has already
+published in the same home. Grant the home to the new source, complete
+`Withdraw` for the earlier one, and publish the resource through the new
+source's handle, with `Publish` or `Stage`. If the host restarted before the
+withdrawal, grant the earlier source its homes again and withdraw it first.
+Once the withdrawal is accepted, the new source needs no grant or handle of the
+earlier one, also after a restart.
+
+Send the resource with the same `ResourceID`, kind, anchor and recorded
+supersession, and with the revision after the withdrawn one. For a native anchor
+include the new source's own binding, name it in the resource's origin, and
+include a qualified link that identifies the subject. A unit with a native
+identity, and a component inside one, needs that unit's anchor key on the link.
+Give the bindings, services, capabilities and candidates new IDs: those of the
+earlier source stay reserved while the snapshot holds them. The restoration is
+accepted only in the last home where the resource was current, and never for a
+resource that any home has retired. The earlier source cannot restore a retired
+resource either. A source that has not withdrawn keeps its
+subject, and a restoration that is refused changes nothing. `Publish` also makes
+a restoration visible only with its durable outcome. If it returns
+`ErrOwnedCommitUncertain`, read the home after the readback to see whether the
+restoration was accepted. A host that could not restore every stored entry
+admits no successor until a complete restore.
+
+A source whose stored entries cannot be restored is unavailable, which is not a
+withdrawal. Its resources stay reserved, and the host keeps its last readable
+state and its entries while other sources go on. Once the entries can be restored
+again, the next start brings the source back beside what the others have
+published since. If one of those publications does not fit beside it, or another
+home has taken one of its resources, that publication stays and the source remains
+unavailable. A managed driver whose stored entries cannot be read is treated the
+same way.
+
+Stored state from before the host recorded last homes does not say where a
+resource was last current. For a resource in such a state the withdrawal alone
+is not enough, and the new source gets `duplicate_identity`. First publish the
+resource as current again through the earlier source's handle, in the home it is
+to stay in, and then complete `Withdraw`. A resource that is still current keeps
+its revision in that publication, and a withdrawn one takes the next. The
+[succession contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/driver-contract.md#25-restoring-a-withdrawn-subject-under-a-successor-source)
+states the conditions and the error of each refusal.
+
 ## Native event streams
 
 A driver registers a named event stream on one of its native nodes through the

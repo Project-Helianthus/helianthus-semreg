@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -44,6 +45,21 @@ type Recovery struct {
 	// applied is the highest stored commit position of each source that this
 	// service has applied, live or by replay.
 	applied map[publisherSource]uint64
+	// homes holds the last home of each resource an accepted entry published.
+	homes resourceHomes
+	// incomplete reports that the latest restore left accepted entries out
+	// because they failed. Any of them can have moved a resource.
+	incomplete bool
+	// homesAhead reports that the latest restore found more in homes than the
+	// store has in its index. A commit then stores homes.
+	homesAhead bool
+	// unavailable are the publishers the latest restore took out, and leftOut the
+	// entries of host-owned ones it did not replay.
+	unavailable map[life.InstanceID]bool
+	leftOut     map[entryKey]bool
+	// replayOrder records the tail order when a restore brought publishers
+	// back. The next compaction preserves it for entries that stay in the tail.
+	replayOrder map[entryKey]int
 	// replicas holds the runtimes the stored state is built in. seqMu covers
 	// it.
 	replicas map[v1.AssetID]cachedReplica
@@ -87,11 +103,14 @@ type obligation struct {
 // diskEnv is the recovery file: the accepted state and, under their instances,
 // the entries after it.
 type diskEnv struct {
-	State       *recoveryState `json:"state,omitempty"`
-	Owners      []ownerBlob    `json:"owners"`
-	Obligations []obligation   `json:"obligations,omitempty"`
-	Anchor      []byte         `json:"anchor,omitempty"`
-	Sample      uint64         `json:"sample,omitempty"`
+	State *recoveryState `json:"state,omitempty"`
+	// Position is the highest commit position the file has had an accepted entry
+	// at. It is told also when that entry cannot be read.
+	Position    uint64       `json:"position,omitempty"`
+	Owners      []ownerBlob  `json:"owners"`
+	Obligations []obligation `json:"obligations,omitempty"`
+	Anchor      []byte       `json:"anchor,omitempty"`
+	Sample      uint64       `json:"sample,omitempty"`
 }
 
 type ownerBlob struct {
@@ -125,6 +144,11 @@ type journalRecord struct {
 	Epoch       v1.SourceEpochID                 `json:"epoch"`
 	Retirement  *journalRetirement               `json:"retirement,omitempty"`
 	Related     bool                             `json:"related,omitempty"`
+	// Repeated marks a retry of a batch the home had already accepted.
+	Repeated bool `json:"repeated,omitempty"`
+	// ReplayOrder puts entries reordered by a repair before later publications.
+	// Position still names the original acceptance.
+	ReplayOrder int `json:"replay_order,omitempty"`
 }
 
 // journalRetirement identifies an accepted declared retirement: the issuing
@@ -219,6 +243,9 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	if material == nil {
 		return nil
 	}
+	r.mu.Lock()
+	r.incomplete = true
+	r.mu.Unlock()
 	var env diskEnv
 	if err := json.Unmarshal(material.Payload, &env); err != nil {
 		return err
@@ -237,19 +264,55 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 		r.svc.markFailed(owner)
 	}
 	corrupt := map[life.InstanceID]bool{}
-	items := env.State.history()
 	for _, owner := range env.Owners {
-		var records []journalRecord
-		if err := json.Unmarshal(owner.Records, &records); err != nil {
+		if _, err := decodeJournal(owner.Records); err != nil {
 			corrupt[owner.Instance] = true
 			fail(owner.Instance, err)
+		}
+	}
+	unreadable := maps.Clone(corrupt)
+	// What was kept aside comes back after the entries of the other publishers,
+	// which the host accepted without it.
+	late, out := r.waitingOwners(ctx, &env, unreadable)
+	for _, owner := range sortedKeys(out) {
+		corrupt[owner] = true
+		fail(owner, errStaysOut)
+	}
+	r.returnKept(env.State, corrupt)
+	if _, err := env.returnLeftOut(func(record journalRecord) bool { return corrupt[record.Instance] }); err != nil {
+		return err
+	}
+	var refused resourceHomes
+	leftOut := map[entryKey]bool{}
+	leave := func(item replayItem) {
+		refused.noteLeft(item.record)
+		if ownedPublisher(item.owner) {
+			leftOut[entryOf(item.record)] = true
+		}
+	}
+	items := env.State.history()
+	for _, owner := range env.Owners {
+		records, err := decodeJournal(owner.Records)
+		if unreadable[owner.Instance] || err != nil {
 			continue
 		}
 		for _, record := range records {
 			if record.Outcome != "accepted" || !record.Applied {
 				continue
 			}
+			if corrupt[owner.Instance] {
+				refused.noteLeft(record)
+				continue
+			}
 			items = append(items, replayItem{owner: owner.Instance, record: record})
+		}
+	}
+	// Before restoreState, which takes publishers out of the decoded state.
+	homes := env.State.reservedHomes()
+	env.State.markRepeated(items)
+	for _, owner := range env.Owners {
+		if unreadable[owner.Instance] {
+			homes.noteUnreadable(env.State, owner)
 		}
 	}
 	movedOff, gapped := r.assetHistory(items)
@@ -261,14 +324,21 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 		}
 	}
 	superseded := r.supersededAssets(items)
+	for _, item := range items {
+		if r.departed(item, superseded) {
+			homes.noteVerified(item.record)
+		}
+	}
 	items, passed := r.dropSuperseded(items)
 	items = slices.DeleteFunc(items, func(item replayItem) bool { return item.stored })
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].record.Position != items[j].record.Position {
-			return items[i].record.Position < items[j].record.Position
+	orderReplay(items, late)
+	var replayOrder map[entryKey]int
+	if len(late) != 0 {
+		replayOrder = make(map[entryKey]int, len(items))
+		for i, item := range items {
+			replayOrder[entryOf(item.record)] = i + 1
 		}
-		return items[i].record.Seq < items[j].record.Seq
-	})
+	}
 	// A cursor that left the snapshot with its epoch recognizes no replay, so
 	// what an earlier restore or a live commit applied is told by its position.
 	r.mu.Lock()
@@ -287,22 +357,34 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			}
 			group := items[:n]
 			items = items[n:]
-			if skip[item.owner] {
-				continue
+			left := slices.ContainsFunc(group, func(member replayItem) bool { return skip[member.owner] })
+			err := errRelatedIncomplete
+			if !left {
+				err = r.replayOwned(ctx, group, applied, unrestored, gapped)
+				left = err != nil
 			}
-			if err := r.replayOwned(ctx, group, applied, unrestored, gapped); err != nil {
-				fail(item.owner, err)
+			for _, member := range group {
+				if left {
+					// Of a set with several owners, none is restored.
+					fail(member.owner, err)
+					leave(member)
+				} else {
+					homes.noteVerified(member.record)
+				}
 			}
 			continue
 		}
 		items = items[1:]
 		if skip[item.owner] || unrestored[item.record.Asset] {
+			leave(item)
 			continue
 		}
 		if position := item.record.Position; position != 0 && position <= applied[sourceOfRecord(item.record)] {
+			homes.noteVerified(item.record)
 			continue
 		}
 		if err := r.replay(ctx, item.record, gapped[item.record.Asset]); err != nil {
+			leave(item)
 			// An observation of what an instance took with it to another
 			// asset has nothing left to observe here.
 			if item.record.Delegated && movedOff[item.record.Asset] {
@@ -311,14 +393,21 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 			fail(item.owner, err)
 			continue
 		}
+		homes.noteVerified(item.record)
 		r.mu.Lock()
 		r.noteApplied(item.record)
 		r.mu.Unlock()
 	}
-	r.svc.passPosition(passed)
+	// The next commit does not take the position of an entry that was left out.
+	r.svc.passPosition(max(passed, env.highWater()))
 	r.noteContinuity(env)
+	homes.reserve(refused)
 	r.mu.Lock()
+	r.homes = homes
+	r.unavailable, r.leftOut, r.replayOrder = corrupt, leftOut, replayOrder
+	r.homesAhead = !reflect.DeepEqual(homes, env.State.storedHomes())
 	r.memory = append([]byte(nil), material.Payload...)
+	r.incomplete = len(failed) != 0
 	r.obligations = map[life.InstanceID]*obligation{}
 	for i := range env.Obligations {
 		ob := env.Obligations[i]
@@ -390,15 +479,19 @@ func (r *Recovery) dropSuperseded(items []replayItem) ([]replayItem, uint64) {
 	var passed uint64
 	kept := items[:0]
 	for _, item := range items {
-		current, planned := r.assets[item.owner]
-		moved := planned && !item.record.Delegated && current != item.record.Asset
 		passed = max(passed, item.record.Position)
-		if moved || superseded[item.record.Asset] {
+		if r.departed(item, superseded) {
 			continue
 		}
 		kept = append(kept, item)
 	}
 	return kept, passed
+}
+
+// departed reports that the plan no longer has the entry's asset, or has its
+// instance on another one.
+func (r *Recovery) departed(item replayItem, superseded map[v1.AssetID]bool) bool {
+	return !item.record.Delegated && r.plannedElsewhere(item.owner, item.record.Asset) || superseded[item.record.Asset]
 }
 
 // supersededAssets are those a planned instance published under and none
@@ -706,7 +799,12 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 		if err := r.svc.restampOwnedBatch(&staged.batch); err != nil {
 			return err
 		}
+		if taken, err := r.commitSuccession(ctx, session, staged.batch); taken {
+			return err
+		}
 	}
+	// Outside r.mu: a succession takes it under the service lock.
+	repeated := r.svc.repeats(staged.batch)
 	r.mu.Lock()
 	if r.amb != nil {
 		r.mu.Unlock()
@@ -722,7 +820,7 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 	prev := append([]byte(nil), r.memory...)
 	// An intent no publication followed is not kept beside the next one. prev
 	// stays what the store holds, which a write in doubt is settled against.
-	base, err := withoutUnaccepted(prev)
+	base, err := r.acceptedBase(prev)
 	if err != nil {
 		r.mu.Unlock()
 		return err
@@ -734,7 +832,7 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 		Instance: session.id, Generation: session.spec.Generation, Asset: session.spec.Asset, Outcome: "",
 		Graph: session.spec.Graph, Driver: session.spec.Driver, Owner: session.spec.Instance, Delegated: session.delegated,
 		Source: session.spec.Source, Epoch: session.spec.Epoch, Publication: mono,
-		Retirement: journalRetirementOf(staged.declaredReplay),
+		Retirement: journalRetirementOf(staged.declaredReplay), Repeated: repeated,
 	}
 	intent, err := r.finish(appendRecord(base, record))
 	if err != nil {
@@ -767,6 +865,7 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 	r.applies++
 	record.Outcome, record.Applied, record.Position = "accepted", true, position
 	r.noteApplied(record)
+	r.homes.note(record)
 	r.mu.Unlock()
 	next, err := appendRecord(base, record)
 	if err != nil {
@@ -793,6 +892,15 @@ func (r *Recovery) commit(ctx context.Context, session *Session, staged stagedCo
 	r.memory, r.pending = outcome, nil
 	r.mu.Unlock()
 	return nil
+}
+
+// repeats reports that the batch has the sequence its source's cursor is at.
+// The kernel takes only an exact retry there, and the cut stays as it is.
+func (s *Service) repeats(batch v1.PublicationBatch) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held := s.heldLocked(batch.AssetID)
+	return held != nil && publicationCursor(held.rest, batch).LastSequence == batch.Sequence
 }
 
 func (s *Service) positionUnsafe() uint64 {
@@ -844,8 +952,38 @@ func (s *Service) markFailed(id life.InstanceID) {
 	}
 }
 
+var errNullJournal = errors.New("runtime: the stored entries of a publisher have a null")
+
+// journalEntries are the stored entries of one publisher. Every writer stores
+// them as an array of objects, so a null in place of the array or of an entry is
+// damage and no empty journal. An empty array is one.
+func journalEntries(stored json.RawMessage) ([]json.RawMessage, error) {
+	var raws []json.RawMessage
+	if err := json.Unmarshal(stored, &raws); err != nil {
+		return nil, err
+	}
+	if raws == nil || slices.ContainsFunc(raws, func(raw json.RawMessage) bool { return string(raw) == "null" }) {
+		return nil, errNullJournal
+	}
+	return raws, nil
+}
+
+// decodeJournal decodes the stored entries of one publisher, all or none.
+func decodeJournal(stored json.RawMessage) ([]journalRecord, error) {
+	if _, err := journalEntries(stored); err != nil {
+		return nil, err
+	}
+	var records []journalRecord
+	err := json.Unmarshal(stored, &records)
+	return records, err
+}
+
 func appendRecord(prev []byte, record journalRecord) ([]byte, error) {
 	env := decodeEnv(prev)
+	if record.Outcome == "accepted" && record.Applied {
+		env.Position = max(env.Position, record.Position)
+		env.noteHomes(record)
+	}
 	raw, err := json.Marshal(record)
 	if err != nil {
 		return nil, err
@@ -856,7 +994,7 @@ func appendRecord(prev []byte, record journalRecord) ([]byte, error) {
 			continue
 		}
 		if len(env.Owners[i].Records) > 0 {
-			if err := json.Unmarshal(env.Owners[i].Records, &records); err != nil {
+			if records, err = journalEntries(env.Owners[i].Records); err != nil {
 				return nil, err
 			}
 		}
@@ -875,6 +1013,37 @@ func appendRecord(prev []byte, record journalRecord) ([]byte, error) {
 	env.Owners = append(env.Owners, ownerBlob{Instance: record.Instance, Records: encoded})
 	sort.Slice(env.Owners, func(i, j int) bool { return env.Owners[i].Instance < env.Owners[j].Instance })
 	return stamp(env)
+}
+
+// acceptedBase is what the next entry is stored after: the accepted entries of
+// prev, with the last homes the latest restore completed. The caller holds r.mu.
+func (r *Recovery) acceptedBase(prev []byte) ([]byte, error) {
+	base, err := withoutUnaccepted(prev)
+	if err != nil || !r.homesAhead {
+		return base, err
+	}
+	env := decodeEnv(base)
+	if env.State == nil {
+		env.State = &recoveryState{}
+	}
+	env.State.Homes = r.homes
+	return stamp(env)
+}
+
+// noteHomes keeps the last homes of an accepted entry beside the entries.
+func (env *diskEnv) noteHomes(record journalRecord) {
+	var homes resourceHomes
+	if env.State != nil {
+		homes = env.State.Homes
+	}
+	homes.note(record)
+	if len(homes) == 0 {
+		return
+	}
+	if env.State == nil {
+		env.State = &recoveryState{}
+	}
+	env.State.Homes = homes
 }
 
 func stamp(env diskEnv) ([]byte, error) {

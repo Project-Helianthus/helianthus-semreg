@@ -11,8 +11,9 @@ import (
 // authority for host-owned publication.
 type HostPublicationGrant = runtime.HostPublicationGrant
 
-// ErrOwnedCommitUncertain identifies a staged publication awaiting durable
-// readback. Query the same commit before deciding how to proceed.
+// ErrOwnedCommitUncertain identifies a publication awaiting durable readback.
+// Query the same commit before deciding how to proceed. After a direct Publish,
+// read the home once the readback has settled.
 var ErrOwnedCommitUncertain = runtime.ErrOwnedCommitUncertain
 
 // OpenOwnedPublication opens the configured source on a started site.

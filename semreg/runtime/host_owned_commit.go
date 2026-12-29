@@ -14,6 +14,7 @@ import (
 
 // ErrOwnedCommitUncertain means the store is resolving whether it accepted
 // the whole commit. Consult Commit on the same handle for the resolved result.
+// After a direct Publish, read the home once the store has resolved it.
 var ErrOwnedCommitUncertain = errors.New("runtime: host-owned commit outcome uncertain")
 
 // OwnedCommit holds a validated, private publication for one or more homes.
@@ -137,16 +138,15 @@ func (c *OwnedCommit) Commit(ctx context.Context) error {
 func (s *Service) prepareOwnedMember(session *Session, batch v1.PublicationBatch, mono v1.MonotonicPoint, path publicationPath) (ownedCommitMember, error) {
 	spec := session.spec
 	before := s.heldLocked(spec.Asset)
+	var restored map[string]v1.Resource
 	if s.fencedGen[fenceKey(spec.Source, spec.Epoch, spec.Generation)] || s.failed[session.id] || s.hidden[spec.Asset] {
 		return ownedCommitMember{}, &v1.Error{ID: v1.StaleDriverGeneration, Detail: "fenced generation"}
 	}
 	if path == livePublication {
 		current := before.snapshot()
-		identities := heldPublicationRecords(current)
-		for key := range publicationRecords(batch) {
-			if _, held := identities[key]; held && s.ownedRecords[spec.Asset][key] != spec.Source {
-				return ownedCommitMember{}, ownedCollision()
-			}
+		var err error
+		if restored, err = s.checkHomeRecords(batch, current); err != nil {
+			return ownedCommitMember{}, err
 		}
 		if err := identity.CheckOperatorLinks(batch.IdentityLinkUpserts, current, before != nil, nil); err != nil {
 			return ownedCommitMember{}, err
@@ -173,7 +173,30 @@ func (s *Service) prepareOwnedMember(session *Session, batch v1.PublicationBatch
 	if err != nil {
 		return ownedCommitMember{}, err
 	}
+	if err := checkSuccessorIdentity(restored, after, spec.Source); err != nil {
+		return ownedCommitMember{}, err
+	}
 	return ownedCommitMember{session: session, batch: batch, before: before, after: holdSnapshot(after, before), kernel: kernel}, nil
+}
+
+// checkHomeRecords refuses a batch that writes a record another publisher holds
+// in the same home, a tombstone included. It returns the released resources the
+// batch restores as a successor, whose identity basis the caller still checks.
+func (s *Service) checkHomeRecords(batch v1.PublicationBatch, before v1.Snapshot) (map[string]v1.Resource, error) {
+	restored, err := s.succeededResources(batch, before)
+	if err != nil {
+		return nil, err
+	}
+	held := heldPublicationRecords(before)
+	for key := range publicationRecords(batch) {
+		if _, exists := held[key]; !exists || s.ownedRecords[batch.AssetID][key] == batch.SourceID {
+			continue
+		}
+		if _, succeeds := restored[key]; !succeeds {
+			return nil, ownedCollision()
+		}
+	}
+	return restored, nil
 }
 
 func ownedCollision() error {
@@ -263,10 +286,16 @@ func (r *Recovery) commitOwned(ctx context.Context, commit *OwnedCommit) error {
 	if err != nil {
 		return err
 	}
-	position := s.positionUnsafe() + 1
+	return r.storeOwned(ctx, commit, members, mono)
+}
+
+// storeOwned makes members that were validated at mono durable, and then
+// visible. The caller holds seqMu since before that validation.
+func (r *Recovery) storeOwned(ctx context.Context, commit *OwnedCommit, members []ownedCommitMember, mono v1.MonotonicPoint) error {
+	position := r.svc.positionUnsafe() + 1
 	r.mu.Lock()
 	prev := append([]byte(nil), r.memory...)
-	base, err := withoutUnaccepted(prev)
+	base, err := r.acceptedBase(prev)
 	records := make([]journalRecord, 0, len(members))
 	for _, member := range members {
 		if err != nil {
@@ -351,6 +380,7 @@ func (r *Recovery) acceptOwned(accepted *ownedAcceptance, payload []byte) {
 	r.memory, r.amb = payload, nil
 	for _, record := range accepted.records {
 		r.noteApplied(record)
+		r.homes.note(record)
 	}
 	r.applies += len(accepted.members)
 	r.mu.Unlock()
@@ -379,6 +409,8 @@ func (r *Recovery) resolveOwnedReadback(write *ambiguousWrite, payload []byte) {
 	}
 }
 
+var errRelatedIncomplete = errors.New("runtime: related publication recovery is incomplete")
+
 // replayOwned validates every member of an accepted tail entry before making
 // any part of it available to a capture.
 func (r *Recovery) replayOwned(ctx context.Context, group []replayItem, applied map[publisherSource]uint64, unrestored, gapped map[v1.AssetID]bool) error {
@@ -392,7 +424,7 @@ func (r *Recovery) replayOwned(ctx context.Context, group []replayItem, applied 
 			return err
 		}
 		if unrestored[record.Asset] || item.owner != group[0].owner || !ownedPublisher(item.owner) {
-			return errors.New("runtime: related publication recovery is incomplete")
+			return errRelatedIncomplete
 		}
 		if record.Position <= applied[sourceOfRecord(record)] {
 			continue
@@ -415,7 +447,7 @@ func (r *Recovery) replayOwned(ctx context.Context, group []replayItem, applied 
 		return nil
 	}
 	if len(members) != len(group) {
-		return errors.New("runtime: related publication recovery is incomplete")
+		return errRelatedIncomplete
 	}
 	s.installOwnedMembers(members, group[0].record.Publication)
 	r.mu.Lock()
