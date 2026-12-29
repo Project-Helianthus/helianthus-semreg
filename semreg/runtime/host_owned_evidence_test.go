@@ -400,6 +400,183 @@ func TestOwnedReturningOwnerAfterRoomWasTaken(t *testing.T) {
 	}
 }
 
+// The only entry of the room is in the tail. A null there is no empty journal:
+// the owner is unavailable, its bytes stay, and it serves the room again once
+// they are repaired. An explicit empty array is a journal without entries.
+func TestOwnedNullJournalIsUnreadable(t *testing.T) {
+	ctx, options := context.Background(), evidenceOptions()
+	rt := inMemory(t, options)
+	mustSend(t, ctx, openOwned(t, rt, ownedPeer), false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.first"))
+	mustSend(t, ctx, openOwned(t, rt, ownedSource), false, nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115"))
+	whole := tailOf(t, rt, ownedSource)
+	for _, damage := range []string{`null`, `[null]`, `[null,` + string(whole[1:]), string(whole[:len(whole)-1]) + `,null]`} {
+		t.Run(damage[:min(len(damage), 8)], func(t *testing.T) {
+			damaged := json.RawMessage(damage)
+			host := mustFail(t, damagedPayload(t, rt, withTail(ownedSource, damaged)), options)
+			for i := range 2 {
+				if !unavailableOwner(host, ownedSource) || unavailableOwner(host, ownedPeer) {
+					t.Fatal("the restore did not fail the damaged owner alone")
+				}
+				for _, home := range []v1.AssetID{ownedHomeA, ownedHomeB} {
+					for _, staged := range []bool{false, true} {
+						if err := send(ctx, openOwned(t, host, ownedCompetitor), staged, nativeRoom(rt, home, ownedCompetitor, "1", "29515")); v1.ErrorIdentifier(err) != v1.DuplicateIdentity {
+							t.Fatalf("the competitor claimed the room in %s, staged=%t: %v", home, staged, err)
+						}
+					}
+				}
+				peerWrites(t, host, ownedHomeB, "vehicle.peer"+strconv.Itoa(i))
+				if got := tailOf(t, host, ownedSource); string(got) != damage {
+					t.Fatalf("the damaged entries became %s", got)
+				}
+				host = mustFail(t, host.recovery.store.Recovery().Payload, options)
+			}
+			host, err := restoredFrom(t, damagedPayload(t, host, withTail(ownedSource, whole)), options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertServedBy(t, mustCaptureOwned(t, host), ownedHomeA, ownedSource, "1")
+			for home, name := range map[v1.AssetID]v1.ResourceID{ownedHomeA: "vehicle.first", ownedHomeB: "vehicle.peer1"} {
+				if !vehicleCurrent(t, host, home, name) {
+					t.Fatalf("the healthy source's %s is not current", name)
+				}
+			}
+		})
+	}
+	t.Run("empty array", func(t *testing.T) {
+		host, err := restoredFrom(t, damagedPayload(t, rt, withTail(ownedCompetitor, json.RawMessage(`[]`))), options)
+		if err != nil || unavailableOwner(host, ownedCompetitor) {
+			t.Fatalf("the empty journal was refused: %v", err)
+		}
+		mustSend(t, ctx, openOwned(t, host, ownedCompetitor), false, ownedVehicle(ownedHomeB, ownedCompetitor, "vehicle.other"))
+		if host, err = restoredFrom(t, host.recovery.store.Recovery().Payload, options); err != nil || !vehicleCurrent(t, host, ownedHomeB, "vehicle.other") {
+			t.Fatalf("the publication after an empty journal was not restored: %v", err)
+		}
+		assertServedBy(t, mustCaptureOwned(t, host), ownedHomeA, ownedSource, "1")
+	})
+}
+
+// Two sessions had the vehicle in the first home: one published it, the other
+// withdrew it. The owner then published it in the second home, and the first
+// session retried its batch. The retry places nothing, so either publisher comes
+// back once its entries are repaired. A publication of the vehicle in the first
+// home, made while the owner was unavailable, does keep the owner out.
+func TestOwnedReturningOwnerAfterRetryInTheFormerHome(t *testing.T) {
+	const vehicle v1.ResourceID = "vehicle.owned"
+	ctx, options := context.Background(), evidenceOptions()
+	open := func(t *testing.T, rt *Runtime, name string) *Session {
+		t.Helper()
+		session, err := rt.svc.OpenSession(SessionSpec{Driver: binderKind, Instance: driver.InstanceKey("retry." + name), Asset: ownedHomeA,
+			Source: v1.SourceID("source:retry-" + name), Epoch: v1.SourceEpochID("epoch:retry-" + name), Generation: "1", Graph: true, Validators: hostValidators()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	commit := func(t *testing.T, session *Session, batch v1.PublicationBatch) {
+		t.Helper()
+		tx, err := session.Begin(ctx)
+		if err == nil {
+			err = errors.Join(tx.Stage(batch), tx.Commit(ctx))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(t *testing.T, session *Session, state v1.ResourceState, revision v1.Uint64) v1.PublicationBatch {
+		t.Helper()
+		batch, err := session.Prepare(func(b *v1.PublicationBatch) {
+			b.SourceUpserts = []v1.SourceDescriptor{descriptorOf(session.spec, "retry")}
+			b.ResourceUpserts = ownedVehicle(ownedHomeA, session.spec.Source, string(vehicle)).ResourceUpserts
+			b.ResourceUpserts[0].State, b.ResourceUpserts[0].Revision = state, revision
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		commit(t, session, batch)
+		return batch
+	}
+	former := life.Ref{Driver: binderKind, Instance: "retry.1"}.ID()
+	for _, tc := range []struct {
+		name      string
+		returning life.InstanceID
+		taken     bool
+	}{
+		{"the owner returns", publisherOf(ownedSource), false},
+		{"the former publisher returns", former, false},
+		{"the owner returns to a taken vehicle", publisherOf(ownedSource), true},
+	} {
+		for _, marked := range []bool{true, false} {
+			t.Run(tc.name+" marked="+strconv.FormatBool(marked), func(t *testing.T) {
+				rt := openOwnedRuntime(t, t.TempDir(), options)
+				first := open(t, rt, "1")
+				published := write(t, first, v1.ResourceCurrent, "1")
+				write(t, open(t, rt, "2"), v1.ResourceWithdrawn, "2")
+				mustSend(t, ctx, openOwned(t, rt, ownedSource), false, ownedVehicle(ownedHomeB, ownedSource, string(vehicle)))
+				before := acceptedOwned(t, ctx, rt)
+				commit(t, first, published)
+				assertAcceptedOwned(t, ctx, rt, before)
+
+				payload := rt.recovery.store.Recovery().Payload
+				if !marked {
+					payload = beforeHomes(t, payload)
+				}
+				tail := func(payload []byte, records json.RawMessage) ([]byte, json.RawMessage) {
+					env := decodeEnv(payload)
+					at := slices.IndexFunc(env.Owners, func(o ownerBlob) bool { return o.Instance == tc.returning })
+					if at < 0 {
+						t.Fatalf("the tail has no entry of %s", tc.returning)
+					}
+					had := slices.Clone(env.Owners[at].Records)
+					env.Owners[at].Records = records
+					raw, err := json.Marshal(env)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return raw, had
+				}
+				damaged, whole := tail(payload, json.RawMessage(`"unreadable"`))
+				host := mustFail(t, damaged, options)
+				if tc.taken {
+					write(t, open(t, host, "3"), v1.ResourceCurrent, "3")
+				} else {
+					peer := openOwned(t, host, ownedPeer)
+					mustSend(t, ctx, peer, false, ownedVehicle(ownedHomeA, ownedPeer, "vehicle.peer"))
+					if tc.returning == former {
+						// Its checkpoint, kept aside, takes the withdrawal.
+						mustSend(t, ctx, peer, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
+					}
+				}
+				repaired, _ := tail(host.recovery.store.Recovery().Payload, whole)
+				if tc.taken {
+					host = mustFail(t, repaired, options)
+					if !host.svc.failedInstance(tc.returning) || !vehicleCurrent(t, host, ownedHomeA, vehicle) || vehicleCurrent(t, host, ownedHomeB, vehicle) {
+						t.Fatal("the repaired owner made the vehicle current twice")
+					}
+					return
+				}
+				host, err := restoredFrom(t, repaired, options)
+				if err != nil {
+					t.Fatalf("the repaired publisher did not come back: %v", err)
+				}
+				for _, reopened := range []bool{false, true} {
+					if reopened {
+						next := ownedVehicle(ownedHomeB, ownedSource, string(vehicle))
+						next.SourceUpserts, next.ResourceUpserts[0].Revision = nil, "2"
+						next.ResourceUpserts[0].Origin.Evidence = []v1.EvidenceRef{testEvidence("a later publication")}
+						mustSend(t, ctx, openOwned(t, host, ownedSource), false, next)
+						if host, err = restoredFrom(t, host.recovery.store.Recovery().Payload, options); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if vehicleCurrent(t, host, ownedHomeA, vehicle) || !vehicleCurrent(t, host, ownedHomeB, vehicle) || !vehicleCurrent(t, host, ownedHomeA, "vehicle.peer") {
+						t.Fatal("the vehicle is not current in the second home alone")
+					}
+				}
+			})
+		}
+	}
+}
+
 // The lost holder staged its room for both homes together. Its set stays
 // beside the state, so healthy sources in those homes still fold their entries.
 func TestOwnedLeftOutStagedSetBlocksNoOtherSource(t *testing.T) {

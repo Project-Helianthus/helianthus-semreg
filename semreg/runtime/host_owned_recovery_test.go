@@ -1427,7 +1427,7 @@ func TestOwnedSuccessorAfterIncompleteRecovery(t *testing.T) {
 func TestOwnedSuccessorAfterUnreadableOwner(t *testing.T) {
 	options := successionOptions()
 	options.HostPublicationGrants[2].Assets = []v1.AssetID{ownedHomeB} // The competitor claims it in another home.
-	run := func(t *testing.T, state string, folded bool) {
+	run := func(t *testing.T, state string, folded bool, damage string) {
 		ctx := context.Background()
 		rt := openOwnedRuntime(t, t.TempDir(), options)
 		owner := openOwned(t, rt, ownedSource)
@@ -1464,7 +1464,7 @@ func TestOwnedSuccessorAfterUnreadableOwner(t *testing.T) {
 		if inTail := slices.ContainsFunc(entries, func(e *tailEntry) bool { return len(e.record.Batch.ResourceUpserts) != 0 }); inTail == folded {
 			t.Fatalf("a publication of a resource in the tail: %t", inTail)
 		}
-		env.Owners[0].Records = json.RawMessage(`"unreadable"`)
+		env.Owners[0].Records = json.RawMessage(damage)
 		raw, err := json.Marshal(env)
 		if err != nil {
 			t.Fatal(err)
@@ -1501,7 +1501,9 @@ func TestOwnedSuccessorAfterUnreadableOwner(t *testing.T) {
 	}
 	for _, state := range []string{"current", "withdrawn", "first published as withdrawn"} {
 		for _, folded := range []bool{false, true} {
-			t.Run(state+" folded="+strconv.FormatBool(folded), func(t *testing.T) { run(t, state, folded) })
+			for _, damage := range []string{`"unreadable"`, `null`, `[null]`} {
+				t.Run(state+" folded="+strconv.FormatBool(folded)+" "+damage, func(t *testing.T) { run(t, state, folded, damage) })
+			}
 		}
 	}
 }

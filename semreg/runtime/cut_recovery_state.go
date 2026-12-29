@@ -1227,8 +1227,8 @@ type tailEntry struct {
 func readTail(env diskEnv) (entries []*tailEntry, decoded []bool) {
 	decoded = make([]bool, len(env.Owners))
 	for i, owner := range env.Owners {
-		var raws []json.RawMessage
-		if json.Unmarshal(owner.Records, &raws) != nil {
+		raws, err := journalEntries(owner.Records)
+		if err != nil {
 			continue
 		}
 		part := make([]*tailEntry, 0, len(raws))

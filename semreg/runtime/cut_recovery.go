@@ -259,7 +259,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	}
 	corrupt := map[life.InstanceID]bool{}
 	for _, owner := range env.Owners {
-		if err := json.Unmarshal(owner.Records, new([]journalRecord)); err != nil {
+		if _, err := decodeJournal(owner.Records); err != nil {
 			corrupt[owner.Instance] = true
 			fail(owner.Instance, err)
 		}
@@ -286,8 +286,8 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	}
 	items := env.State.history()
 	for _, owner := range env.Owners {
-		var records []journalRecord
-		if unreadable[owner.Instance] || json.Unmarshal(owner.Records, &records) != nil {
+		records, err := decodeJournal(owner.Records)
+		if unreadable[owner.Instance] || err != nil {
 			continue
 		}
 		for _, record := range records {
@@ -939,6 +939,32 @@ func (s *Service) markFailed(id life.InstanceID) {
 	}
 }
 
+var errNullJournal = errors.New("runtime: the stored entries of a publisher have a null")
+
+// journalEntries are the stored entries of one publisher. Every writer stores
+// them as an array of objects, so a null in place of the array or of an entry is
+// damage and no empty journal. An empty array is one.
+func journalEntries(stored json.RawMessage) ([]json.RawMessage, error) {
+	var raws []json.RawMessage
+	if err := json.Unmarshal(stored, &raws); err != nil {
+		return nil, err
+	}
+	if raws == nil || slices.ContainsFunc(raws, func(raw json.RawMessage) bool { return string(raw) == "null" }) {
+		return nil, errNullJournal
+	}
+	return raws, nil
+}
+
+// decodeJournal decodes the stored entries of one publisher, all or none.
+func decodeJournal(stored json.RawMessage) ([]journalRecord, error) {
+	if _, err := journalEntries(stored); err != nil {
+		return nil, err
+	}
+	var records []journalRecord
+	err := json.Unmarshal(stored, &records)
+	return records, err
+}
+
 func appendRecord(prev []byte, record journalRecord) ([]byte, error) {
 	env := decodeEnv(prev)
 	if record.Outcome == "accepted" && record.Applied {
@@ -955,7 +981,7 @@ func appendRecord(prev []byte, record journalRecord) ([]byte, error) {
 			continue
 		}
 		if len(env.Owners[i].Records) > 0 {
-			if err := json.Unmarshal(env.Owners[i].Records, &records); err != nil {
+			if records, err = journalEntries(env.Owners[i].Records); err != nil {
 				return nil, err
 			}
 		}

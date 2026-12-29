@@ -118,7 +118,8 @@ func (env *diskEnv) putBack(record journalRecord) error {
 	})
 	var records []journalRecord
 	if found {
-		if err := json.Unmarshal(env.Owners[at].Records, &records); err != nil {
+		var err error
+		if records, err = decodeJournal(env.Owners[at].Records); err != nil {
 			return err
 		}
 	} else {
@@ -425,15 +426,16 @@ func (p resourcePlaces) conflicts(taken resourcePlaces) bool {
 
 // placed are the resources that the stored state and the readable entries of
 // some publishers leave in a home, other than withdrawn. A resource whose
-// publisher is not known has the empty one.
+// publisher is not known has the empty one. The entries count in the order of
+// the replay, and as there, a retry of an accepted batch places nothing.
 func (r *Recovery) placed(env *diskEnv, by func(life.InstanceID) bool) resourcePlaces {
 	places := resourcePlaces{}
-	var records []journalRecord
+	var items []replayItem
+	// The cursors of an unavailable publisher are in the kept checkpoint.
+	var checkpoints recoveryState
 	for _, asset := range env.State.Assets {
 		for _, record := range asset.LeftOut {
-			if by(record.Instance) && !r.plannedElsewhere(record.Instance, asset.Asset) {
-				records = append(records, record)
-			}
+			items = append(items, replayItem{owner: record.Instance, record: record})
 		}
 		add := func(from *assetRecovery, has func(life.InstanceID) bool) {
 			_, current, ok := from.current()
@@ -450,18 +452,24 @@ func (r *Recovery) placed(env *diskEnv, by func(life.InstanceID) bool) resourceP
 		}
 		add(asset, by)
 		if kept := asset.keeping(); kept != nil {
+			checkpoints.Assets = append(checkpoints.Assets, kept.Asset)
 			add(kept.Asset, func(owner life.InstanceID) bool { return by(owner) && slices.Contains(kept.Owners, owner) })
 		}
 	}
 	entries, _ := readTail(*env)
 	for _, entry := range entries {
-		if entry.record.Outcome == "accepted" && entry.record.Applied && by(env.Owners[entry.owner].Instance) &&
-			!r.plannedElsewhere(entry.record.Instance, entry.record.Asset) {
-			records = append(records, entry.record)
+		if entry.record.Outcome == "accepted" && entry.record.Applied {
+			items = append(items, replayItem{owner: env.Owners[entry.owner].Instance, record: entry.record})
 		}
 	}
-	sort.SliceStable(records, func(i, j int) bool { return records[i].Position < records[j].Position })
-	for _, record := range records {
+	env.State.markRepeated(items)
+	checkpoints.markRepeated(items)
+	orderReplay(items, nil)
+	for _, item := range items {
+		record := item.record
+		if record.Repeated || !by(item.owner) || r.plannedElsewhere(record.Instance, record.Asset) {
+			continue
+		}
 		for _, resource := range record.Batch.ResourceUpserts {
 			place := resourcePlace{resource.ResourceID, record.Asset}
 			if delete(places, place); resource.State != v1.ResourceWithdrawn {
