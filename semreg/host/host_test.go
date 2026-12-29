@@ -12,9 +12,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	goruntime "runtime"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1652,7 +1654,8 @@ type childPublication struct {
 }
 
 type controlRecord struct {
-	Instances map[string]struct {
+	CatalogRevision string `json:"catalog_revision"`
+	Instances       map[string]struct {
 		Current *transitionView
 	} `json:"instances"`
 	Recovery struct{ Payload []byte } `json:"recovery"`
@@ -1660,15 +1663,21 @@ type controlRecord struct {
 
 func readControl(t *testing.T, path string) controlRecord {
 	t.Helper()
-	raw, err := os.ReadFile(path)
+	store, err := loadControl(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var store controlRecord
-	if err := json.Unmarshal(raw, &store); err != nil {
-		t.Fatal(err)
-	}
 	return store
+}
+
+func loadControl(path string) (controlRecord, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return controlRecord{}, err
+	}
+	var store controlRecord
+	err = json.Unmarshal(raw, &store)
+	return store, err
 }
 
 func sameCorrelation(a, b transitionView) bool {
@@ -1737,17 +1746,92 @@ func recoverySetting(t *testing.T, ctx context.Context, site *Site) (string, v1.
 
 func TestHostResumesManagedPublicationAfterProcessLoss(t *testing.T) {
 	for _, method := range []life.Method{life.MethodStop, life.MethodRestart} {
-		t.Run(string(method), func(t *testing.T) { exerciseHostRecovery(t, method, false) })
+		t.Run(string(method), func(t *testing.T) { exerciseHostRecovery(t, method, uninterruptedRecovery) })
 	}
 }
 
 func TestHostRecoveredCleanupFailureKeepsNativeProofAndRetries(t *testing.T) {
 	for _, method := range []life.Method{life.MethodStop, life.MethodRestart} {
-		t.Run(string(method), func(t *testing.T) { exerciseHostRecovery(t, method, true) })
+		t.Run(string(method), func(t *testing.T) { exerciseHostRecovery(t, method, interruptWithdrawal) })
 	}
 }
 
-func exerciseHostRecovery(t *testing.T, method life.Method, failSemantic bool) {
+func TestHostRecoveryPeerCheckpointConsumesWithdrawalFault(t *testing.T) {
+	for _, method := range []life.Method{life.MethodStop, life.MethodRestart} {
+		t.Run(string(method), func(t *testing.T) { exerciseHostRecovery(t, method, interruptPeerCheckpoint) })
+	}
+}
+
+type recoveryOrder int
+
+const (
+	uninterruptedRecovery recoveryOrder = iota
+	interruptWithdrawal
+	interruptPeerCheckpoint
+)
+
+// recoveryClock pauses the historical Stop after its attempt charge and before
+// it enters publication recovery. The clock is shared with the peer, so only
+// the lifecycle Stop budget read may take this gate.
+type recoveryClock struct {
+	*fixedClock
+	stopCharged chan struct{}
+	beginStop   chan struct{}
+	held        atomic.Bool
+}
+
+func (c *recoveryClock) Now() time.Time {
+	var pcs [1]uintptr
+	n := goruntime.Callers(2, pcs[:])
+	caller, _ := goruntime.CallersFrames(pcs[:n]).Next()
+	if strings.HasSuffix(caller.Function, "/life.(*Service).stopBounded") && c.held.CompareAndSwap(false, true) {
+		close(c.stopCharged)
+		<-c.beginStop
+	}
+	return c.fixedClock.Now()
+}
+
+type recoveryPeerFactory struct {
+	*synthFactory
+	peer    life.Ref
+	entered func()
+	release <-chan struct{}
+}
+
+func (f recoveryPeerFactory) Construct(ctx context.Context, plan driver.InstancePlan) (driver.Instance, error) {
+	instance, err := f.synthFactory.Construct(ctx, plan)
+	if err != nil || plan.Driver != f.peer.Driver || plan.Instance != f.peer.Instance {
+		return instance, err
+	}
+	return recoveryPeerInstance{Instance: instance, entered: f.entered, release: f.release}, nil
+}
+
+type recoveryPeerInstance struct {
+	driver.Instance
+	entered func()
+	release <-chan struct{}
+}
+
+func (i recoveryPeerInstance) Start(ctx context.Context, session driver.Session) error {
+	i.entered()
+	select {
+	case <-i.release:
+		return i.Instance.Start(ctx, session)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func waitForRecoveryGate(t *testing.T, description string, entered <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-entered:
+	case <-time.After(12 * time.Second):
+		t.Fatalf("timed out waiting for %s", description)
+	}
+}
+
+func exerciseHostRecovery(t *testing.T, method life.Method, order recoveryOrder) {
 	t.Helper()
 	ctx := context.Background()
 	clock := newFixedClock(baseTime.Add(time.Second))
@@ -1822,7 +1906,14 @@ func exerciseHostRecovery(t *testing.T, method life.Method, failSemantic bool) {
 	}
 
 	factory := newSynthFactory(clock)
-	site, err := Open(ctx, cfg, factory)
+	var reopened driver.Factory = factory
+	peerEntered, peerRelease := make(chan struct{}), make(chan struct{})
+	stopCharged, beginStop := make(chan struct{}), make(chan struct{})
+	if order != uninterruptedRecovery {
+		cfg.Clock = &recoveryClock{fixedClock: clock, stopCharged: stopCharged, beginStop: beginStop}
+		reopened = recoveryPeerFactory{synthFactory: factory, peer: peer, entered: sync.OnceFunc(func() { close(peerEntered) }), release: peerRelease}
+	}
+	site, err := Open(ctx, cfg, reopened)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1855,36 +1946,39 @@ func exerciseHostRecovery(t *testing.T, method life.Method, failSemantic bool) {
 		replacementChecked.Store(true)
 		return nil
 	}
-	var anchorCalls atomic.Int32
-	atRetry := make(chan struct{})
-	resumeRetry := make(chan struct{})
-	// Drain a paused retry before Close on any failing assertion.
-	defer func() {
-		select {
-		case <-resumeRetry:
-		default:
-			close(resumeRetry)
-		}
-	}()
-	if failSemantic {
+	atIntent, writeIntent := make(chan struct{}), make(chan struct{})
+	atNextAnchor, resumePublication := make(chan struct{}), make(chan struct{})
+	releasePeer := sync.OnceFunc(func() { close(peerRelease) })
+	releaseStop := sync.OnceFunc(func() { close(beginStop) })
+	releaseIntent := sync.OnceFunc(func() { close(writeIntent) })
+	releasePublication := sync.OnceFunc(func() { close(resumePublication) })
+	// Release the workers before Close even when an assertion fails.
+	defer releasePeer()
+	defer releaseStop()
+	defer releaseIntent()
+	defer releasePublication()
+	if order != uninterruptedRecovery {
 		clock.beforeAnchor = func() {
-			switch anchorCalls.Add(1) {
-			case 1:
-				// This is the first publication intent (not a lifecycle charge).
-				// Fail its actual durable write once, after the native lock proof.
-				for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
-					err := os.Mkdir(control+".tmp", 0o700)
-					if err == nil {
-						break
-					}
-					if !errors.Is(err, os.ErrExist) || time.Now().After(deadline) {
-						t.Error(err)
-						break
-					}
+			record, err := loadControl(control)
+			if err != nil {
+				t.Errorf("read control at publication anchor: %v", err)
+				return
+			}
+			cur := record.Instances[id].Current
+			if cur == nil || !sameCorrelation(*cur, old.Transition) {
+				return
+			}
+			select {
+			case <-atIntent:
+				select {
+				case <-atNextAnchor:
+				default:
+					close(atNextAnchor)
+					<-resumePublication
 				}
-			case 2:
-				close(atRetry)
-				<-resumeRetry
+			default:
+				close(atIntent)
+				<-writeIntent
 			}
 		}
 	}
@@ -1894,28 +1988,76 @@ func exerciseHostRecovery(t *testing.T, method life.Method, failSemantic bool) {
 	if !restored.Load() {
 		t.Fatal("no restoration observed before startup returned")
 	}
-	if failSemantic {
-		select {
-		case <-atRetry:
-		case <-time.After(12 * time.Second):
-			t.Fatal("semantic cleanup did not retry")
+	if order != uninterruptedRecovery {
+		waitPeer := func() {
+			waitForHost(t, "independent peer during paused withdrawal", func() bool {
+				st, _ := site.Snapshot(peer)
+				return st.ObservedState == life.ObservedRunning
+			})
 		}
-		cur := readControl(t, control).Instances[id].Current
-		wantPhase := "CLEANUP"
-		if method == life.MethodRestart {
-			wantPhase = "ACTIVE"
+		waitForRecoveryGate(t, "charged historical Stop", stopCharged)
+		waitForRecoveryGate(t, "peer Start with an open session", peerEntered)
+		releaseStop()
+		waitForRecoveryGate(t, "withdrawal intent before its durable write", atIntent)
+
+		before := readControl(t, control)
+		first := before.Instances[id].Current
+		if first == nil || !sameCorrelation(*first, old.Transition) || first.Phase != "ACTIVE" ||
+			first.AttemptsUsed != old.Transition.AttemptsUsed+1 || !first.NativeClosePending || !first.SemanticCleanupPending {
+			t.Fatalf("first withdrawal did not follow the historical cleanup charge: %+v", first)
 		}
-		if cur == nil || !sameCorrelation(*cur, old.Transition) || cur.Phase != wantPhase || cur.NativeClosePending || !cur.SemanticCleanupPending {
-			t.Fatalf("native close did not settle independently of failed semantic cleanup: %+v", cur)
+		blocker := control + ".tmp"
+		if err := os.Mkdir(blocker, 0o700); err != nil {
+			t.Fatal(err)
 		}
-		if value, binding := recoverySetting(t, ctx, site); value != previousSetting || binding.BindingID != old.Binding.BindingID {
-			t.Fatalf("failed withdrawal changed the restored value: %q %+v", value, binding)
+		if order == interruptPeerCheckpoint {
+			// Start has opened the peer session. Returning from it lets the
+			// peer's catalog checkpoint take the shared file before the intent.
+			releasePeer()
+			waitPeer()
+			after := readControl(t, control)
+			cur := after.Instances[id].Current
+			if cur == nil || *cur != *first || after.CatalogRevision == before.CatalogRevision ||
+				!bytes.Equal(after.Recovery.Payload, before.Recovery.Payload) {
+				t.Fatalf("peer did not progress independently of the paused intent: %+v", cur)
+			}
+			if _, err := os.Stat(blocker); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("peer checkpoint did not consume the write fault: %v", err)
+			}
 		}
-		waitForHost(t, "independent peer during semantic failure", func() bool {
-			st, _ := site.Snapshot(peer)
-			return st.ObservedState == life.ObservedRunning
-		})
-		close(resumeRetry)
+		releaseIntent()
+		waitForRecoveryGate(t, "next anchor for the historical transition", atNextAnchor)
+		next := readControl(t, control)
+		cur := next.Instances[id].Current
+		pending := pendingRecoveryWithdrawal(t, next, id, old.Binding)
+		if order == interruptPeerCheckpoint {
+			if cur == nil || *cur != *first || !pending {
+				t.Fatalf("expected the first withdrawal's outcome anchor with both flags pending, got %+v, durable intent %t", cur, pending)
+			}
+			t.Logf("peer catalog write consumed fault; next anchor is withdrawal outcome (%s, attempts=%d, both pending)", cur.Phase, cur.AttemptsUsed)
+		} else {
+			wantPhase := "CLEANUP"
+			if method == life.MethodRestart {
+				wantPhase = "ACTIVE"
+			}
+			if cur == nil || !sameCorrelation(*cur, old.Transition) || cur.Phase != wantPhase ||
+				cur.AttemptsUsed != first.AttemptsUsed+1 || cur.NativeClosePending || !cur.SemanticCleanupPending {
+				t.Fatalf("native close did not settle independently of failed semantic cleanup: %+v", cur)
+			}
+			if _, err := os.Stat(blocker); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("withdrawal intent did not consume the write fault: %v", err)
+			}
+			if pending || !bytes.Equal(next.Recovery.Payload, before.Recovery.Payload) {
+				t.Fatal("the failed withdrawal changed the durable recovery journal")
+			}
+			if value, binding := recoverySetting(t, ctx, site); value != previousSetting || !reflect.DeepEqual(binding, old.Binding) {
+				t.Fatalf("failed withdrawal changed the restored value or binding: %q %+v", value, binding)
+			}
+			releasePeer()
+			waitPeer()
+			t.Logf("withdrawal intent failed; next anchor is its retry (%s, attempts=%d, semantic cleanup pending)", cur.Phase, cur.AttemptsUsed)
+		}
+		releasePublication()
 	}
 	waitForHost(t, "original cleanup to settle and peer to run", func() bool {
 		st, _ := site.Snapshot(ref)
@@ -1944,25 +2086,51 @@ func exerciseHostRecovery(t *testing.T, method life.Method, failSemantic bool) {
 	assertWithdrawalJournal(t, control, id, old)
 }
 
-func assertWithdrawalJournal(t *testing.T, path, id string, old childPublication) {
-	t.Helper()
-	var material struct {
-		Owners []struct {
-			Instance string
-			Records  []struct {
-				Applied bool
-				Outcome string
-				Batch   v1.PublicationBatch
-			}
-		}
-		Obligations []struct {
-			Instance                      string
-			NativeClosed, SemanticCleaned bool
+type recoveryJournal struct {
+	Owners []struct {
+		Instance string
+		Records  []struct {
+			Applied bool
+			Outcome string
+			Batch   v1.PublicationBatch
 		}
 	}
-	if err := json.Unmarshal(readControl(t, path).Recovery.Payload, &material); err != nil {
+	Obligations []struct {
+		Instance                      string
+		NativeClosed, SemanticCleaned bool
+	}
+}
+
+func readRecoveryJournal(t *testing.T, record controlRecord) recoveryJournal {
+	t.Helper()
+	var material recoveryJournal
+	if err := json.Unmarshal(record.Recovery.Payload, &material); err != nil {
 		t.Fatal(err)
 	}
+	return material
+}
+
+func pendingRecoveryWithdrawal(t *testing.T, record controlRecord, id string, binding v1.NativeBinding) bool {
+	t.Helper()
+	for _, owner := range readRecoveryJournal(t, record).Owners {
+		if owner.Instance != id {
+			continue
+		}
+		for _, entry := range owner.Records {
+			batch := entry.Batch
+			if !entry.Applied && entry.Outcome == "" && batch.SourceID == binding.SourceID &&
+				batch.SourceEpochID == binding.SourceEpochID && batch.DriverGeneration == binding.DriverGeneration &&
+				len(batch.FactWithdrawals) == 1 && len(batch.SourceRetirements) == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func assertWithdrawalJournal(t *testing.T, path, id string, old childPublication) {
+	t.Helper()
+	material := readRecoveryJournal(t, readControl(t, path))
 	var facts, retirements int
 	var settled bool
 	for _, owner := range material.Owners {
