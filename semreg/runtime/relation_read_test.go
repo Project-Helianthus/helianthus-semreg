@@ -2,9 +2,11 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -220,6 +222,80 @@ func TestRelationReadRejectsMissingCoverageAndInvalidEnds(t *testing.T) {
 	reject(t, read, query, v1.RevisionConflict)
 	full.Fence()
 	reject(t, read, query, v1.StaleDriverGeneration)
+}
+
+func TestRelationReadRejectsFailedPublisherRecovery(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		folded bool
+		damage bool
+	}{
+		{name: "healthy restart"},
+		{name: "damaged journal with assignment in tail", damage: true},
+		{name: "damaged journal with assignment in checkpoint", folded: true, damage: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, state := context.Background(), t.TempDir()
+			host := openEvidenceOn(t, state, ownedHomeA, binderFactory{})
+			publisher := &hostPublisher{session: sessionOf(t, host, evidenceDriver), rt: host}
+			end := relationReadEnd()
+			origin := v1.OriginRef{Kind: v1.OriginOperator, OriginID: "origin:read", Evidence: []v1.EvidenceRef{testEvidence("origin")}}
+			basis := []v1.EvidenceRef{testEvidence("assignment")}
+			resource := func(id v1.ResourceID, kind v1.DefinitionID, class v1.AnchorClass) v1.Resource {
+				slot := string(id)
+				return v1.Resource{ResourceID: id, Kind: kind, State: v1.ResourceCurrent, Revision: "1", Origin: origin,
+					Anchor: v1.ResourceAnchor{Class: class, Basis: v1.AnchorOperatorSlot, Slot: &slot, Evidence: basis}}
+			}
+			zone := resource("resource:zone", "resource.zone", v1.AnchorFunction)
+			detector := resource(end.Resource, "resource.detector", v1.AnchorEquipment)
+			assignment := v1.RelationInstance{Definition: end.Definition, From: zone.ResourceID, To: detector.ResourceID,
+				State: v1.LinkQualified, BasisClass: v1.RelationConfiguration, Basis: basis, Origin: origin, Revision: "1"}
+			tx, err := publisher.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Stage(v1.PublicationBatch{AssetID: ownedHomeA, SourceID: publisher.session.spec.Source,
+				ResourceUpserts: []v1.Resource{detector, zone}, RelationUpserts: []v1.RelationInstance{assignment}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if test.folded {
+				for range recoveryTail {
+					driverTurn(t, host)
+				}
+			}
+			storeChanged(t, host, state, func(env *diskEnv) {
+				entries, _ := readTail(*env)
+				inTail := slices.ContainsFunc(entries, func(entry *tailEntry) bool {
+					return len(entry.record.Batch.RelationUpserts) != 0
+				})
+				if inTail == test.folded {
+					t.Fatalf("assignment in journal tail = %t, want %t", inTail, !test.folded)
+				}
+				if test.damage {
+					withDriverTail(json.RawMessage(`"unreadable"`))(env)
+				}
+			})
+			restarted := openEvidenceOn(t, state, ownedHomeA, binderFactory{})
+			if failed := driverFailed(restarted); failed != test.damage {
+				t.Fatalf("publisher recovery failed = %t, want %t", failed, test.damage)
+			}
+			reader := restarted.Tree().SemanticInput(driver.Filter{})
+			got, err := reader.ReadRelations(ctx, driver.RelationQuery{Ends: []v1.RelationAbsenceKey{end}})
+			if test.damage {
+				if v1.ErrorIdentifier(err) != v1.RevisionConflict || !reflect.DeepEqual(got, driver.RelationRead{}) {
+					t.Fatalf("read after failed recovery = %+v, %v, want revision conflict and no result", got, err)
+				}
+				return
+			}
+			want := []driver.HeldRelation{{AssetID: ownedHomeA, Relation: assignment}}
+			if err != nil || got.Cursor.Validate() != nil || !reflect.DeepEqual(got.Relations, want) || len(got.Absences) != 0 {
+				t.Fatalf("read after healthy recovery = %+v, %v, want %+v", got, err, want)
+			}
+		})
+	}
 }
 
 type cancelRelationRead struct {

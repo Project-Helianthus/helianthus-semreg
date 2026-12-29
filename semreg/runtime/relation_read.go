@@ -89,10 +89,8 @@ func (s *Service) relationRowsAt(ctx context.Context, allowed map[v1.AssetID]boo
 			}
 		}
 	}
-	for _, hidden := range s.hidden {
-		if hidden {
-			return driver.RelationRead{}, &v1.Error{ID: v1.RevisionConflict, Detail: "committed relation coverage is unavailable"}
-		}
+	if s.relationCoverageUnavailableLocked() {
+		return driver.RelationRead{}, &v1.Error{ID: v1.RevisionConflict, Detail: "committed relation coverage is unavailable"}
 	}
 	read := driver.RelationRead{Cursor: s.cursorAt(s.position)}
 	for asset := range s.kernels {
@@ -101,8 +99,7 @@ func (s *Service) relationRowsAt(ctx context.Context, allowed map[v1.AssetID]boo
 		}
 		held := s.heldLocked(asset)
 		if held == nil {
-			// This kernel has never committed. Failed recovery is tracked
-			// separately as a hidden asset, including homes with no kernel.
+			// This kernel has never committed.
 			continue
 		}
 		for _, relation := range held.rest.Relations {
@@ -126,6 +123,22 @@ func (s *Service) relationRowsAt(ctx context.Context, allowed map[v1.AssetID]boo
 		}
 	}
 	return read, nil
+}
+
+func (s *Service) relationCoverageUnavailableLocked() bool {
+	for _, hidden := range s.hidden {
+		if hidden {
+			return true
+		}
+	}
+	if s.recovery == nil {
+		return false
+	}
+	// An unreadable publisher journal can leave records out before recovery
+	// can associate the publisher with a home to hide.
+	s.recovery.mu.Lock()
+	defer s.recovery.mu.Unlock()
+	return s.recovery.incomplete
 }
 
 func (s *Service) relationReaderLocked(session *Session) error {
