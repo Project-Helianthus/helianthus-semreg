@@ -89,7 +89,7 @@ func (s *Service) relationRowsAt(ctx context.Context, allowed map[v1.AssetID]boo
 			}
 		}
 	}
-	if s.relationCoverageUnavailableLocked() {
+	if s.relationCoverageUnavailableLocked(session == nil) {
 		return driver.RelationRead{}, &v1.Error{ID: v1.RevisionConflict, Detail: "committed relation coverage is unavailable"}
 	}
 	read := driver.RelationRead{Cursor: s.cursorAt(s.position)}
@@ -125,7 +125,13 @@ func (s *Service) relationRowsAt(ctx context.Context, allowed map[v1.AssetID]boo
 	return read, nil
 }
 
-func (s *Service) relationCoverageUnavailableLocked() bool {
+func (s *Service) relationCoverageUnavailableLocked(treeRead bool) bool {
+	// The tree is exposed before Start. Host startup attempts recovery before
+	// publishing the installation, and temporarily detaches recovery while
+	// publishing it. Wait for both before trusting the coverage of a tree read.
+	if treeRead && (s.installation == "" || s.recovery == nil) {
+		return true
+	}
 	for _, hidden := range s.hidden {
 		if hidden {
 			return true

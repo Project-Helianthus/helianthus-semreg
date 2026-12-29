@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
+	"github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/life"
 	v1 "github.com/Project-Helianthus/helianthus-semreg/semreg/v1"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/driver"
 	"github.com/Project-Helianthus/helianthus-semreg/semreg/v1/packs/thermal"
@@ -229,8 +232,10 @@ func TestRelationReadRejectsFailedPublisherRecovery(t *testing.T) {
 		name   string
 		folded bool
 		damage bool
+		locked bool
 	}{
 		{name: "healthy restart"},
+		{name: "start refused with read-only control state", locked: true},
 		{name: "damaged journal with assignment in tail", damage: true},
 		{name: "damaged journal with assignment in checkpoint", folded: true, damage: true},
 	} {
@@ -278,24 +283,108 @@ func TestRelationReadRejectsFailedPublisherRecovery(t *testing.T) {
 					withDriverTail(json.RawMessage(`"unreadable"`))(env)
 				}
 			})
-			restarted := openEvidenceOn(t, state, ownedHomeA, binderFactory{})
+			if test.locked {
+				store, err := life.OpenFileStore(filepath.Join(state, "lifecycle"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					store.Close()
+					store.Release()
+				})
+				if !store.Exclusive() {
+					t.Fatal("could not hold the lifecycle store lock")
+				}
+			}
+			clock := &relationReadStartupClock{testClock: newTestClock()}
+			restarted, err := OpenHost(ctx, life.Installation{
+				Key: "installation.owned", Bridge: "bridge.owned", StateDir: state, Clock: clock,
+				Instances: []life.InstanceConfig{{Driver: binderKind, Instance: "binder.one", Enabled: true, Asset: ownedHomeA,
+					Config: driver.Config{Instance: "binder.one", Enabled: true}}},
+			}, evidenceOptions(), binderFactory{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = restarted.Close(ctx) })
+			reader := restarted.Tree().SemanticInput(driver.Filter{})
+			query := driver.RelationQuery{Ends: []v1.RelationAbsenceKey{end}}
+			checkUnavailable := func(phase string) {
+				t.Helper()
+				got, err := reader.ReadRelations(ctx, query)
+				if v1.ErrorIdentifier(err) != v1.RevisionConflict || !reflect.DeepEqual(got, driver.RelationRead{}) {
+					t.Errorf("read %s = %+v, %v, want revision conflict and no result", phase, got, err)
+				}
+			}
+			checkUnavailable("before Start")
+			if test.locked {
+				catalog, err := restarted.control.Catalog()
+				if err != nil || !catalog.ReadOnly || restarted.control.Recovery() == nil {
+					t.Fatalf("expected readable, locked recovery state, got read-only=%t, %v", catalog.ReadOnly, err)
+				}
+				var refused *life.Refusal
+				if err := restarted.Start(ctx); !errors.As(err, &refused) || refused.Code != life.RefusalFailedPrecondition {
+					t.Fatalf("Start with a read-only control store = %v", err)
+				}
+				checkUnavailable("after Start refused read-only control state")
+				return
+			}
+
+			duringInstall := make(chan struct{}, 1)
+			if test.damage {
+				clock.onNow = func() {
+					// The clock is also sampled while the commit lock is held.
+					if !restarted.svc.mu.TryLock() {
+						return
+					}
+					detached := restarted.svc.recovery == nil
+					restarted.svc.mu.Unlock()
+					if detached {
+						checkUnavailable("during installation after failed recovery")
+						select {
+						case duringInstall <- struct{}{}:
+						default:
+						}
+					}
+				}
+			}
+			var damaged *life.RestoreError
+			if err := restarted.Start(ctx); err != nil && !errors.As(err, &damaged) {
+				t.Fatal(err)
+			}
+			if err := restarted.WaitInitial(ctx); err != nil {
+				t.Fatal(err)
+			}
 			if failed := driverFailed(restarted); failed != test.damage {
 				t.Fatalf("publisher recovery failed = %t, want %t", failed, test.damage)
 			}
-			reader := restarted.Tree().SemanticInput(driver.Filter{})
-			got, err := reader.ReadRelations(ctx, driver.RelationQuery{Ends: []v1.RelationAbsenceKey{end}})
 			if test.damage {
-				if v1.ErrorIdentifier(err) != v1.RevisionConflict || !reflect.DeepEqual(got, driver.RelationRead{}) {
-					t.Fatalf("read after failed recovery = %+v, %v, want revision conflict and no result", got, err)
+				select {
+				case <-duringInstall:
+				default:
+					t.Fatal("did not read while recovery was detached during installation")
 				}
+				checkUnavailable("after failed recovery")
 				return
 			}
+			got, err := reader.ReadRelations(ctx, query)
 			want := []driver.HeldRelation{{AssetID: ownedHomeA, Relation: assignment}}
 			if err != nil || got.Cursor.Validate() != nil || !reflect.DeepEqual(got.Relations, want) || len(got.Absences) != 0 {
 				t.Fatalf("read after healthy recovery = %+v, %v, want %+v", got, err, want)
 			}
 		})
 	}
+}
+
+type relationReadStartupClock struct {
+	*testClock
+	onNow func()
+}
+
+func (c *relationReadStartupClock) Now() time.Time {
+	if c.onNow != nil {
+		c.onNow()
+	}
+	return c.testClock.Now()
 }
 
 type cancelRelationRead struct {
