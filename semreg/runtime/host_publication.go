@@ -109,8 +109,8 @@ func (rt *Runtime) hasCompetingPublisher(asset v1.AssetID) bool {
 
 // commitOvertaken commits tx. A batch names the asset revision it was stamped
 // against, so when another source of the asset commits first the batch is
-// stamped again from the new revision. A conflict with an unchanged revision is
-// returned.
+// stamped again from the new revision. A conflict with an unchanged revision, or
+// with a change to a relation the batch withdraws, is returned.
 func commitOvertaken(ctx context.Context, tx *transaction) error {
 	for {
 		err := tx.Commit(ctx)
@@ -122,18 +122,30 @@ func commitOvertaken(ctx context.Context, tx *transaction) error {
 }
 
 // restamp reopens a transaction whose commit was refused and gives its batch the
-// asset's current revision. It reports false when the revision did not move.
+// asset's current revision. It reports false when the revision did not move, and
+// when a relation the batch withdraws changed since the revision it names.
 func (t *transaction) restamp() bool {
 	current, err := t.session.Prepare(nil)
 	if err != nil {
 		return false
 	}
+	// Read the staged batch without holding the session lock during the
+	// continuity check, which takes the service lock.
 	t.session.mu.Lock()
-	defer t.session.mu.Unlock()
-	if t.session.open != nil || t.batch == nil || t.batch.ExpectedSemanticRevision == current.ExpectedSemanticRevision {
+	staged := t.batch
+	t.session.mu.Unlock()
+	if staged == nil || staged.ExpectedSemanticRevision == current.ExpectedSemanticRevision {
 		return false
 	}
-	batch := *t.batch
+	if err := t.session.svc.relationsUnchanged(staged.AssetID, staged.ExpectedSemanticRevision, staged.RelationWithdrawals); err != nil {
+		return false
+	}
+	t.session.mu.Lock()
+	defer t.session.mu.Unlock()
+	if t.session.open != nil || t.batch != staged {
+		return false
+	}
+	batch := *staged
 	batch.ExpectedSemanticRevision = current.ExpectedSemanticRevision
 	if batch.BatchDigest, err = batch.ComputedDigest(); err != nil {
 		return false
@@ -732,11 +744,22 @@ func (t *hostTransaction) DeclareSettingRoute(route driver.SettingRoute) error {
 
 // stamp gives a driver's batch the transaction's asset, source, epoch,
 // generation, sequence and expected revision, in the batch and in each record
-// that carries them, and recomputes the digest.
+// that carries them, and recomputes the digest. It refuses a relation withdrawal
+// prepared before the relation it would now withdraw.
 func (t *hostTransaction) stamp(b v1.PublicationBatch) (v1.PublicationBatch, error) {
 	spec := t.session.spec
 	base, err := t.session.Prepare(nil)
 	if err != nil {
+		return v1.PublicationBatch{}, err
+	}
+	// A batch without a revision can still target the current operator
+	// relation on an asset with no competing publisher.
+	prepared := b.ExpectedSemanticRevision
+	if prepared == "" && len(b.RelationWithdrawals) != 0 && !t.rt.hasCompetingPublisher(spec.Asset) {
+		prepared = base.ExpectedSemanticRevision
+	}
+	b.RelationWithdrawals = cloneOf(b.RelationWithdrawals)
+	if err := t.session.svc.relationsUnchanged(spec.Asset, prepared, b.RelationWithdrawals); err != nil {
 		return v1.PublicationBatch{}, err
 	}
 	if b.Contract == "" {
