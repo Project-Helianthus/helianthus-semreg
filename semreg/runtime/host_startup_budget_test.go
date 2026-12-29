@@ -2,6 +2,9 @@ package runtime
 
 import (
 	"context"
+	goruntime "runtime"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,7 +27,7 @@ func TestHostStartupBudgetPreservesDefaultAndBoundsNewRestarts(t *testing.T) {
 			defer cancel()
 			factory := deadlineFactory{started: make(chan chan struct{}, 1), stopped: make(chan time.Duration, 2)}
 			ref := life.Ref{Driver: binderKind, Instance: "binder.one"}
-			clock := newTestClock()
+			clock := &startupBudgetClock{testClock: newTestClock(), worker: make(chan string, 1)}
 			host, err := OpenHost(ctx, life.Installation{
 				Key: "installation.test", Bridge: "bridge.test", StateDir: t.TempDir(), Clock: clock,
 				Instances: []life.InstanceConfig{{Driver: ref.Driver, Instance: ref.Instance, Enabled: true, Config: driver.Config{Instance: string(ref.Instance), Enabled: true}}},
@@ -40,9 +43,13 @@ func TestHostStartupBudgetPreservesDefaultAndBoundsNewRestarts(t *testing.T) {
 			if err := host.WaitInitial(ctx); err != nil {
 				t.Fatal(err)
 			}
+			waitForStartupSettlement(t, ctx, clock.worker)
 			status, err := host.Snapshot(ref)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if status.ObservedState != life.ObservedRunning {
+				t.Fatalf("initial outcome = %s/%s; want RUNNING", status.ObservedState, status.Reason)
 			}
 			if _, err := host.SetDesired(ctx, ref, life.MethodRestart, status.DesiredRevision); err != nil {
 				t.Fatal(err)
@@ -59,6 +66,67 @@ func TestHostStartupBudgetPreservesDefaultAndBoundsNewRestarts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// startupBudgetClock identifies this host's startup worker when it first
+// reads the clock in runUntyped.
+type startupBudgetClock struct {
+	*testClock
+	captured atomic.Bool
+	worker   chan string
+}
+
+func (c *startupBudgetClock) Now() time.Time {
+	if !c.captured.Load() {
+		var buffer [4096]byte
+		stack := string(buffer[:goruntime.Stack(buffer[:], false)])
+		if strings.Contains(stack, "/life.(*Service).runUntyped(") && c.captured.CompareAndSwap(false, true) {
+			header, _, _ := strings.Cut(stack, "\n")
+			c.worker <- strings.Fields(header)[1]
+		}
+	}
+	return c.testClock.Now()
+}
+
+func waitForStartupSettlement(t *testing.T, ctx context.Context, workers <-chan string) {
+	t.Helper()
+	var worker string
+	select {
+	case worker = <-workers:
+	case <-ctx.Done():
+		t.Fatalf("identifying the startup worker: %v", ctx.Err())
+	}
+	// WaitInitial sees RUNNING before the reconciler drains the native
+	// observation of the same state. That duplicate can hold the decision
+	// guard without publishing a change that Watch could observe. With this
+	// driver's forwarder parked after sending RUNNING and its worker parked
+	// after processing it, there is no outstanding startup observation.
+	buffer := make([]byte, 16<<10)
+	for ctx.Err() == nil {
+		n := goruntime.Stack(buffer, true)
+		if n == len(buffer) {
+			buffer = make([]byte, 2*len(buffer))
+			continue
+		}
+		var workerIdle, forwarderIdle bool
+		for _, trace := range strings.Split(string(buffer[:n]), "\n\n") {
+			header, stack, _ := strings.Cut(trace, "\n")
+			frame, _, _ := strings.Cut(stack, "\n")
+			if header == "goroutine "+worker+" [select]:" {
+				workerIdle = strings.Contains(frame, "/life.(*Service).worker(")
+			}
+			if strings.HasSuffix(header, " [select]:") &&
+				strings.Contains(frame, "/life.(*instanceExecutor).forward.func1(") &&
+				strings.Contains(stack, "created by github.com/Project-Helianthus/helianthus-semreg/semreg/runtime/life.(*instanceExecutor).forward in goroutine "+worker+"\n") {
+				forwarderIdle = true
+			}
+		}
+		if workerIdle && forwarderIdle {
+			return
+		}
+		goruntime.Gosched()
+	}
+	t.Fatalf("waiting for the initial lifecycle observation to settle: %v", ctx.Err())
 }
 
 func waitStart(t *testing.T, ctx context.Context, starts <-chan chan struct{}) chan struct{} {

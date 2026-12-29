@@ -174,8 +174,26 @@ func TestSiteOwnedCommitRejectsNonCurrentForeignService(t *testing.T) {
 }
 
 func TestSiteOwnedCommitMoveAndExchange(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	var ctx context.Context
+	var cancel context.CancelFunc
+	var phase string
+	var phaseStarted time.Time
+	started := time.Now()
+	finishPhase := func() {
+		cancel()
+		t.Logf("%s took %v (%v since start)", phase, time.Since(phaseStarted), time.Since(started))
+	}
+	// Each phase keeps the original deadline. Durable writes and recovery
+	// consume time independently, so a later phase starts with its own budget.
+	startPhase := func(name string) {
+		if cancel != nil {
+			finishPhase()
+		}
+		phase, phaseStarted = name, time.Now()
+		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+	}
+	startPhase("seed")
+	defer finishPhase()
 	const a, b v1.AssetID = "asset:heating", "asset:infrastructure"
 	const source, peer v1.SourceID = "source:stored", "source:peer"
 	cfg := Config{
@@ -243,7 +261,7 @@ func TestSiteOwnedCommitMoveAndExchange(t *testing.T) {
 	before := capture(site)
 	beforeCursor := cursor()
 	check(before, left, loop, right)
-
+	startPhase("move")
 	// Each native binding belongs to a home. A move withdraws the old
 	// service, link and observation and supplies the destination path for
 	// the same resource, service and candidate IDs.
@@ -269,9 +287,11 @@ func TestSiteOwnedCommitMoveAndExchange(t *testing.T) {
 	moved := capture(site)
 	movedCursor := cursor()
 	check(moved, roomInB, loop, right)
+	startPhase("move replay")
 	assertOwnedReplay(t, ctx, site, filter, beforeCursor, movedCursor, moved)
 	check(before, left, loop, right)
 
+	startPhase("refresh")
 	updated := roomInB.FactUpserts[0]
 	value := kelvin("29415")
 	updated.Value, updated.Revision = &value, "3"
@@ -284,9 +304,11 @@ func TestSiteOwnedCommitMoveAndExchange(t *testing.T) {
 	moved = capture(site)
 	refreshedCursor := cursor()
 	check(moved, roomInB, loop, right)
+	startPhase("refresh replay")
 	assertOwnedReplay(t, ctx, site, filter, movedCursor, refreshedCursor, moved)
 	movedCursor = refreshedCursor
 
+	startPhase("exchange")
 	loopInB, gridInA := ownedArrival(t, b, source, "loop"), ownedArrival(t, a, source, "grid")
 	loopOut, gridOut := ownedDeparture(loop), ownedDeparture(right)
 	bad := combineOwnedBatches(gridOut, loopInB)
@@ -306,6 +328,7 @@ func TestSiteOwnedCommitMoveAndExchange(t *testing.T) {
 	}
 	exchanged := capture(site)
 	check(exchanged, roomInB, loopInB, gridInA)
+	startPhase("exchange replay")
 	assertOwnedReplay(t, ctx, site, filter, movedCursor, cursor(), exchanged)
 	check(moved, roomInB, loop, right)
 
@@ -313,6 +336,7 @@ func TestSiteOwnedCommitMoveAndExchange(t *testing.T) {
 	// ordinary writes have compacted it.
 	for _, compacted := range []bool{false, true} {
 		if compacted {
+			startPhase("compact")
 			pub, err = site.OpenOwnedPublication(ctx, source)
 			if err != nil {
 				t.Fatal(err)
@@ -323,6 +347,9 @@ func TestSiteOwnedCommitMoveAndExchange(t *testing.T) {
 				}
 			}
 			exchanged = capture(site)
+			startPhase("restart from compacted state")
+		} else {
+			startPhase("restart from journal tail")
 		}
 		if err := site.Close(ctx); err != nil {
 			t.Fatal(err)
