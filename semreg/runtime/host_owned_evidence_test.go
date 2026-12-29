@@ -961,3 +961,161 @@ func TestReplayOrderOfReturningPublisher(t *testing.T) {
 		t.Fatalf("replayed at %v, want %v", got, want)
 	}
 }
+
+func evidenceCheckpointPosition(rt *Runtime) uint64 {
+	if state := decodeEnv(rt.recovery.store.Recovery().Payload).State; state != nil {
+		return state.Position
+	}
+	return 0
+}
+
+func reopenCompactedEvidence(t *testing.T, rt *Runtime, state string, before uint64) *Runtime {
+	t.Helper()
+	if after := evidenceCheckpointPosition(rt); after <= before {
+		t.Fatalf("the checkpoint stayed at %d after writes from %d", after, before)
+	}
+	return changeStored(t, rt, state, func(*diskEnv) {})
+}
+
+func TestOwnedRepairPreservesTemporaryAnchorPublication(t *testing.T) {
+	ctx, state := context.Background(), t.TempDir()
+	rt := openEvidence(t, state)
+	mustSend(t, ctx, openOwned(t, rt, ownedSource), false, nativeRoom(rt, ownedHomeA, ownedSource, "1", "29115"))
+	whole := tailOf(t, rt, ownedSource)
+	host := changeStored(t, rt, state, withTail(ownedSource, json.RawMessage(`"unreadable"`)))
+	if !unavailableOwner(host, ownedSource) {
+		t.Fatal("the damaged entries were restored")
+	}
+	peer := openOwned(t, host, ownedPeer)
+	room := roomOnSharedAnchor(rt, ownedHomeA, ownedPeer, "room.temporary")
+	batch := room
+	batch.ResourceUpserts = append(slices.Clone(room.ResourceUpserts), ownedVehicle(ownedHomeA, ownedPeer, "vehicle.independent").ResourceUpserts...)
+	mustSend(t, ctx, peer, false, batch)
+	resource, link := room.ResourceUpserts[0], room.IdentityLinkUpserts[0]
+	resource.State, resource.Revision = v1.ResourceWithdrawn, "2"
+	link.State, link.Revision = v1.LinkWithdrawn, "2"
+	mustSend(t, ctx, peer, false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer,
+		ResourceUpserts: []v1.Resource{resource}, IdentityLinkUpserts: []v1.IdentityLink{link}})
+
+	host = changeStored(t, host, state, withTail(ownedSource, whole))
+	check := func() {
+		t.Helper()
+		if owner, peer := unavailableOwner(host, ownedSource), unavailableOwner(host, ownedPeer); owner || peer {
+			t.Fatalf("unavailable after repair: owner=%t peer=%t", owner, peer)
+		}
+		assertServedBy(t, mustCaptureOwned(t, host), ownedHomeA, ownedSource, "1")
+		snapshot := assetSnap(t, host.svc, ownedHomeA)
+		if got := resourceIn(t, snapshot, "vehicle.independent"); got.State != v1.ResourceCurrent {
+			t.Fatalf("the independent record is %s", got.State)
+		}
+		if got := resourceIn(t, snapshot, "room.temporary"); got.State != v1.ResourceWithdrawn || got.Revision != "2" {
+			t.Fatalf("the temporary room is %s at %s", got.State, got.Revision)
+		}
+	}
+	check()
+	before := evidenceCheckpointPosition(host)
+	mustSend(t, ctx, openOwned(t, host, ownedCompetitor), false, ownedVehicle(ownedHomeB, ownedCompetitor, "vehicle.early"))
+	host = reopenCompactedEvidence(t, host, state, before)
+	check()
+	for i := range 2 {
+		before := evidenceCheckpointPosition(host)
+		peerWrites(t, host, ownedHomeB, "vehicle.healthy"+strconv.Itoa(i))
+		host = reopenCompactedEvidence(t, host, state, before)
+		check()
+		if !vehicleCurrent(t, host, ownedHomeB, v1.ResourceID("vehicle.healthy"+strconv.Itoa(i))) {
+			t.Fatal("the healthy home lost its publication")
+		}
+	}
+}
+
+func TestOwnedRepairIsolatesConflictingCheckpointPublisher(t *testing.T) {
+	ctx, state := context.Background(), t.TempDir()
+	rt := foldedRoom(t, state)
+	mustSend(t, ctx, openOwned(t, rt, ownedPeer), false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
+	peerTail := tailOf(t, rt, ownedPeer)
+	host := changeStored(t, rt, state, func(env *diskEnv) {
+		for _, owner := range []v1.SourceID{ownedSource, ownedPeer} {
+			withTail(owner, json.RawMessage(`"unreadable"`))(env)
+		}
+	})
+	if !unavailableOwner(host, ownedSource) || !unavailableOwner(host, ownedPeer) {
+		t.Fatal("the damaged entries were restored")
+	}
+	mustSend(t, ctx, openOwned(t, host, ownedCompetitor), false, roomOnSharedAnchor(rt, ownedHomeA, ownedCompetitor, "room.replacement"))
+	host = changeStored(t, host, state, withTail(ownedPeer, peerTail))
+	check := func() {
+		t.Helper()
+		if owner, peer, competitor := unavailableOwner(host, ownedSource), unavailableOwner(host, ownedPeer), unavailableOwner(host, ownedCompetitor); !owner || peer || competitor {
+			t.Fatalf("unavailable after peer repair: owner=%t peer=%t competitor=%t", owner, peer, competitor)
+		}
+		for _, resource := range []v1.ResourceID{"vehicle.first", "room.replacement"} {
+			if !vehicleCurrent(t, host, ownedHomeA, resource) {
+				t.Fatalf("lost current resource %s", resource)
+			}
+		}
+		if vehicleCurrent(t, host, ownedHomeA, successorRoom) {
+			t.Fatal("the blocked resource returned")
+		}
+	}
+	check()
+	for range 2 {
+		before := evidenceCheckpointPosition(host)
+		for range recoveryTail + 1 {
+			mustSend(t, ctx, openOwned(t, host, ownedCompetitor), false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedCompetitor})
+		}
+		host = reopenCompactedEvidence(t, host, state, before)
+		check()
+	}
+}
+
+func TestOwnedRepairIgnoresPlacementWithInvalidDigest(t *testing.T) {
+	ctx, state := context.Background(), t.TempDir()
+	rt := foldedRoom(t, state)
+	whole := tailOf(t, rt, ownedSource)
+	host := changeStored(t, rt, state, withTail(ownedSource, json.RawMessage(`"unreadable"`)))
+	mustSend(t, ctx, openOwned(t, host, ownedCompetitor), false, ownedVehicle(ownedHomeB, ownedCompetitor, "vehicle.unrelated"))
+	host = changeStored(t, host, state, func(env *diskEnv) {
+		withTail(ownedSource, whole)(env)
+		for i, owner := range env.Owners {
+			if owner.Instance != publisherOf(ownedCompetitor) {
+				continue
+			}
+			records, err := decodeJournal(owner.Records)
+			if err != nil || len(records) != 1 {
+				t.Fatalf("unrelated journal: %d entries, %v", len(records), err)
+			}
+			records[0].Batch.ResourceUpserts[0].ResourceID = successorRoom
+			if id := v1.ErrorIdentifier(records[0].Batch.Validate()); id != v1.DigestMismatch {
+				t.Fatalf("corrupted batch validation = %s", id)
+			}
+			env.Owners[i].Records, err = json.Marshal(records)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		t.Fatal("missing unrelated journal")
+	})
+	check := func() {
+		t.Helper()
+		if owner, peer, competitor := unavailableOwner(host, ownedSource), unavailableOwner(host, ownedPeer), unavailableOwner(host, ownedCompetitor); owner || peer || !competitor {
+			t.Fatalf("unavailable with malformed entry: owner=%t peer=%t competitor=%t", owner, peer, competitor)
+		}
+		assertServedBy(t, mustCaptureOwned(t, host), ownedHomeA, ownedSource, "1")
+		if !vehicleCurrent(t, host, ownedHomeA, "vehicle.first") {
+			t.Fatal("the healthy peer lost its resource")
+		}
+		if snapshot, ok := host.svc.committed(ownedHomeB); ok && len(snapshot.Resources) != 0 {
+			t.Fatalf("the malformed publication added resources: %+v", snapshot.Resources)
+		}
+	}
+	check()
+	for range 2 {
+		before := evidenceCheckpointPosition(host)
+		for range recoveryTail + 1 {
+			mustSend(t, ctx, openOwned(t, host, ownedPeer), false, v1.PublicationBatch{AssetID: ownedHomeA, SourceID: ownedPeer})
+		}
+		host = reopenCompactedEvidence(t, host, state, before)
+		check()
+	}
+}

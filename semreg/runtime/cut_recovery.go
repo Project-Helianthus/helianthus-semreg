@@ -57,6 +57,9 @@ type Recovery struct {
 	// entries of host-owned ones it did not replay.
 	unavailable map[life.InstanceID]bool
 	leftOut     map[entryKey]bool
+	// replayOrder records the tail order when a restore brought publishers
+	// back. The next compaction preserves it for entries that stay in the tail.
+	replayOrder map[entryKey]int
 	// replicas holds the runtimes the stored state is built in. seqMu covers
 	// it.
 	replicas map[v1.AssetID]cachedReplica
@@ -143,6 +146,9 @@ type journalRecord struct {
 	Related     bool                             `json:"related,omitempty"`
 	// Repeated marks a retry of a batch the home had already accepted.
 	Repeated bool `json:"repeated,omitempty"`
+	// ReplayOrder puts entries reordered by a repair before later publications.
+	// Position still names the original acceptance.
+	ReplayOrder int `json:"replay_order,omitempty"`
 }
 
 // journalRetirement identifies an accepted declared retirement: the issuing
@@ -326,6 +332,13 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	items, passed := r.dropSuperseded(items)
 	items = slices.DeleteFunc(items, func(item replayItem) bool { return item.stored })
 	orderReplay(items, late)
+	var replayOrder map[entryKey]int
+	if len(late) != 0 {
+		replayOrder = make(map[entryKey]int, len(items))
+		for i, item := range items {
+			replayOrder[entryOf(item.record)] = i + 1
+		}
+	}
 	// A cursor that left the snapshot with its epoch recognizes no replay, so
 	// what an earlier restore or a live commit applied is told by its position.
 	r.mu.Lock()
@@ -391,7 +404,7 @@ func (r *Recovery) Restore(ctx context.Context, material *life.RecoveryMaterial)
 	homes.reserve(refused)
 	r.mu.Lock()
 	r.homes = homes
-	r.unavailable, r.leftOut = corrupt, leftOut
+	r.unavailable, r.leftOut, r.replayOrder = corrupt, leftOut, replayOrder
 	r.homesAhead = !reflect.DeepEqual(homes, env.State.storedHomes())
 	r.memory = append([]byte(nil), material.Payload...)
 	r.incomplete = len(failed) != 0

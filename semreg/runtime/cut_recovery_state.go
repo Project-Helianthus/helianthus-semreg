@@ -838,12 +838,10 @@ func (r *Recovery) fold(ctx context.Context, state *recoveryState, record journa
 		return err
 	}
 	state.Position = max(state.Position, record.Position)
-	if kept := asset.keeping(); kept != nil {
-		if next := r.followed(ctx, kept.Asset, record, refused); next != nil {
-			kept.Asset = next
-		} else {
-			kept.Stopped = true
-		}
+	if kept, next := r.followKept(asset, func(checkpoint *assetRecovery) *assetRecovery {
+		return r.followed(ctx, checkpoint, record, refused)
+	}); kept != nil {
+		kept.Asset = next
 	}
 	return nil
 }
@@ -1323,7 +1321,7 @@ func (r *Recovery) movedOff(owner life.InstanceID, asset v1.AssetID, hosted map[
 func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) {
 	env := decodeEnv(payload)
 	r.mu.Lock()
-	unavailable, leftOut := maps.Clone(r.unavailable), r.leftOut
+	unavailable, leftOut, replayOrder := maps.Clone(r.unavailable), r.leftOut, r.replayOrder
 	r.mu.Unlock()
 	if unavailable == nil {
 		unavailable = map[life.InstanceID]bool{}
@@ -1396,6 +1394,14 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 			continue
 		}
 		if record.Delegated || stuck[record.Asset] || !r.movedOff(env.Owners[entry.owner].Instance, record.Asset, hosted) {
+			if order := replayOrder[entryOf(record)]; order != 0 && order != record.ReplayOrder {
+				entry.record.ReplayOrder = order
+				entry.raw, err = json.Marshal(entry.record)
+				if err != nil {
+					return nil, err
+				}
+				changed = true
+			}
 			live = append(live, entry)
 			continue
 		}
@@ -1412,10 +1418,7 @@ func (r *Recovery) shorten(ctx context.Context, payload []byte) ([]byte, error) 
 		return payload, nil
 	}
 	sort.SliceStable(live, func(i, j int) bool {
-		if live[i].record.Position != live[j].record.Position {
-			return live[i].record.Position < live[j].record.Position
-		}
-		return live[i].record.Seq < live[j].record.Seq
+		return journalBefore(live[i].record, live[j].record)
 	})
 	if env.State == nil {
 		env.State = &recoveryState{}

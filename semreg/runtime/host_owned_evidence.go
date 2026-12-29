@@ -178,24 +178,59 @@ func (r *Recovery) followed(ctx context.Context, kept *assetRecovery, record jou
 	return &next
 }
 
-// checkKept stops the kept checkpoints that do not fit beside the entries the
-// tail still has, which come before those of a returning owner.
-func (r *Recovery) checkKept(ctx context.Context, state *recoveryState, live []*tailEntry) {
-	for _, asset := range state.Assets {
-		kept := asset.keeping()
-		if kept == nil {
+// followKept tries the healthy entries with the kept publishers present. If
+// they conflict, keep the blocked publishers' evidence at the original
+// checkpoint and continue following with publishers that fit independently.
+func (r *Recovery) followKept(asset *assetRecovery, follow func(*assetRecovery) *assetRecovery) (*keptCheckpoint, *assetRecovery) {
+	kept := asset.keeping()
+	if kept == nil {
+		return nil, nil
+	}
+	if next := follow(kept.Asset); next != nil {
+		return kept, next
+	}
+	blocked := kept.Owners
+	var active *keptCheckpoint
+	var next *assetRecovery
+	for _, owner := range kept.Owners {
+		excluded := slices.DeleteFunc(slices.Clone(blocked), func(id life.InstanceID) bool { return id == owner })
+		if len(excluded) == 0 {
+			continue // The full checkpoint already failed.
+		}
+		trial, err := cloneValue(*kept.Asset)
+		if err != nil || r.withdraw(&trial, excluded) != nil {
 			continue
 		}
-		trial := kept.Asset
-		for _, entry := range live {
-			if entry.gone || entry.record.Asset != asset.Asset || r.svc.failedInstance(entry.record.Instance) {
-				continue
+		if followed := follow(&trial); followed != nil {
+			if active == nil {
+				active = &keptCheckpoint{}
 			}
-			if trial = r.followed(ctx, trial, entry.record, false); trial == nil {
-				kept.Stopped = true
-				break
-			}
+			active.Owners = append(active.Owners, owner)
+			active.Asset, next, blocked = &trial, followed, excluded
 		}
+	}
+	kept.Owners, kept.Stopped = blocked, true
+	if active != nil {
+		asset.Kept = append(asset.Kept, active)
+	}
+	return active, next
+}
+
+// checkKept checks the checkpoints against the entries still in the tail.
+// Those entries are folded later, so only a split of a checkpoint is stored.
+func (r *Recovery) checkKept(ctx context.Context, state *recoveryState, live []*tailEntry) {
+	for _, asset := range state.Assets {
+		r.followKept(asset, func(trial *assetRecovery) *assetRecovery {
+			for _, entry := range live {
+				if entry.gone || entry.record.Asset != asset.Asset || r.svc.failedInstance(entry.record.Instance) {
+					continue
+				}
+				if trial = r.followed(ctx, trial, entry.record, false); trial == nil {
+					return nil
+				}
+			}
+			return trial
+		})
 	}
 }
 
@@ -381,11 +416,18 @@ func orderReplay(items []replayItem, back map[life.InstanceID]bool) {
 		if late(a) != late(b) {
 			return late(b)
 		}
-		if a.record.Position != b.record.Position {
-			return a.record.Position < b.record.Position
-		}
-		return a.record.Seq < b.record.Seq
+		return journalBefore(a.record, b.record)
 	})
+}
+
+func journalBefore(a, b journalRecord) bool {
+	if a.ReplayOrder != b.ReplayOrder {
+		return b.ReplayOrder == 0 || a.ReplayOrder != 0 && a.ReplayOrder < b.ReplayOrder
+	}
+	if a.Position != b.Position {
+		return a.Position < b.Position
+	}
+	return a.Seq < b.Seq
 }
 
 // highWater is the highest commit position the file tells of an accepted entry.
@@ -468,6 +510,9 @@ func (r *Recovery) placed(env *diskEnv, by func(life.InstanceID) bool) resourceP
 	for _, item := range items {
 		record := item.record
 		if record.Repeated || !by(item.owner) || r.plannedElsewhere(record.Instance, record.Asset) {
+			continue
+		}
+		if record.Outcome != "accepted" || !record.Applied || record.Asset != record.Batch.AssetID || !verified(record) {
 			continue
 		}
 		for _, resource := range record.Batch.ResourceUpserts {
