@@ -126,6 +126,13 @@ its revision in that publication, and a withdrawn one takes the next. The
 [succession contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/driver-contract.md#25-restoring-a-withdrawn-subject-under-a-successor-source)
 states the conditions and the error of each refusal.
 
+## Read committed relation ownership
+
+A driver can assert `driver.RelationSemanticInput` on
+`Session.SemanticInput()` and call `ReadRelations` to look up committed
+relation ownership. See the
+[driver contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/driver-contract.md).
+
 ## Native event streams
 
 A driver registers a named event stream on one of its native nodes through the

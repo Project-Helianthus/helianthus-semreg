@@ -30,3 +30,12 @@ func TestGroupedCaptureDoesNotUseSingleCaptureOnAnOrdinarySource(t *testing.T) {
 		t.Fatalf("ordinary capture failed: %v, ordinary captures %d", err, w.cuts.captures)
 	}
 }
+
+func TestRelationReadDoesNotUseCaptureOnAnOrdinarySource(t *testing.T) {
+	w := scopedWorld(t)
+	input := w.tree.SemanticInput(driver.Filter{})
+	got, err := input.ReadRelations(context.Background(), driver.RelationQuery{})
+	if err == nil || !reflect.DeepEqual(got, driver.RelationRead{}) || w.cuts.captures != 0 {
+		t.Fatalf("unsupported relation read = %+v, %v, ordinary captures %d", got, err, w.cuts.captures)
+	}
+}
