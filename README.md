@@ -126,6 +126,38 @@ its revision in that publication, and a withdrawn one takes the next. The
 [succession contract](https://github.com/Project-Helianthus/helianthus-docs-semantic/blob/main/api/v1/driver-contract.md#25-restoring-a-withdrawn-subject-under-a-successor-source)
 states the conditions and the error of each refusal.
 
+## Read committed relation ownership
+
+A driver can assert `driver.RelationSemanticInput` on
+`Session.SemanticInput()` and call `ReadRelations` with 1 to 256 distinct
+ends. Each end names an exact catalog relation definition, a resource ID and
+its `from` or `to` side. An end can name a resource before its first
+publication. The read matches any requested end and returns a row only once
+when both ends of that row match.
+
+The result carries a single host commit cursor, the holding asset of each
+row, and detached relation and explicit absence records with their committed
+state, basis, origin and revision. The host scans each home's committed
+relation and absence records directly. Only matching rows count toward the
+8,192-row limit. The cursor identifies the position at which all returned
+rows coexisted. Publication authority and revision checks belong to the
+publication transaction.
+
+A successful empty result means the host held no matching record at that
+position. Graph absence follows the qualification rules for an explicit
+absence record. The reader needs scope covering all host publication homes.
+A kernel that has never committed contributes no records. With insufficient
+scope, unavailable recovery state, a fenced session, an invalid request,
+overflow or cancellation, the read returns an error and no result. Callers must
+treat those failures and an unavailable capability as unknown.
+
+The host reports `dangling_reference` for insufficient scope,
+`revision_conflict` when committed coverage is unavailable,
+`bounds_exceeded` for an exceeded read limit, and `membership_missing` for
+an unknown relation definition. Duplicate ends return `duplicate_key`.
+A stopped session returns `stale_driver_generation` or `stale_source_epoch`,
+and cancellation returns the context error.
+
 ## Native event streams
 
 A driver registers a named event stream on one of its native nodes through the

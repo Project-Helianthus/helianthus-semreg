@@ -366,6 +366,7 @@ type ScopedInput struct {
 
 var _ driver.SemanticInput = (*ScopedInput)(nil)
 var _ driver.GroupedSemanticInput = (*ScopedInput)(nil)
+var _ driver.RelationSemanticInput = (*ScopedInput)(nil)
 
 // SemanticInput returns the scoped semantic input of a session with the scope.
 func (t *Tree) SemanticInput(scope driver.Filter) *ScopedInput {
@@ -393,6 +394,21 @@ func (s *ScopedInput) narrow(filter driver.Filter) (driver.Filter, error) {
 		}
 	}
 	return filter, nil
+}
+
+// ReadRelations asks the cut source for complete coverage within the input's
+// scope. Cut sources without this capability cannot establish coverage.
+func (s *ScopedInput) ReadRelations(ctx context.Context, query driver.RelationQuery) (driver.RelationRead, error) {
+	if err := ctx.Err(); err != nil {
+		return driver.RelationRead{}, err
+	}
+	source, ok := s.tree.cfg.Cuts.(interface {
+		ReadRelationRecords(context.Context, driver.Filter, driver.RelationQuery) (driver.RelationRead, error)
+	})
+	if !ok {
+		return driver.RelationRead{}, errors.New("tree: cut source does not support relation reads")
+	}
+	return source.ReadRelationRecords(ctx, driver.Filter{Assets: slices.Clone(s.scope.Assets)}, query)
 }
 
 func refKey(ref graph.CutRef) (string, error) {
