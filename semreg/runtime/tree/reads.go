@@ -427,11 +427,11 @@ func (s *ScopedInput) Capture(ctx context.Context, filter driver.Filter) (driver
 		return driver.SemanticCut{}, err
 	}
 	s.expire(ctx)
-	held, err := s.retainView(view)
+	held, err := s.retainView(view, snapshotCopies{members: view.Members})
 	if err != nil {
 		return driver.SemanticCut{}, err
 	}
-	return semanticCutOf(held)
+	return semanticCutOf(held, snapshotCopies{members: held.Members, normalized: true})
 }
 
 // CaptureGroups narrows every group before asking the cut source for one
@@ -470,11 +470,8 @@ func (s *ScopedInput) CaptureGroups(ctx context.Context, filters []driver.Filter
 		if err := ctx.Err(); err != nil {
 			return driver.GroupedCapture{}, err
 		}
-		cut, err := semanticCutOf(view)
+		cut, err := s.handoffAndRetain(view)
 		if err != nil {
-			return driver.GroupedCapture{}, err
-		}
-		if _, err := s.retainView(view); err != nil {
 			return driver.GroupedCapture{}, err
 		}
 		result.Groups[i] = driver.CapturedGroup{SemanticCut: cut, Findings: view.Cut.Findings()}
@@ -492,17 +489,20 @@ func (s *ScopedInput) CaptureGroups(ctx context.Context, filters []driver.Filter
 	return result, nil
 }
 
-func semanticCutOf(view CutView) (driver.SemanticCut, error) {
-	visible := view.Members
-	if excluded := view.Cut.Excluded(); len(excluded) != 0 {
-		visible = make([]semreg.Snapshot, 0, len(view.Members))
-		for _, member := range view.Members {
-			if _, found := slices.BinarySearch(excluded, member.AssetID); !found {
-				visible = append(visible, member)
-			}
-		}
+func (s *ScopedInput) handoffAndRetain(view CutView) (driver.SemanticCut, error) {
+	copies := snapshotCopies{members: view.Members, wire: make([][]byte, len(view.Members))}
+	cut, err := semanticCutOf(view, copies)
+	if err != nil {
+		return driver.SemanticCut{}, err
 	}
-	handed, err := cloneSnapshots(visible)
+	if _, err := s.retainView(view, copies); err != nil {
+		return driver.SemanticCut{}, err
+	}
+	return cut, nil
+}
+
+func semanticCutOf(view CutView, copies snapshotCopies) (driver.SemanticCut, error) {
+	handed, err := copies.clone(view.Cut.Excluded())
 	if err != nil {
 		return driver.SemanticCut{}, err
 	}
@@ -533,21 +533,7 @@ func cloneRoutes(in []driver.SettingRoute) ([]driver.SettingRoute, error) {
 	return out, nil
 }
 
-func cloneSnapshots(in []semreg.Snapshot) ([]semreg.Snapshot, error) {
-	out := make([]semreg.Snapshot, len(in))
-	for i, snapshot := range in {
-		raw, err := semreg.CanonicalJSON(snapshot)
-		if err != nil {
-			return nil, err
-		}
-		if out[i], err = semreg.Decode[semreg.Snapshot](raw); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
-
-func (s *ScopedInput) retainView(view CutView) (CutView, error) {
+func (s *ScopedInput) retainView(view CutView, copies snapshotCopies) (CutView, error) {
 	key, err := refKey(view.Ref)
 	if err != nil {
 		return CutView{}, err
@@ -564,7 +550,7 @@ func (s *ScopedInput) retainView(view CutView) (CutView, error) {
 	s.tree.mu.Unlock()
 	sameSlot := kept && (view.Seq == 0 || held.Seq == view.Seq)
 	if !sameSlot {
-		detached, err := detachView(view)
+		detached, err := copies.detachView(view)
 		if err != nil {
 			return CutView{}, err
 		}
@@ -580,13 +566,17 @@ func (s *ScopedInput) retainView(view CutView) (CutView, error) {
 	return held, nil
 }
 
-// detachView copies the members and the reference vectors of a view and retains
-// the captured cut with its members and catalog in a store of its own.
 func detachView(view CutView) (CutView, error) {
+	return (snapshotCopies{members: view.Members}).detachView(view)
+}
+
+// detachView copies all members, including those omitted from the caller's
+// snapshots, before retaining the cut in a store of its own.
+func (copies snapshotCopies) detachView(view CutView) (CutView, error) {
 	// A detached capture starts with its own evaluation. Unpinned tree
 	// continuations can use the held evaluations on the source view.
 	view.Evaluations = nil
-	members, err := cloneSnapshots(view.Members)
+	members, err := copies.clone(nil)
 	if err != nil {
 		return CutView{}, err
 	}
@@ -661,11 +651,8 @@ func (s *ScopedInput) Resume(ctx context.Context, cursor driver.Cursor, filter d
 		}
 		s.expire(ctx)
 		for i, view := range views {
-			commit, err := semanticCutOf(view)
+			commit, err := s.handoffAndRetain(view)
 			if err != nil {
-				return driver.Changes{}, err
-			}
-			if _, err := s.retainView(view); err != nil {
 				return driver.Changes{}, err
 			}
 			changes.Commits[i] = commit
