@@ -90,7 +90,7 @@ func TestProviderFailureWithdrawsAdmittedGeneration(t *testing.T) {
 			if !fenced {
 				t.Fatal("the provider did not receive FenceWithdrawal")
 			}
-			if _, err := first.session.Publisher().Begin(context.Background()); !errors.Is(err, errFencedGeneration) {
+			if _, err := first.session.Publisher().Begin(context.Background()); !isFencedRefusal(err) {
 				t.Fatalf("begin on failed generation = %v", err)
 			}
 			if got := r.pub.withdrawals(); !reflect.DeepEqual(got, opened) {
