@@ -46,37 +46,23 @@ type tracker struct {
 	open   int
 	fenced bool
 	idle   chan struct{}
-	// refusal refuses the work of this generation once it is fenced. It is a
-	// direct *v1.Error, returned unwrapped, because v1.ErrorIdentifier reads no
-	// wrapped one: a driver that stops thereby knows that the host withdraws its
-	// generation. A driver can write to it, so no two generations share one, and
-	// refuse replaces one that was changed.
-	refusal *v1.Error
 }
 
-func newTracker() *tracker {
-	return &tracker{idle: make(chan struct{}), refusal: newRefusal()}
-}
+func newTracker() *tracker { return &tracker{idle: make(chan struct{})} }
 
+// newRefusal refuses the work of a fenced generation. It is a direct *v1.Error,
+// returned unwrapped, because v1.ErrorIdentifier reads no wrapped one: a driver
+// that stops thereby knows that the host withdraws its generation. A driver can
+// write to the error it receives, so each refusal is a new one.
 func newRefusal() *v1.Error {
 	return &v1.Error{ID: v1.StaleDriverGeneration, Detail: "the generation is fenced"}
-}
-
-// refuse returns the refusal of a fenced generation. It stays one value for
-// errors.Is until the driver writes to it; then a new one takes its place, and
-// the driver keeps the one it changed. The caller holds mu.
-func (t *tracker) refuse() error {
-	if intact := newRefusal(); *t.refusal != *intact {
-		t.refusal = intact
-	}
-	return t.refusal
 }
 
 func (t *tracker) begin() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.fenced {
-		return t.refuse()
+		return newRefusal()
 	}
 	if t.open == 0 {
 		t.idle = make(chan struct{})
@@ -85,12 +71,12 @@ func (t *tracker) begin() error {
 	return nil
 }
 
-// refused returns the refusal once the generation is fenced, and nil before.
+// refused returns a refusal once the generation is fenced, and nil before.
 func (t *tracker) refused() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.fenced {
-		return t.refuse()
+		return newRefusal()
 	}
 	return nil
 }

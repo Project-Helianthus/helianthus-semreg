@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -44,10 +45,19 @@ func (o testObservation) Begin(ctx context.Context) (contract.PublicationTransac
 	return o.pub.Begin(ctx)
 }
 
-// fencedRefusal is the error that refuses the work of the session's own
-// generation once it is fenced.
-func fencedRefusal(s contract.Session) error {
-	return s.Publisher().(trackedPublisher).track.refusal
+// isFencedRefusal reports whether err is, or wraps, an unchanged refusal of a
+// fenced generation. Each refusal is a value of its own, so its content
+// identifies it and not its address.
+func isFencedRefusal(err error) bool {
+	switch e := err.(type) {
+	case *v1.Error:
+		return *e == *newRefusal()
+	case interface{ Unwrap() error }:
+		return isFencedRefusal(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(e.Unwrap(), isFencedRefusal)
+	}
+	return false
 }
 
 // publishers are the ways a session offers to begin a publication.
@@ -148,8 +158,8 @@ func TestManagedStopIdentifiesTheFencedPublication(t *testing.T) {
 					if attempt.tx != nil || v1.ErrorIdentifier(attempt.err) != v1.StaleDriverGeneration {
 						t.Fatalf("%s: begin = %v, %v; want no transaction and %s", attempt.path, attempt.tx, attempt.err, v1.StaleDriverGeneration)
 					}
-					if !errors.Is(attempt.err, fencedRefusal(retired.session)) {
-						t.Fatalf("%s: %v lost the identity of a fenced generation", attempt.path, attempt.err)
+					if !isFencedRefusal(attempt.err) {
+						t.Fatalf("%s: %v is not the refusal of a fenced generation", attempt.path, attempt.err)
 					}
 				}
 				r.pub.mu.Lock()
@@ -266,7 +276,7 @@ func TestFencedBeginKeepsTheMoreSpecificCause(t *testing.T) {
 			if tx != nil || err == nil {
 				t.Fatalf("begin = %v, %v", tx, err)
 			}
-			if errors.Is(err, track.refusal) != tc.fenced {
+			if isFencedRefusal(err) != tc.fenced {
 				t.Fatalf("%v: fenced = %v", err, !tc.fenced)
 			}
 			if tc.want != nil && !errors.Is(err, tc.want) {
@@ -297,7 +307,7 @@ func TestFencedResourceIdentityIsStale(t *testing.T) {
 		t.Fatalf("active allocation = %q, %v", id, err)
 	}
 	track.fence()
-	if id, err := port.Allocate(contract.NodeKey{}); id != "" || v1.ErrorIdentifier(err) != v1.StaleDriverGeneration || !errors.Is(err, track.refusal) {
+	if id, err := port.Allocate(contract.NodeKey{}); id != "" || v1.ErrorIdentifier(err) != v1.StaleDriverGeneration || !isFencedRefusal(err) {
 		t.Fatalf("fenced allocation = %q, %v", id, err)
 	}
 }
@@ -339,11 +349,11 @@ func TestFencedPublicationIsolatesTheRefusalOfEachGeneration(t *testing.T) {
 	}
 }
 
-// What a driver writes to a refusal does not reach the next one of the same
-// generation either, whichever port refuses: a driver that tries again while it
-// stops still gets the stale generation identifier, and its normal stop stays a
+// What a driver writes to a refusal reaches no other one of the same generation
+// either, whichever port refuses: one it already holds and one it gets later
+// both keep the stale generation identifier, and its normal stop stays a
 // confirmed close.
-func TestFencedPublicationRestoresARefusalTheDriverChanged(t *testing.T) {
+func TestFencedPublicationKeepsEachRefusalApart(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var problems []string
@@ -375,11 +385,13 @@ func TestFencedPublicationRestoresARefusalTheDriverChanged(t *testing.T) {
 				if !ok {
 					return contract.CloseReport{Err: errors.New("the refusal is no direct error")}
 				}
+				held := attempt()
 				refusal.ID, refusal.Detail = v1.InvalidValue, "reclassified by the driver"
-				err := attempt()
-				if v1.ErrorIdentifier(err) != v1.StaleDriverGeneration || !errors.Is(err, fencedRefusal(i.session)) {
-					problems = append(problems, path+" after a change through "+changed+": "+err.Error())
-					report = contract.CloseReport{Err: err}
+				for when, err := range map[string]error{"before": held, "after": attempt()} {
+					if v1.ErrorIdentifier(err) != v1.StaleDriverGeneration || !isFencedRefusal(err) {
+						problems = append(problems, path+" returned "+when+" a change through "+changed+": "+err.Error())
+						report = contract.CloseReport{Err: err}
+					}
 				}
 				if refusal.ID != v1.InvalidValue {
 					problems = append(problems, path+" wrote to the error the driver holds")
@@ -406,4 +418,34 @@ func TestFencedPublicationRestoresARefusalTheDriverChanged(t *testing.T) {
 	if st := r.status("bus.one"); st.ObservedState != ObservedStopped || st.SafetyQuarantined {
 		t.Fatalf("after a normal stop = %+v", st)
 	}
+}
+
+// Work refused at the same time can be written to at the same time: under the
+// race detector no refusal is reachable from another caller or from the tracker.
+func TestFencedRefusalsOfConcurrentCallersAreIndependent(t *testing.T) {
+	t.Parallel()
+	track := newTracker()
+	track.fence()
+	publisher := trackedPublisher{inner: &testPublisher{}, track: track}
+	identity := trackedResourceIdentity{ResourceIdentity: testResourceIdentity{}, track: track}
+	var wg sync.WaitGroup
+	for caller := 0; caller < 8; caller++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for attempt := 0; attempt < 50; attempt++ {
+				_, err := publisher.Begin(context.Background())
+				if caller%2 == 1 {
+					_, err = identity.Allocate(contract.NodeKey{})
+				}
+				refusal, ok := err.(*v1.Error)
+				if !ok || !isFencedRefusal(err) {
+					t.Errorf("caller %d: refusal = %v", caller, err)
+					return
+				}
+				refusal.ID, refusal.Detail = v1.InvalidValue, "reclassified by the driver"
+			}
+		}()
+	}
+	wg.Wait()
 }

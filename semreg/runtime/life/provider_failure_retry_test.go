@@ -82,7 +82,7 @@ func TestProviderFailureRetriesEachAdmittedGeneration(t *testing.T) {
 		if !fenced {
 			t.Fatal("failed provider was not fenced")
 		}
-		if _, err := instance.session.Publisher().Begin(context.Background()); !errors.Is(err, fencedRefusal(instance.session)) {
+		if _, err := instance.session.Publisher().Begin(context.Background()); !isFencedRefusal(err) {
 			t.Fatalf("begin on failed provider = %v", err)
 		}
 		opened, withdrawn := r.pub.openedSessions(), r.pub.withdrawals()
