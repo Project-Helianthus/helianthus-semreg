@@ -37,11 +37,6 @@ func (e *withdrawPendingError) Error() string {
 func (e *withdrawPendingError) Unwrap() error   { return e.err }
 func (e *withdrawPendingError) Retryable() bool { return true }
 
-// errFencedGeneration refuses the work of a fenced generation. It is a direct
-// *v1.Error, returned unwrapped, because v1.ErrorIdentifier reads no wrapped
-// one: a driver that stops thereby knows that the host withdraws its generation.
-var errFencedGeneration error = &v1.Error{ID: v1.StaleDriverGeneration, Detail: "the generation is fenced"}
-
 // tracker follows the publication transactions of one native generation. A
 // generation is held out of RUNNING while a transaction it began is staged and
 // not yet committed or aborted, so initial publications are staged before
@@ -51,15 +46,25 @@ type tracker struct {
 	open   int
 	fenced bool
 	idle   chan struct{}
+	// refusal refuses the work of this generation once it is fenced. It is a
+	// direct *v1.Error, returned unwrapped, because v1.ErrorIdentifier reads no
+	// wrapped one: a driver that stops thereby knows that the host withdraws its
+	// generation. A driver can write to it, so no two generations share one.
+	refusal error
 }
 
-func newTracker() *tracker { return &tracker{idle: make(chan struct{})} }
+func newTracker() *tracker {
+	return &tracker{
+		idle:    make(chan struct{}),
+		refusal: &v1.Error{ID: v1.StaleDriverGeneration, Detail: "the generation is fenced"},
+	}
+}
 
 func (t *tracker) begin() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.fenced {
-		return errFencedGeneration
+		return t.refusal
 	}
 	if t.open == 0 {
 		t.idle = make(chan struct{})
@@ -174,7 +179,7 @@ func (p trackedResourceIdentity) Allocate(key driver.NodeKey) (v1.ResourceID, er
 	fenced := p.track.fenced
 	p.track.mu.Unlock()
 	if fenced {
-		return "", errFencedGeneration
+		return "", p.track.refusal
 	}
 	return p.ResourceIdentity.Allocate(key)
 }

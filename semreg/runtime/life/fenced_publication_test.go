@@ -44,6 +44,12 @@ func (o testObservation) Begin(ctx context.Context) (contract.PublicationTransac
 	return o.pub.Begin(ctx)
 }
 
+// fencedRefusal is the error that refuses the work of the session's own
+// generation once it is fenced.
+func fencedRefusal(s contract.Session) error {
+	return s.Publisher().(trackedPublisher).track.refusal
+}
+
 // publishers are the ways a session offers to begin a publication.
 func publishers(s contract.Session) (map[string]contract.Publisher, error) {
 	out := map[string]contract.Publisher{"publisher": s.Publisher()}
@@ -142,7 +148,7 @@ func TestManagedStopIdentifiesTheFencedPublication(t *testing.T) {
 					if attempt.tx != nil || v1.ErrorIdentifier(attempt.err) != v1.StaleDriverGeneration {
 						t.Fatalf("%s: begin = %v, %v; want no transaction and %s", attempt.path, attempt.tx, attempt.err, v1.StaleDriverGeneration)
 					}
-					if !errors.Is(attempt.err, errFencedGeneration) {
+					if !errors.Is(attempt.err, fencedRefusal(retired.session)) {
 						t.Fatalf("%s: %v lost the identity of a fenced generation", attempt.path, attempt.err)
 					}
 				}
@@ -260,7 +266,7 @@ func TestFencedBeginKeepsTheMoreSpecificCause(t *testing.T) {
 			if tx != nil || err == nil {
 				t.Fatalf("begin = %v, %v", tx, err)
 			}
-			if errors.Is(err, errFencedGeneration) != tc.fenced {
+			if errors.Is(err, track.refusal) != tc.fenced {
 				t.Fatalf("%v: fenced = %v", err, !tc.fenced)
 			}
 			if tc.want != nil && !errors.Is(err, tc.want) {
@@ -291,7 +297,44 @@ func TestFencedResourceIdentityIsStale(t *testing.T) {
 		t.Fatalf("active allocation = %q, %v", id, err)
 	}
 	track.fence()
-	if id, err := port.Allocate(contract.NodeKey{}); id != "" || v1.ErrorIdentifier(err) != v1.StaleDriverGeneration || !errors.Is(err, errFencedGeneration) {
+	if id, err := port.Allocate(contract.NodeKey{}); id != "" || v1.ErrorIdentifier(err) != v1.StaleDriverGeneration || !errors.Is(err, track.refusal) {
 		t.Fatalf("fenced allocation = %q, %v", id, err)
+	}
+}
+
+// A driver can write to the error it receives. What it writes stays in its own
+// generation: another one that stops afterwards still gets the stale generation
+// identifier, and its normal stop stays a confirmed close.
+func TestFencedPublicationIsolatesTheRefusalOfEachGeneration(t *testing.T) {
+	t.Parallel()
+	stop := &startScript{onStop: func(ctx context.Context, i *testInstance) contract.CloseReport {
+		_, err := i.session.Publisher().Begin(ctx)
+		if v1.ErrorIdentifier(err) != v1.StaleDriverGeneration {
+			return contract.CloseReport{Err: err}
+		}
+		refusal := err.(*v1.Error)
+		refusal.ID, refusal.Detail = v1.InvalidValue, "reclassified by the driver"
+		return contract.CloseReport{Confirmed: true}
+	}}
+	r := newRig(t, NewMemoryStore(), func(f *testFactory) []InstanceConfig {
+		f.script["bus.one"], f.script["bus.two"] = stop, stop
+		return keysOf(f, true, "bus.one", "bus.two")
+	})
+	defer r.close()
+	r.build("inc1", false)
+	r.start()
+	keys := []string{"bus.one", "bus.two"}
+	for _, key := range keys {
+		r.waitState(key, ObservedRunning)
+	}
+	for _, key := range keys {
+		r.decide(key, MethodStop)
+		waitFor(t, "the end of "+key, func() bool {
+			st := r.status(key)
+			return st.ObservedState == ObservedStopped || st.SafetyQuarantined
+		})
+		if st := r.status(key); st.ObservedState != ObservedStopped || st.SafetyQuarantined {
+			t.Fatalf("%s after a normal stop = %+v", key, st)
+		}
 	}
 }
