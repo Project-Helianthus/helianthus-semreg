@@ -338,3 +338,72 @@ func TestFencedPublicationIsolatesTheRefusalOfEachGeneration(t *testing.T) {
 		}
 	}
 }
+
+// What a driver writes to a refusal does not reach the next one of the same
+// generation either, whichever port refuses: a driver that tries again while it
+// stops still gets the stale generation identifier, and its normal stop stays a
+// confirmed close.
+func TestFencedPublicationRestoresARefusalTheDriverChanged(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var problems []string
+	stops := 0
+	r := single(t, contract.RetryPolicy{}, &startScript{onStop: func(ctx context.Context, i *testInstance) contract.CloseReport {
+		mu.Lock()
+		defer mu.Unlock()
+		stops++
+		paths, err := publishers(i.session)
+		if err != nil {
+			return contract.CloseReport{Err: err}
+		}
+		attempts := map[string]func() error{
+			"identity": func() error {
+				_, err := i.session.(contract.ResourceIdentitySession).ResourceIdentity().Allocate(contract.NodeKey{})
+				return err
+			},
+		}
+		for path, publisher := range paths {
+			attempts[path] = func() error {
+				_, err := publisher.Begin(ctx)
+				return err
+			}
+		}
+		report := contract.CloseReport{Confirmed: true}
+		for changed, change := range attempts {
+			for path, attempt := range attempts {
+				refusal, ok := change().(*v1.Error)
+				if !ok {
+					return contract.CloseReport{Err: errors.New("the refusal is no direct error")}
+				}
+				refusal.ID, refusal.Detail = v1.InvalidValue, "reclassified by the driver"
+				err := attempt()
+				if v1.ErrorIdentifier(err) != v1.StaleDriverGeneration || !errors.Is(err, fencedRefusal(i.session)) {
+					problems = append(problems, path+" after a change through "+changed+": "+err.Error())
+					report = contract.CloseReport{Err: err}
+				}
+				if refusal.ID != v1.InvalidValue {
+					problems = append(problems, path+" wrote to the error the driver holds")
+				}
+			}
+		}
+		return report
+	}}, "bus.one")
+	r.pub.session = func(s *testSession) contract.Session { return identityObservationTestSession{s} }
+	defer r.close()
+	r.build("inc1", false)
+	r.start()
+	r.waitState("bus.one", ObservedRunning)
+	r.decide("bus.one", MethodStop)
+	waitFor(t, "the end of the stop", func() bool {
+		st := r.status("bus.one")
+		return st.ObservedState == ObservedStopped || st.SafetyQuarantined
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if stops != 1 || len(problems) != 0 {
+		t.Errorf("%d stops, want one; %q", stops, problems)
+	}
+	if st := r.status("bus.one"); st.ObservedState != ObservedStopped || st.SafetyQuarantined {
+		t.Fatalf("after a normal stop = %+v", st)
+	}
+}
