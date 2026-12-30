@@ -37,7 +37,10 @@ func (e *withdrawPendingError) Error() string {
 func (e *withdrawPendingError) Unwrap() error   { return e.err }
 func (e *withdrawPendingError) Retryable() bool { return true }
 
-var errFencedGeneration = errors.New("life: the generation is fenced")
+// errFencedGeneration refuses the work of a fenced generation. It is a direct
+// *v1.Error, returned unwrapped, because v1.ErrorIdentifier reads no wrapped
+// one: a driver that stops thereby knows that the host withdraws its generation.
+var errFencedGeneration error = &v1.Error{ID: v1.StaleDriverGeneration, Detail: "the generation is fenced"}
 
 // tracker follows the publication transactions of one native generation. A
 // generation is held out of RUNNING while a transaction it began is staged and

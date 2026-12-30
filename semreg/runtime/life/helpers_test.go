@@ -88,6 +88,8 @@ type startScript struct {
 	stage chan struct{}
 	// stopReport is what Stop reports; the zero value is a confirmed close.
 	stopReport *driver.CloseReport
+	// onStop, when set, runs in Stop and gives its report.
+	onStop func(context.Context, *testInstance) driver.CloseReport
 	// entered, when set, is closed once Start began; block, when set, holds Start
 	// until it is closed, ignoring cancellation.
 	entered chan struct{}
@@ -208,10 +210,13 @@ func (i *testInstance) FenceWithdrawal() {
 	i.mu.Unlock()
 }
 
-func (i *testInstance) Stop(context.Context) driver.CloseReport {
+func (i *testInstance) Stop(ctx context.Context) driver.CloseReport {
 	i.mu.Lock()
 	i.stops++
 	i.mu.Unlock()
+	if i.script != nil && i.script.onStop != nil {
+		return i.script.onStop(ctx, i)
+	}
 	if i.script != nil && i.script.stopReport != nil {
 		return *i.script.stopReport
 	}
@@ -240,11 +245,15 @@ func (s *testSession) Publisher() driver.Publisher { return s.pub }
 
 type testPublisher struct {
 	mu      sync.Mutex
+	begins  int
 	commits int
 	aborts  int
 }
 
 func (p *testPublisher) Begin(context.Context) (driver.PublicationTransaction, error) {
+	p.mu.Lock()
+	p.begins++
+	p.mu.Unlock()
 	return &testTransaction{pub: p}, nil
 }
 
@@ -283,6 +292,8 @@ type testPublication struct {
 	log         *callLog
 	// onWithdraw, when set, runs on every Withdraw before it returns.
 	onWithdraw func(LifecycleCorrelation)
+	// session, when set, gives the session of a generation its optional ports.
+	session func(*testSession) driver.Session
 }
 
 func (p *testPublication) OpenSession(_ context.Context, corr LifecycleCorrelation) (driver.Session, error) {
@@ -295,7 +306,11 @@ func (p *testPublication) OpenSession(_ context.Context, corr LifecycleCorrelati
 	pub := &testPublisher{}
 	p.sessions = append(p.sessions, pub)
 	p.log.add("open")
-	return &testSession{pub: pub}, nil
+	session := &testSession{pub: pub}
+	if p.session != nil {
+		return p.session(session), nil
+	}
+	return session, nil
 }
 
 func (p *testPublication) Withdraw(_ context.Context, corr LifecycleCorrelation) error {
